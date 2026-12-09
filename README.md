@@ -7,12 +7,12 @@ applied to. No AI, no account, no server, no weekly limit. Everything stays in y
 
 1. `pnpm install`, then `pnpm build`
 2. Open `chrome://extensions` and turn on **Developer mode** (top right)
-3. Click **Load unpacked** and pick the `.output/chrome-mv3` folder
+3. Click **Load unpacked** and pick the `dist/chrome-mv3` folder
 4. The dashboard opens on the Profile page. Fill in your details and add your resume.
 
 After `pnpm build` again, click the reload icon on Jobfill's card in `chrome://extensions`.
 
-Firefox: `pnpm build:firefox`, then load `.output/firefox-mv2/manifest.json` from
+Firefox: `pnpm build:firefox`, then load `dist/firefox-mv2/manifest.json` from
 `about:debugging` → This Firefox → Load Temporary Add-on (it unloads when Firefox closes).
 
 ## On/off switch

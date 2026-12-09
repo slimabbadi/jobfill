@@ -2,6 +2,8 @@ import { defineConfig } from 'wxt';
 
 export default defineConfig({
   srcDir: 'src',
+  // Visible folder (WXT's default .output is hidden in file pickers) so Load unpacked can find it.
+  outDir: 'dist',
   modules: ['@wxt-dev/module-react'],
   manifest: {
     name: 'Jobfill',
