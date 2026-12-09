@@ -180,11 +180,12 @@ const RULES: Rule[] = [
     key: 'salary',
     test: /salary|compensation|pay (range|expectation)|desired (pay|rate)|expected (pay|ctc|rate)|rate expectation|\bctc\b|gehalt|verguetung|einkommensvorstellung/,
   },
-  { key: 'noticePeriod', test: /notice period|kuendigungsfrist/ },
+  // startDate before noticePeriod: "Earliest starting date (including notice period)" asks for a date.
   {
     key: 'startDate',
     test: /start date|when (can|could) you start|available to start|earliest (possible )?start|availability to (start|join)|soonest|eintrittstermin|eintrittsdatum|fruehestmoeglich|verfuegbar ab|verfuegbarkeit|starttermin|arbeitsbeginn|\beintritt\b/,
   },
+  { key: 'noticePeriod', test: /notice period|kuendigungsfrist/ },
   {
     key: 'yearsExperience',
     test: /years (of )?(relevant |professional |work |total |industry )?experience|how many years|jahre (an )?(berufs)?erfahrung|berufserfahrung|jahren erfahrung/,
