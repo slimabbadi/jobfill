@@ -18,6 +18,7 @@ interface SyncState {
   token?: string;
   generation: string;
   cursor: number;
+  epoch?: string;
   queue: SyncMutation[];
   lastSync?: number;
   error?: string;
@@ -129,17 +130,20 @@ export async function testConnection(url: string, token: string): Promise<void> 
   }
 }
 
+async function localUpserts(): Promise<SyncMutation[]> {
+  return (await getApplications()).map((job) => ({ kind: 'upsert', job }));
+}
+
 export async function configureSync(url: string, token: string): Promise<void> {
   await write(async () => {
     const current = await readState();
     const config = credentials(url, token || (URL.parse(url.trim())?.origin === current?.url ? current?.token ?? '' : ''));
     const generation = crypto.randomUUID();
     let state: SyncState;
-    if (current?.url === config.url && (current.token || current.cursor || current.queue.length)) {
+    if (current?.url === config.url && (current.token || current.epoch || current.cursor || current.queue.length)) {
       state = { ...current, ...config, generation, error: undefined, failures: undefined, retryAt: undefined };
     } else {
-      const queue = (await getApplications()).map((job): SyncMutation => ({ kind: 'upsert', job }));
-      state = { ...config, generation, cursor: 0, queue };
+      state = { ...config, generation, cursor: 0, queue: await localUpserts() };
     }
     await browser.storage.local.set({ syncState: state });
   });
@@ -189,6 +193,24 @@ async function acceptPush(generation: string, sent: SyncMutation, change: SyncCh
   });
 }
 
+async function pullPage(config: Credentials, cursor: number) {
+  const page = syncPull.safeParse(await request(config, cursor));
+  if (!page.success) throw new Error('The server returned an invalid job list. Check that it is running the latest Jobfill version.');
+  return page.data;
+}
+
+async function resetForChangedEpoch(state: SyncState, epoch: string | undefined) {
+  if (!epoch || !state.epoch || epoch === state.epoch) return false;
+  await write(async () => {
+    const current = await readState();
+    if (current?.generation !== state.generation) return;
+    const queue = [...await localUpserts(), ...current.queue];
+    await browser.storage.local.set({ syncState: { ...current, epoch, cursor: 0, queue } });
+    requested = true;
+  });
+  return true;
+}
+
 async function syncOnce() {
   let state = await readState();
   if (!state?.token) return;
@@ -200,6 +222,12 @@ async function syncOnce() {
   }
 
   try {
+    // A restore can remove jobs that pending mutations refer to. Replay local jobs first.
+    if (state.epoch && state.queue.length) {
+      const { epoch } = await pullPage(config, state.cursor);
+      if (await resetForChangedEpoch(state, epoch)) return;
+    }
+
     while (state?.generation === generation) {
       const sent = state.queue[0];
       if (!sent) break;
@@ -210,9 +238,8 @@ async function syncOnce() {
     }
 
     while (state?.generation === generation) {
-      const page = syncPull.safeParse(await request(config, state.cursor));
-      if (!page.success) throw new Error('The server returned an invalid job list. Check that it is running the latest Jobfill version.');
-      const { more, changes, cursor } = page.data;
+      const { more, changes, cursor, epoch } = await pullPage(config, state.cursor);
+      if (await resetForChangedEpoch(state, epoch)) return;
       if (more && cursor <= state.cursor) throw new Error('The server couldn’t advance sync. Check its version.');
       state = await write(async () => {
         const current = await readState();
@@ -222,7 +249,7 @@ async function syncOnce() {
         for (const change of changes) {
           if (!pending.has(jobId(change))) applyChange(apps, change);
         }
-        Object.assign(current, { cursor, failures: undefined, retryAt: undefined, error: undefined });
+        Object.assign(current, { cursor, epoch: epoch ?? current.epoch, failures: undefined, retryAt: undefined, error: undefined });
         if (!more) current.lastSync = Date.now();
         await browser.storage.local.set({
           syncState: current,
