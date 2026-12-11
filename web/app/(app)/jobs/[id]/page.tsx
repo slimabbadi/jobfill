@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { STATUS_LABEL } from '@shared/types';
 import { Icon } from '@shared-ui/icons';
+import { ExpandEmails } from '@/components/expand-emails';
 import { JobForm } from '@/components/job-form';
 import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
@@ -45,8 +46,11 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
         <StatusPicker jobId={job.id} status={job.status} />
         <div className="job">
           <section className="panel" aria-labelledby="history-h">
-            <h2 id="history-h" className="panel-title">What’s happened</h2>
-            <ol className="timeline">
+            <div className="panel-head">
+              <h2 id="history-h" className="panel-title">What’s happened</h2>
+              {emails.length > 1 && <ExpandEmails target="timeline" />}
+            </div>
+            <ol className="timeline" id="timeline">
               {timeline.map((t) => (
                 <li key={t.id} className={t.status ? `s-${t.status}` : 'is-email'}>
                   {t.email ? (
