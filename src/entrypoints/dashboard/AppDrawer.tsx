@@ -42,14 +42,31 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
   const [reading, setReading] = useState(false);
   const [message, setMessage] = useState('');
   const panel = useRef<HTMLDivElement>(null);
+  // The parent passes a new function on every render; the effect below must run once per open.
+  const close = useRef(onClose);
+  close.current = onClose;
   const isNew = !app;
 
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     panel.current?.querySelector<HTMLElement>('input, textarea')?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return close.current();
+      if (e.key !== 'Tab' || !panel.current) return;
+      // The drawer is modal: Tab cycles inside it instead of reaching the page behind.
+      const stops = [...panel.current.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea')].filter((el) => !el.hasAttribute('disabled'));
+      const [first, last] = [stops[0], stops[stops.length - 1]];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+    };
     addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      removeEventListener('keydown', onKey);
+      // Closing returns to the card or button that opened it, if it is still on the page.
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
