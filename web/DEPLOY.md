@@ -158,41 +158,158 @@ check that its route still targets `http://web:3400` and that the connector is h
 
 ## Back up and restore
 
-Set up a nightly cron job. Save the following as an executable script outside the repo and
-replace `/srv/jobfill` with the checkout path. This creates a private compressed PostgreSQL
-dump and keeps 14 days of successful dumps.
+`deploy/backup.sh` runs nightly and protects against losing the host, including a Raspberry Pi
+SD card failure. It dumps PostgreSQL, encrypts the dump on the Pi with [age](https://age-encryption.org)
+using a public key, and uploads it to a Cloudflare R2 bucket with rclone. R2 only ever sees
+ciphertext, and the private key never lives on the Pi. It keeps the newest 30 daily copies in R2,
+plus the last copy of each of the past 12 months. It exits non-zero and prints `BACKUP FAILED` to
+stderr if any step fails, including the upload. It also keeps 14 days of plain dumps in
+`/opt/jobfill/backups` (mode 600) for fast restores while the Pi is healthy.
+
+The dump holds only the database. To rebuild after losing the Pi you also need `.env` (including
+`BETTER_AUTH_SECRET` and `POSTGRES_PASSWORD`), the Pub/Sub key file and the tunnel token. Keep
+those in a password manager too.
+
+### One-time setup
+
+1. **Create the bucket.** In the Cloudflare dashboard open **R2 Object Storage** and create a
+   bucket named `jobfill-backups`. The free tier of 10 GB is far more than 42 dumps need.
+2. **Create a bucket-scoped token.** In R2 choose **Manage API tokens** → **Create API token**.
+   Set the permission to **Object Read & Write** and limit it to the `jobfill-backups` bucket.
+   Pruning needs delete rights, which this permission includes. Copy the **Access Key ID**, the
+   **Secret Access Key** (shown once) and the endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`.
+3. **Install the tools on the Pi.**
+
+   ```sh
+   sudo apt install age rclone
+   rclone config providers | grep -i cloudflare   # if empty, install a newer rclone from rclone.org
+   ```
+
+4. **Write the rclone config** as the user that runs the cron job, readable only by that user:
+
+   ```sh
+   install -m 600 /dev/null /opt/jobfill/rclone.conf
+   nano /opt/jobfill/rclone.conf
+   ```
+
+   ```ini
+   [jobfill-r2]
+   type = s3
+   provider = Cloudflare
+   access_key_id = <Access Key ID>
+   secret_access_key = <Secret Access Key>
+   endpoint = https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+   acl = private
+   no_check_bucket = true
+   ```
+
+   `no_check_bucket` stops rclone from trying to create the bucket, which a bucket-scoped token
+   isn't allowed to do. Check it works with
+   `RCLONE_CONFIG=/opt/jobfill/rclone.conf rclone lsf jobfill-r2:jobfill-backups`. An empty bucket
+   prints nothing and no error; a permission error points at the token.
+5. **Generate the age key pair on your own computer, not on the Pi.** age 1.4 and newer make a
+   post-quantum key by default, which Debian's age 1.2 can't encrypt to, so add `-pq=false` there:
+
+   ```sh
+   age-keygen -pq=false -o jobfill-backup.key    # age 1.4 or newer
+   age-keygen -o jobfill-backup.key              # age 1.3 or older (no -pq flag)
+   age-keygen -y jobfill-backup.key              # prints the public key, starting with age1
+   ```
+
+   Save the contents of `jobfill-backup.key` in your password manager and in one second place
+   such as an offline backup, then remove the file from your computer if you like. **Without this
+   key the backups can't be decrypted**, so don't skip the second copy and do the restore test
+   below before relying on it. Never put it on the Pi or in the repo.
+6. **Put the public key on the Pi.** It is not secret.
+
+   ```sh
+   echo 'age1...paste the public key...' > /opt/jobfill/backup-age-recipients.txt
+   ```
+
+7. **Run it once by hand** and check the output ends with `backup finished`:
+
+   ```sh
+   /opt/jobfill/app/deploy/backup.sh
+   RCLONE_CONFIG=/opt/jobfill/rclone.conf rclone lsf jobfill-r2:jobfill-backups
+   ```
+
+   age 1.4 and newer print a notice about quantum computers on every classic-key run. It is
+   harmless; the backup succeeded if the script exits 0.
+8. **Add the cron job** with `crontab -e` as a user that can run Docker:
+
+   ```sh
+   0 2 * * * /opt/jobfill/app/deploy/backup.sh >> /opt/jobfill/backup.log 2>&1
+   ```
+
+   Nothing alerts you if cron itself stops running. For that, make a free check at
+   healthchecks.io (or similar) and add its ping URL to the cron line as
+   `JOBFILL_BACKUP_PING_URL=https://hc-ping.com/<id>` before the command. The script pings it only
+   after a fully successful run, so a missed or failed night raises the alert. Keep that URL out of
+   the repo.
+
+The script's defaults match `deploy/pi-update.sh` (`/opt/jobfill/app`, `/opt/jobfill/backups`).
+Override them with `JOBFILL_APP_DIR`, `JOBFILL_BACKUP_DIR`, `JOBFILL_AGE_RECIPIENTS`,
+`JOBFILL_BACKUP_REMOTE`, `RCLONE_CONFIG`, `JOBFILL_KEEP_DAILY`, `JOBFILL_KEEP_MONTHLY` and
+`JOBFILL_KEEP_LOCAL_DAYS`. The token lives on the Pi and can delete backups, so someone who gets
+into the Pi could erase the bucket as well. Your copy of the key and the monthly restore test are
+what you fall back on.
+
+### Restore
+
+Use the same `BETTER_AUTH_SECRET` and pause extension sync on each browser before replacing the
+data. Take a dump of the current database first if it is reachable. On a new Pi, set up the host
+and `.env` from sections 1 to 3 first, then recreate `/opt/jobfill/rclone.conf` from the token
+(or create a new token). Work in RAM-backed `/dev/shm` so the key and plain dump never touch the
+SD card:
 
 ```sh
-#!/bin/sh
-set -eu
-umask 077
-cd /srv/jobfill
-backup_dir="$HOME/.local/state/jobfill/backups"
-mkdir -p "$backup_dir"
-pending_dump=$(mktemp "$backup_dir/.pending.XXXXXX")
-trap 'rm -f -- "$pending_dump"' EXIT
-docker compose -f docker-compose.prod.yml exec -T db pg_dump -U jobfill -Fc jobfill > "$pending_dump"
-mv "$pending_dump" "$backup_dir/jobfill-$(date -u +%F).dump"
-find "$backup_dir" -type f -name 'jobfill-*.dump' -mtime +13 -delete
+cd /opt/jobfill/app
+export RCLONE_CONFIG=/opt/jobfill/rclone.conf
+rclone lsf jobfill-r2:jobfill-backups | tail -n 5     # pick a backup
+work=$(mktemp -d /dev/shm/jobfill-restore.XXXXXX)
+cat > "$work/key"                                      # paste jobfill-backup.key, then Ctrl-D
+rclone copyto jobfill-r2:jobfill-backups/jobfill-YYYY-MM-DD.dump.age "$work/restore.dump.age"
+age -d -i "$work/key" -o "$work/restore.dump" "$work/restore.dump.age"
+docker compose -f docker-compose.prod.yml exec -T db pg_restore -l < "$work/restore.dump" | head -n 5
 ```
 
-Add `0 2 * * * /absolute/path/to/jobfill-backup.sh` to the crontab of an account that can
-run Docker. Keep a protected copy of the dumps and the auth secret off the host.
-
-To restore, use the same `BETTER_AUTH_SECRET` and pause extension sync on each browser
-before replacing the data. Take a dump of the current database first if it is reachable.
-Start the database, stop its writers and load the chosen dump:
+`age` checks the whole file before it writes it, so a truncated or tampered download fails here
+instead of half-restoring. Then start the database, stop its writers and load the dump:
 
 ```sh
 docker compose -f docker-compose.prod.yml up -d --wait db
 docker compose -f docker-compose.prod.yml stop web worker
 docker compose -f docker-compose.prod.yml exec -T db \
   pg_restore -U jobfill -d jobfill --clean --if-exists --single-transaction --exit-on-error \
-  < /path/to/jobfill-YYYY-MM-DD.dump
+  < "$work/restore.dump"
 docker compose -f docker-compose.prod.yml up -d
+rm -rf "$work"
 ```
+
+If the Pi is fine and you only need a recent copy, skip R2 and the key: use a plain dump from
+`/opt/jobfill/backups` (`jobfill-YYYY-MM-DD.dump`, or the `before-<tag>.dump` that
+`deploy/pi-update.sh` writes) in place of `"$work/restore.dump"`.
 
 For a rollback to an older dump, start sync from a fresh browser profile so it reads the
 restored job list from the beginning. Keep the old browser’s extension backup if you need to
 recover newer jobs. Tokens created after the dump must be created again. If the auth secret
 changed, reconnect Gmail.
+
+### Monthly restore test
+
+Put a monthly reminder in your calendar. A backup you haven't restored is only a hope. Run the
+download and decrypt steps above with the newest backup, then load it into a scratch database
+instead of production and compare:
+
+```sh
+docker compose -f docker-compose.prod.yml exec -T db createdb -U jobfill restore_test
+docker compose -f docker-compose.prod.yml exec -T db \
+  pg_restore -U jobfill -d restore_test --no-owner --exit-on-error < "$work/restore.dump"
+docker compose -f docker-compose.prod.yml exec -T db psql -U jobfill -d restore_test -Atc 'select count(*) from jobs'
+docker compose -f docker-compose.prod.yml exec -T db psql -U jobfill -d jobfill -Atc 'select count(*) from jobs'
+docker compose -f docker-compose.prod.yml exec -T db dropdb -U jobfill restore_test
+rm -rf "$work"
+```
+
+The two counts should match, or differ only by jobs added since 02:00. Also check that the
+newest file in `rclone lsf` is from last night.
