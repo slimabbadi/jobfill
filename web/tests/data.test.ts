@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PGlite } from '@electric-sql/pglite';
-import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
+import { testDatabase } from './fixtures/database';
 import { eq, sql } from 'drizzle-orm';
-import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
 import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
 import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, foundEmailEvidence, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
@@ -19,17 +16,8 @@ import { addJob, backupJobs, deleteJob, getJob, importJobs, jobCard, jobInput, l
 import { mutateJob, pullChanges } from '@/lib/sync-jobs';
 import type { Application } from '@shared/types';
 
-let db: Db;
 const queries: string[] = [];
-beforeEach(async () => {
-  const memory = drizzle(new PGlite(), {
-    schema,
-    logger: { logQuery: (query) => queries.push(query) },
-  });
-  await migrate(memory, { migrationsFolder: 'drizzle' });
-  db = memory;
-  queries.length = 0;
-});
+const db = testDatabase(queries);
 
 const blank = { company: '', title: '', location: '', url: '', notes: '', appliedAt: null };
 const add = async (company: string, title = 'Developer', status: 'applied' | 'saved' = 'applied') =>
@@ -892,10 +880,10 @@ describe('bulk actions', () => {
     expect(await jobIds()).toContain(second.added[0].jobId);
   });
 
-  it('announces each change to open pages', async () => {
+  it('announces each change to open pages', async ({ onTestFinished }) => {
     const heard: string[] = [];
-    const memory = db as unknown as { $client: PGlite };
-    await memory.$client.listen('jobfill_changed', () => heard.push('changed'));
+    const stop = await db.$client.listen('jobfill_changed', () => heard.push('changed'));
+    onTestFinished(() => stop());
     const a = await add('A');
     heard.length = 0;
     await mail('p1');

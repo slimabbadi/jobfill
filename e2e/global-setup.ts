@@ -48,7 +48,7 @@ export default async function globalSetup() {
   };
 
   try {
-    if (!existsSync(`${root}dist/chrome-mv3/manifest.json`)) {
+    if (process.env.JOBFILL_E2E_SKIP_BUILD !== '1' || !existsSync(`${root}dist/chrome-mv3/manifest.json`)) {
       console.log('Building the extension…');
       await pnpm(['build']);
     }

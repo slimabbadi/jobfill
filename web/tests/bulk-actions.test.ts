@@ -1,36 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Db } from '@/lib/db';
+import { testDatabase } from './fixtures/database';
 import { addJob, listJobs } from '@/lib/jobs';
 
 // The boundaries are mocked (who is signed in, Next's cache); the database and the actions are real.
-const { requireOwner, database } = vi.hoisted(() => ({
-  requireOwner: vi.fn(),
-  database: { current: undefined as unknown as Db },
-}));
+const requireOwner = vi.hoisted(() => vi.fn());
+const db = testDatabase();
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ requireOwner }));
-vi.mock('@/lib/db', () => ({ db: new Proxy({}, { get: (_, key) => Reflect.get(database.current, key) }) }));
+vi.mock('@/lib/db', () => ({ get db() { return db; } }));
 
-const { PGlite } = await import('@electric-sql/pglite');
-const { drizzle } = await import('drizzle-orm/pglite');
-const { migrate } = await import('drizzle-orm/pglite/migrator');
-const schema = await import('@/lib/db/schema');
 const actions = await import('@/lib/bulk-actions');
 
 const blank = { company: '', title: 'Developer', location: '', url: '', notes: '', appliedAt: null };
-const statuses = async () => Object.fromEntries((await listJobs(database.current)).map((j) => [j.company, j.status]));
+const statuses = async () => Object.fromEntries((await listJobs(db)).map((j) => [j.company, j.status]));
 
-beforeEach(async () => {
-  const memory = drizzle(new PGlite(), { schema });
-  await migrate(memory, { migrationsFolder: 'drizzle' });
-  database.current = memory;
+beforeEach(() => {
   requireOwner.mockReset();
   requireOwner.mockResolvedValue(undefined);
 });
 
 describe('bulk actions are owner-only and validate what they are sent', () => {
   const jobIds = async (...companies: string[]) =>
-    Promise.all(companies.map(async (company) => (await addJob(database.current, { ...blank, company }, 'applied')).id));
+    Promise.all(companies.map(async (company) => (await addJob(db, { ...blank, company }, 'applied')).id));
 
   it('stops a stranger before anything changes', async () => {
     const [a] = await jobIds('A');

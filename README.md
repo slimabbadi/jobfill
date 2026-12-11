@@ -67,7 +67,13 @@ There is also a private web app for your job list, with Gmail replies. See [web/
 pnpm dev         # Chrome with live reload
 pnpm test        # field matching and job detection tests
 pnpm typecheck
+pnpm check       # workspace typechecks, Pi backup fixtures and unit tests
+pnpm check:full  # also rebuild the extension, run browser tests and check bundle size
 ```
+
+The Pi fixtures use Bash and Linux tools including `flock`. Browser tests need Docker and
+Playwright Chromium (`pnpm exec playwright install chromium`). Stop any dev server in
+`web/` first. The tests start their own server and a disposable Postgres database.
 
 The fill logic is in `src/lib/fill.ts` (finding fields, reading labels, setting values)
 and `src/lib/fields.ts` (which label means which profile field). To support a new

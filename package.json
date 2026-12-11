@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "postinstall": "wxt prepare",
+    "check": "pnpm -r --include-workspace-root run typecheck && bash deploy/tests/pi-update.test.sh && pnpm -r --include-workspace-root run test",
+    "check:full": "pnpm check && pnpm e2e && node scripts/check-extension-size.mjs",
     "e2e": "playwright test"
   },
   "dependencies": {
