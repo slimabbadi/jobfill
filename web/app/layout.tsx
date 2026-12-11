@@ -3,6 +3,7 @@ import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import '@shared-ui/tokens.css';
 import './globals.css';
+import './bulk.css';
 
 export const metadata: Metadata = {
   title: { default: 'Jobfill', template: '%s – Jobfill' },
