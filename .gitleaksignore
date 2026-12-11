@@ -1,0 +1,3 @@
+# Gitleaks 8.30.1's linkedin-client-id rule matches the imported identifier
+# linkedInJobId in this line. It is code, not an OAuth client ID or credential.
+79a000fde06a18474e860c003e101c4cbc27734f:src/content/linkedin-highlights.ts:linkedin-client-id:1
