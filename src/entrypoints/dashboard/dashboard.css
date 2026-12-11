@@ -493,6 +493,13 @@
   font-size: 13px;
 }
 
+/* A failure reads as one; "Connection works." stays neutral. */
+.form-message[role='alert'] {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+
 .history ol {
   list-style: none;
   padding: 0;

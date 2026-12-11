@@ -1,7 +1,7 @@
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
 import { addFoundAction, ignoreFoundAction } from '@/lib/actions';
-import { ago } from '@/lib/dates';
+import { agoInline } from '@/lib/dates';
 import type { FoundApplication } from '@/lib/emails';
 
 const STAGE: Partial<Record<Status, string>> = {
@@ -28,7 +28,7 @@ export function FoundApplications({ found }: { found: FoundApplication[] }) {
               <header>
                 <h4 className={`status s-${app.status}`}>{STAGE[app.status] ?? STATUS_LABEL[app.status]}</h4>
                 <span className="when">
-                  {emails} {emails === 1 ? 'email' : 'emails'}, last {ago(app.last).toLowerCase()}
+                  {emails} {emails === 1 ? 'email' : 'emails'}, last {agoInline(app.last)}
                 </span>
               </header>
               <p className="subject">{app.subject || 'No subject'}</p>

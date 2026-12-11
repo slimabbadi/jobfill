@@ -8,6 +8,7 @@ export function SyncSettings() {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const load = (): Promise<SyncStatus> => browser.runtime.sendMessage({ type: 'sync-status' });
@@ -26,16 +27,19 @@ export function SyncSettings() {
     if (type === 'sync-enable' && status?.pending && URL.parse(url.trim())?.origin !== status.url &&
       !confirm('Switch servers? Pending changes will stop going to the old server. Your local jobs will merge with the new server.')) return;
     setMessage('');
+    setFailed(false);
     setBusy(true);
     try {
       const result = await browser.runtime.sendMessage({ type, url, token });
       if (!result?.ok) {
+        setFailed(true);
         setMessage(result?.error ?? 'Sync settings couldn’t be updated. Try again.');
         return;
       }
       if (type === 'sync-test') setMessage('Connection works.');
       else setToken('');
     } catch {
+      setFailed(true);
       setMessage('Sync settings couldn’t be updated. Try again.');
     } finally {
       setBusy(false);
@@ -69,7 +73,7 @@ export function SyncSettings() {
             {!!status?.pending && ` ${status.pending} ${status.pending === 1 ? 'change' : 'changes'} waiting.`}
           </p>
           {status?.error && <p className="form-message" role="alert">{status.error}</p>}
-          {message && <p className="form-message" role="status">{message}</p>}
+          {message && <p className="form-message" role={failed ? 'alert' : 'status'}>{message}</p>}
         </div>
         <div className="setting-foot">
           {status?.enabled && <button className="btn quiet" type="button" disabled={busy} onClick={() => void act('sync-pause')}>Turn off sync</button>}

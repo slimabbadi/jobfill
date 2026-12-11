@@ -3,7 +3,7 @@ import { CreateDeviceToken } from '@/components/create-device-token';
 import { ImportBackup } from '@/components/import-backup';
 import { chooseJudgeAction, disconnectGmailAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
-import { ago, clockTime, shortDate } from '@/lib/dates';
+import { agoInline, clockTime, shortDate } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { listDeviceTokens } from '@/lib/device-tokens';
 import { getAccount } from '@/lib/gmail-account';
@@ -43,7 +43,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             <h2 id="devices-h">Browser extension</h2>
             <p>Create a token for each browser you want to sync. Paste the token and this site’s URL into the extension’s settings.</p>
             {devices.map((device) => (
-              <div className="row" key={device.id}>
+              <div className="row device" key={device.id}>
                 <div>
                   <strong>{device.name}</strong>
                   <p className="hint">
@@ -85,7 +85,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
                     ? 'Replies appear on Today as they arrive.'
                     : 'New mail isn’t arriving live. Start the worker with pnpm worker.'}{' '}
                   {account.lastRunAt
-                    ? `Last checked ${ago(account.lastRunAt).toLowerCase()} at ${clockTime(account.lastRunAt)}.`
+                    ? `Last checked ${agoInline(account.lastRunAt)} at ${clockTime(account.lastRunAt)}.`
                     : 'Waiting for the first check.'}
                   {waiting > 0 && ` ${waiting} older ${waiting === 1 ? 'email' : 'emails'} left to read, a few at a time.`}
                 </p>
