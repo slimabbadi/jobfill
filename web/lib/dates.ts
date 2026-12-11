@@ -1,5 +1,5 @@
 const DAY = 86_400_000;
-const timeZone = process.env.TIME_ZONE || 'Europe/Berlin';
+export const timeZone = process.env.TIME_ZONE || 'Europe/Berlin';
 
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 

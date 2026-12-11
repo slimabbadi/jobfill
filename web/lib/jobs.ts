@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
@@ -45,12 +45,41 @@ export function listJobs(db: Db) {
   return db.select().from(jobs).where(isNull(jobs.deletedAt)).orderBy(desc(jobs.updatedAt));
 }
 
+/** The board and Today need searchable job fields and only metadata from linked mail. */
+export function listJobCards(db: Db) {
+  const mail = db.select({
+    jobId: emails.jobId,
+    subjects: sql<string[]>`array_agg(${emails.subject})`.as('subjects'),
+    latest: sql`max(${emails.receivedAt})`.mapWith(emails.receivedAt).as('latest'),
+    disputed: sql<boolean>`bool_or(${emails.wordsKind} is distinct from ${emails.kind} and ${emails.wordsKind} is not null)`.as('disputed'),
+  }).from(emails).where(and(sql`${emails.jobId} is not null`, inArray(emails.state, ['accepted', 'pending'])))
+    .groupBy(emails.jobId).as('job_mail');
+  return db.select({
+    id: jobs.id, company: jobs.company, title: jobs.title, location: jobs.location,
+    source: jobs.source, status: jobs.status, notes: jobs.notes, appliedAt: jobs.appliedAt, createdAt: jobs.createdAt,
+    updatedAt: sql`greatest(${jobs.updatedAt}, ${mail.latest})`.mapWith(jobs.updatedAt),
+    subjects: mail.subjects, disputed: mail.disputed, latestEmail: mail.latest,
+  }).from(jobs).leftJoin(mail, eq(mail.jobId, jobs.id)).where(isNull(jobs.deletedAt)).orderBy(desc(jobs.updatedAt), jobs.id);
+}
+
+export function jobCard(row: Awaited<ReturnType<typeof listJobCards>>[number]) {
+  const { appliedAt, createdAt, updatedAt, subjects, disputed, latestEmail, ...job } = row;
+  return {
+    ...job, appliedAt: appliedAt?.getTime() ?? null, createdAt: createdAt.getTime(), updatedAt: updatedAt.getTime(),
+    receivedAt: latestEmail?.getTime(), text: subjects ?? [], hasReplies: !!subjects?.length, disputed: disputed ?? false,
+  };
+}
+
 export async function getJob(db: Db, id: string) {
-  const [job] = await db.select().from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+  const [job] = await db.select({
+    id: jobs.id, company: jobs.company, title: jobs.title, location: jobs.location, url: jobs.url,
+    notes: jobs.notes, status: jobs.status, createdAt: jobs.createdAt, appliedAt: jobs.appliedAt,
+  }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
   if (!job) return undefined;
   const [events, mail] = await Promise.all([
-    db.select().from(statusEvents).where(eq(statusEvents.jobId, id)),
-    db.select().from(emails).where(and(eq(emails.jobId, id), eq(emails.state, 'accepted'))),
+    db.select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at }).from(statusEvents).where(eq(statusEvents.jobId, id)),
+    db.select({ id: emails.id, from: emails.from, subject: emails.subject, excerpt: emails.excerpt, receivedAt: emails.receivedAt })
+      .from(emails).where(and(eq(emails.jobId, id), eq(emails.state, 'accepted'))),
   ]);
   return { job, events, emails: mail };
 }

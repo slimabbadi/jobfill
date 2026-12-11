@@ -5,6 +5,7 @@ import '@shared-ui/tokens.css';
 import '@shared-ui/bulk.css';
 import './globals.css';
 import './bulk.css';
+import '@shared-ui/list-tools.css';
 
 export const metadata: Metadata = {
   title: { default: 'Jobfill', template: '%s – Jobfill' },

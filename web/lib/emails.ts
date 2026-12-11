@@ -317,6 +317,7 @@ export interface FoundApplication {
   first: Date;
   last: Date;
   subject: string;
+  subjects: string[];
   /** Word matching read one of its emails differently from the model. */
   disputed: boolean;
 }
@@ -347,6 +348,7 @@ export async function foundApplications(db: Db): Promise<FoundApplication[]> {
         first: email.receivedAt,
         last: email.receivedAt,
         subject: email.subject,
+        subjects: [email.subject],
         disputed: contradicts(email),
       });
       continue;
@@ -354,6 +356,7 @@ export async function foundApplications(db: Db): Promise<FoundApplication[]> {
     // The latest email says where the application stands.
     Object.assign(group, { status, last: email.receivedAt, subject: email.subject, role: group.role || email.role });
     group.ids.push(email.id);
+    group.subjects.push(email.subject);
     group.disputed ||= contradicts(email);
   }
   return [...groups.values()].sort((a, b) => b.last.getTime() - a.last.getTime());
@@ -396,7 +399,11 @@ export async function ignoreFound(db: Db, ids: string[]): Promise<void> {
 }
 
 export function pendingEmails(db: Db) {
-  return db.select().from(emails).where(eq(emails.state, 'pending')).orderBy(desc(emails.receivedAt));
+  return db.select({
+    id: emails.id, from: emails.from, subject: emails.subject, excerpt: emails.excerpt, kind: emails.kind,
+    jobId: emails.jobId, confidence: emails.confidence, reason: emails.reason, wordsKind: emails.wordsKind,
+    phrase: emails.phrase, receivedAt: emails.receivedAt, company: emails.company, role: emails.role,
+  }).from(emails).where(eq(emails.state, 'pending')).orderBy(desc(emails.receivedAt), emails.id);
 }
 
 export function pendingEmailCount(db: Db): Promise<number> {

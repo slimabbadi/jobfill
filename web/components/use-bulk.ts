@@ -22,7 +22,7 @@ export function useBulkTask() {
       try {
         await task();
       } catch {
-        show('That didn’t save. Check your connection and try again.');
+        show('That didn’t save. Check your connection and try again.', undefined, { failed: true });
       }
     });
   return { busy, run, show };

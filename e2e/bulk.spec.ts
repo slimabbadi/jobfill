@@ -110,3 +110,75 @@ test('accepts every reply that has a job, together, and undoes it', async ({ pag
     await forget(ids);
   }
 });
+
+test('date and status filters survive history navigation and limit a bulk move', async ({ page }) => {
+  const prefix = 'filter-board';
+  const recent = Date.now() - 3_600_000;
+  const rows = [
+    { id: `${prefix}-recent`, company: 'Filterco Recent', status: 'applied', appliedAt: recent },
+    { id: `${prefix}-second`, company: 'Filterco Second', status: 'applied', appliedAt: recent - 60_000 },
+    { id: `${prefix}-old`, company: 'Filterco Old', status: 'applied', appliedAt: recent - 42 * 86_400_000 },
+    { id: `${prefix}-interview`, company: 'Filterco Interview', status: 'interviewing', appliedAt: recent },
+  ];
+  try {
+    for (const row of rows) {
+      await push({ kind: 'upsert', job: {
+        ...row, title: 'Engineer', location: 'Berlin', url: '', urlKey: '', source: 'Email', notes: '',
+        createdAt: row.appliedAt, updatedAt: recent, history: [{ status: row.status, at: row.appliedAt }],
+      } });
+    }
+    await page.goto(`${server()}/board`);
+    await page.getByLabel('Search jobs').fill('Filterco');
+    await expect(page.getByText('4 of', { exact: false })).toBeVisible();
+
+    await page.getByLabel('Select Filterco Old').check();
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    await expect(page.getByLabel('Date range')).toBeVisible();
+    await page.keyboard.press('/');
+    await expect(page.getByLabel('Search jobs')).toBeFocused();
+    await page.getByRole('checkbox', { name: 'Applied', exact: true }).check();
+    await expect(page.getByLabel('Select Filterco Interview')).toHaveCount(0);
+    await page.getByLabel('Date range').selectOption('7d');
+    await expect(page.getByLabel('Select Filterco Old')).toHaveCount(0);
+    await expect(page.getByText('1 selected')).toHaveCount(0);
+    await expect(page).toHaveURL(/q=Filterco&status=applied&date=7d/);
+
+    await page.goBack();
+    await expect(page.getByLabel('Select Filterco Old')).toBeVisible();
+    await page.goForward();
+    await expect(page.getByLabel('Select Filterco Old')).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByLabel('Search jobs')).toHaveValue('Filterco');
+
+    await page.getByLabel('Select Filterco Recent').check();
+    await page.getByRole('button', { name: /^Select all \d+$/ }).click();
+    await expect(page.getByText('2 selected')).toBeVisible();
+    await page.getByLabel('Move selected jobs to').selectOption('interviewing');
+    await expect(page.getByText('2 jobs moved to Interviewing.')).toBeVisible();
+    await expect(page.getByText('No jobs match.')).toBeVisible();
+    await expect.poll(() => statuses(rows.map((row) => row.id))).toEqual({
+      'filter-board-recent': 'interviewing', 'filter-board-second': 'interviewing',
+      'filter-board-old': 'applied', 'filter-board-interview': 'interviewing',
+    });
+  } finally {
+    await forget(rows.map((row) => row.id));
+  }
+});
+
+test('a failed bulk move restores cards and shows a dismissible notice', async ({ page }) => {
+  const ids = await seedJobs('bulk-failure', ['Rollbackco One', 'Rollbackco Two']);
+  try {
+    await page.goto(`${server()}/board?q=Rollbackco`);
+    await page.getByLabel('Select Rollbackco One').check();
+    await page.getByRole('button', { name: /^Select all \d+$/ }).click();
+    await page.route('**/board?*', (route) => route.request().headers()['next-action'] ? route.abort() : route.continue());
+    await page.getByLabel('Move selected jobs to').selectOption('interviewing');
+    await expect(page.getByText('That didn’t save. Check your connection and try again.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+    await expect(stageCount(page, 'Applied')).toHaveText('2');
+    await expect(stageCount(page, 'Interviewing')).toHaveText('0');
+    expect(await statuses(ids)).toEqual(Object.fromEntries(ids.map((id) => [id, 'applied'])));
+  } finally {
+    await forget(ids);
+  }
+});

@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
+import { Highlight } from '@shared-ui/ListControls';
 import { PickBox } from '@/components/bulk';
 import { acceptEmailAction, ignoreEmailAction } from '@/lib/actions';
 import type { EmailKind } from '@/lib/db/schema';
@@ -26,10 +27,13 @@ interface Props {
     /** What word matching found, when it disagrees with the model. */
     contradicts: { kind: EmailKind; phrase: string } | null;
     when: string;
+    company: string;
+    title: string;
+    receivedAt: number;
   };
   jobs: { id: string; label: string; status: Status }[];
-  /** For picking this reply with others. Without them the card stands alone. */
-  pick?: { selected: boolean; onPick: (range: boolean) => void; onChoice: (choice: Choice) => void };
+  query: string;
+  pick: { selected: boolean; choice: Choice; onPick: (range: boolean) => void; onChoice: (choice: Choice) => void };
 }
 
 const READS_AS: Record<EmailKind, string> = {
@@ -49,9 +53,8 @@ export const SUGGESTED: Partial<Record<EmailKind, Status>> = {
 
 const OUTCOMES: Status[] = ['applied', 'interviewing', 'offer', 'rejected'];
 
-export function ReviewEmail({ email, jobs, pick }: Props) {
-  const [jobId, setJobId] = useState(email.jobId ?? '');
-  const [status, setStatus] = useState<Status | ''>(SUGGESTED[email.kind] ?? '');
+export function ReviewEmail({ email, jobs, pick, query }: Props) {
+  const { jobId, status } = pick.choice;
   const [failed, setFailed] = useState(false);
   const [busy, start] = useTransition();
 
@@ -70,10 +73,10 @@ export function ReviewEmail({ email, jobs, pick }: Props) {
   const suggested = SUGGESTED[email.kind];
 
   return (
-    <article className="reply" aria-busy={busy || undefined} data-flagged={email.contradicts ? true : undefined} data-selected={pick?.selected || undefined}>
+    <article className="reply" aria-busy={busy || undefined} data-flagged={email.contradicts ? true : undefined} data-selected={pick.selected || undefined}>
       <header>
         <div className="lead">
-          {pick && <PickBox checked={pick.selected} label={`Select reply: ${email.subject || 'No subject'}`} onPick={pick.onPick} />}
+          <PickBox checked={pick.selected} label={`Select reply: ${email.subject || 'No subject'}`} onPick={pick.onPick} />
           <h4 className={suggested ? `status s-${suggested}` : 'status s-saved'}>
             {READS_AS[email.kind]}
             {email.unsure && email.kind !== 'unsorted' ? ', probably' : ''}
@@ -81,7 +84,7 @@ export function ReviewEmail({ email, jobs, pick }: Props) {
         </div>
         <span className="when">{email.when}</span>
       </header>
-      <p className="subject">{email.subject || 'No subject'}</p>
+      <p className="subject"><Highlight text={email.subject || 'No subject'} query={query} /></p>
       <p className="from">{email.from}</p>
       {email.contradicts && (
         <p className="flag">
@@ -94,14 +97,14 @@ export function ReviewEmail({ email, jobs, pick }: Props) {
       <div className="decide">
         <label className="field">
           <span>Job</span>
-          <select value={jobId} onChange={(e) => { setJobId(e.target.value); pick?.onChoice({ jobId: e.target.value, status }); }}>
+          <select value={jobId} onChange={(e) => pick.onChoice({ jobId: e.target.value, status })}>
             <option value="">Choose a job</option>
             {jobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
           </select>
         </label>
         <label className="field">
           <span>Change status to</span>
-          <select value={status} onChange={(e) => { setStatus(e.target.value as Status | ''); pick?.onChoice({ jobId, status: e.target.value as Status | '' }); }}>
+          <select value={status} onChange={(e) => pick.onChoice({ jobId, status: OUTCOMES.find((s) => s === e.target.value) ?? '' })}>
             <option value="">Keep as it is</option>
             {OUTCOMES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
