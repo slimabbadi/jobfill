@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
-import { acceptEmail, contradicts, fileEmail, pendingEmails, rematchCached } from '@/lib/emails';
+import { acceptEmail, contradicts, fileEmail, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
 import { saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
 import { DOWNLOADS_PER_RUN, GmailProblem, HistoryGone, syncGmail } from '@/lib/gmail-sync';
@@ -167,6 +167,16 @@ describe('judging emails with a model', () => {
     const plain = { ...rejection, text: 'We went with someone else.' };
     await fileEmail(db, plain, model({}));
     expect(contradicts((await pendingEmails(db))[0])).toBe(false);
+  });
+
+  it('asks the model again about replies still waiting, without deciding them', async () => {
+    await add('Acme');
+    await fileEmail(db, rejection);
+    const [result] = await rejudgePending(db, model({ kind: 'interview', confidence: 0.8 }));
+    expect(result).toMatchObject({ before: 'rejected', verdict: 'interview', wordsKind: 'rejected' });
+    const [email] = await pendingEmails(db);
+    expect(email).toMatchObject({ kind: 'interview', judgedBy: 'test-model', confidence: 0.8, state: 'pending' });
+    expect(contradicts(email)).toBe(true);
   });
 
   it('uses word matching when the model cannot be reached', async () => {
@@ -368,6 +378,8 @@ describe('reading what an email means', () => {
     ['Anbei erhältst du deinen Arbeitsvertrag.', 'offer'],
     ['We have received your application. Unfortunately we cannot reply to everyone individually.', 'received'],
     ['Deine Bewerbung ist bei uns eingegangen.', 'received'],
+    ['Thanks for applying! In the meantime, we invite you to learn more about us on our website.', 'received'],
+    ['We would like to invite you for a short call next week.', 'interview'],
     ['Our office moved to a new address.', undefined],
   ])('%s', (text, meaning) => {
     expect(findMeaning(text)?.meaning).toBe(meaning);

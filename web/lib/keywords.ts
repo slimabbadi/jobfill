@@ -113,7 +113,12 @@ export const KEYWORDS = {
     'Probearbeiten',
     'Probetag',
     // English
-    'invite you',
+    // Not "invite you" alone: receipts end with "we invite you to learn more about us".
+    'invite you * interview',
+    'invite you * call',
+    'invite you * conversation',
+    'invite you * meeting',
+    'invite you * chat',
     'interview invitation',
     'invitation to interview',
     'schedule a call',

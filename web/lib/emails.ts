@@ -5,7 +5,7 @@ import { cleanTitle } from '@shared/job';
 import { norm } from '@shared/text';
 import type { Db } from './db';
 import type { EmailKind, Job } from './db/schema';
-import { emails, gmailMessages } from './db/schema';
+import { emails, gmailMessages, jobs } from './db/schema';
 import { listJobs, setStatus } from './jobs';
 import type { Judge, JudgedEmail, Verdict } from './judge';
 import { byWords } from './judge';
@@ -149,6 +149,45 @@ export async function rematchCached(db: Db, now = new Date(), judge: Judge = byW
     if (outcome === 'linked' || outcome === 'needs_review') filed++;
   }
   return filed;
+}
+
+/**
+ * Asks the judge again about replies still waiting for you, using the cached full text when
+ * there is one. They stay waiting: nothing is filed or set aside. Returns what changed.
+ */
+export async function rejudgePending(db: Db, judge: Judge) {
+  const waiting = await db
+    .select({ email: emails, text: gmailMessages.text, job: jobs })
+    .from(emails)
+    .leftJoin(gmailMessages, eq(gmailMessages.id, emails.id))
+    .leftJoin(jobs, eq(jobs.id, emails.jobId))
+    .where(eq(emails.state, 'pending'));
+  const results = [];
+  for (const { email, text, job } of waiting) {
+    const input = {
+      from: email.from,
+      subject: email.subject,
+      text: text || email.excerpt,
+      job: job ? (job.title ? `${job.company}, ${job.title}` : job.company) : 'unknown',
+    };
+    const words = await byWords(input);
+    const verdict = await judge(input);
+    const kind: EmailKind = verdict.kind === 'unrelated' ? 'unsorted' : verdict.kind;
+    const wordsKind = words.phrase ? (words.kind as EmailKind) : null;
+    await db
+      .update(emails)
+      .set({
+        kind,
+        phrase: words.phrase,
+        wordsKind,
+        judgedBy: verdict.judgedBy,
+        confidence: verdict.confidence,
+        reason: verdict.kind === 'unrelated' ? `${verdict.judgedBy} thinks this isn’t about the application.` : verdict.reason,
+      })
+      .where(and(eq(emails.id, email.id), eq(emails.state, 'pending')));
+    results.push({ id: email.id, before: email.kind, verdict: verdict.kind, confidence: verdict.confidence, wordsKind });
+  }
+  return results;
 }
 
 export function pendingEmails(db: Db) {
