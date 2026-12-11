@@ -29,12 +29,14 @@ test('LinkedIn highlighting follows the Tools preference, navigation, and job sy
   };
   await addJob('101', 'Example Systems', 'Platform Engineer', 'applied');
   await addJob('202', 'Example Labs', 'Research Engineer', 'rejected');
+  await addJob('909', 'Example Studio', 'UX Researcher', 'rejected');
 
   const jobs = await context.newPage();
   await jobs.goto(jobsPage);
   const detail = jobs.locator('article').locator(badge);
   const firstCard = jobs.getByRole('listitem').filter({ hasText: 'Platform Engineer' });
   const rejectedCard = jobs.getByRole('listitem').filter({ hasText: 'Research Engineer' });
+  const companyCard = jobs.getByRole('listitem').filter({ hasText: 'Product Designer' });
 
   await dashboard.getByRole('link', { name: 'Tools', exact: true }).click();
   await expect(dashboard.getByRole('heading', { name: 'Tools' })).toBeVisible();
@@ -45,6 +47,8 @@ test('LinkedIn highlighting follows the Tools preference, navigation, and job sy
   await toggle.check();
   await expect(firstCard.locator(badge)).toHaveText(/^Applied/);
   await expect(rejectedCard.locator(badge)).toHaveText(/^Rejected/);
+  await expect(companyCard.locator(badge)).toHaveText('Rejected here before');
+  await expect(companyCard).not.toHaveCSS('background-image', /linear-gradient/);
   await expect(detail).toHaveText(/^Applied/);
   await expect(firstCard.locator(badge)).toHaveCSS('pointer-events', 'none');
   await expect(firstCard).toHaveCSS('background-image', /linear-gradient/);
