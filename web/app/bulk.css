@@ -11,6 +11,7 @@
 .fold-body { display: grid; gap: 12px; align-content: start; min-width: 0; }
 .fold-body[hidden] { display: none; }
 .group-head .group-tools { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.group-head[data-tools] .hint { order: 3; flex-basis: 100%; max-width: none; }
 
 /* A toast that arrives while the bar is up sits above it. */
 body:has(.bulk-bar) .toast-area { bottom: 88px; }

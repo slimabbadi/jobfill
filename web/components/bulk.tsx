@@ -34,7 +34,7 @@ export function Fold({ scope, id, title, count, hint, tools, children }: {
 
   return (
     <section id={id} aria-labelledby={`${id}-h`}>
-      <div className="group-head">
+      <div className="group-head" data-tools={open && tools ? true : undefined}>
         <h3 id={`${id}-h`} className="group">
           <button type="button" className="fold" aria-expanded={open} aria-controls={`${id}-body`} onClick={() => setOpen(id, !open)}>
             <Icon name="chevron" />
