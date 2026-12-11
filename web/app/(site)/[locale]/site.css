@@ -1,0 +1,79 @@
+/* Public waitlist pages. Tokens come from src/ui/tokens.css; everything here sits under .site. */
+.site { min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); }
+.site main { flex: 1; }
+.site section { display: block; }
+.wl-wrap { width: 100%; max-width: 1040px; margin: 0 auto; padding-inline: 16px; }
+
+.wl-bar { border-bottom: 1px solid var(--line); background: var(--bg-sidebar); }
+.wl-bar .wl-wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; }
+.wl-brand { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+.wl-switch { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 12px; margin-right: -12px; border-radius: var(--radius-s); color: var(--text-2); font-weight: 500; text-decoration: none; transition: background-color 120ms, color 120ms; }
+.wl-switch:hover { background: var(--bg-hover); color: var(--text); }
+
+.wl-hero { display: grid; gap: 40px; padding-block: 40px 56px; align-items: start; }
+.wl-intro { display: grid; gap: 20px; min-width: 0; }
+.wl-intro h1 { font-size: clamp(30px, 7.4vw, 52px); line-height: 1.08; letter-spacing: -0.032em; max-width: 16ch; }
+.wl-lede { font-size: 16px; line-height: 1.6; color: var(--text-2); max-width: 56ch; hyphens: auto; }
+
+/* The form */
+.wl-panel { display: grid; margin-top: 8px; max-width: 480px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); }
+.wl-panel form, .wl-done:not(:empty) { display: grid; gap: 16px; padding: 20px; }
+.wl-panel h2 { font-size: 15px; letter-spacing: -0.011em; }
+.wl-done { outline: none; }
+.wl-done h2 { font-size: 17px; }
+.wl-done p { color: var(--text-2); }
+.wl-field { display: grid; gap: 6px; }
+.wl-field > label:not(.wl-check) { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.wl-field input[type='email'] { height: 44px; padding-inline: 12px; font-size: 16px; }
+.wl-field input[aria-invalid] { border-color: var(--danger); }
+.wl-field input[aria-invalid]:focus { box-shadow: 0 0 0 3px var(--danger-soft); }
+.wl-check { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding-block: 2px; cursor: pointer; font-size: 14px; }
+.wl-check input { flex: none; width: 20px; height: 20px; margin: 11px 0 0; padding: 0; cursor: pointer; }
+.wl-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wl-check span { padding-top: 11px; line-height: 1.4; }
+.wl-error { display: flex; gap: 8px; align-items: baseline; color: var(--danger); font-size: 13px; line-height: 1.4; }
+.wl-error::before { content: '!'; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; font: 700 10px/1 var(--font); }
+.wl-notice { display: grid; gap: 4px; padding: 12px 14px; background: var(--bg-input); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.wl-notice strong { color: var(--text); font-weight: 600; }
+.wl-submit { height: 44px; width: 100%; font-size: 14px; }
+.wl-confirm { font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+.wl-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+/* An example reply card, as it looks in the app */
+.wl-example { margin: 0; display: grid; gap: 12px; min-width: 0; }
+.wl-reply { display: grid; gap: 8px; padding: 16px 18px 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); overflow: hidden; }
+.wl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--text-3); }
+.wl-tag { margin-left: auto; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 99px; color: var(--text-2); font-weight: 500; }
+.wl-subject { font-weight: 600; font-size: 15px; letter-spacing: -0.011em; }
+.wl-reply blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: 13.5px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.wl-decision { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 8px -18px 0; padding: 12px 18px; border-top: 1px solid var(--line); }
+.wl-actions { display: inline-flex; gap: 8px; }
+.wl-actions .btn { cursor: default; }
+.wl-example figcaption { font-size: 12.5px; line-height: 1.5; color: var(--text-3); max-width: 52ch; }
+
+/* Sections */
+.wl-section { padding-block: 40px; border-top: 1px solid var(--line); display: grid; gap: 20px; }
+.wl-section h2 { font-size: 22px; letter-spacing: -0.02em; }
+.wl-features li { display: grid; gap: 8px; padding-block: 20px; border-top: 1px solid var(--line); }
+.wl-features li:first-child { border-top: 0; padding-top: 4px; }
+.wl-features h3 { font-size: 15px; letter-spacing: -0.011em; }
+.wl-features p, .wl-prose p { color: var(--text-2); line-height: 1.6; max-width: 62ch; hyphens: auto; }
+.wl-prose { display: grid; gap: 14px; }
+.wl-portals { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.wl-portals li { padding: 4px 10px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--radius-s); font-size: 13px; font-weight: 500; }
+
+.wl-footer { border-top: 1px solid var(--line); background: var(--bg-sidebar); color: var(--text-3); font-size: 13px; }
+.wl-footer .wl-wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-block: 20px; }
+
+@media (min-width: 600px) {
+  .wl-wrap { padding-inline: 24px; }
+  .wl-features li { grid-template-columns: 220px minmax(0, 1fr); gap: 24px; }
+}
+@media (min-width: 960px) {
+  .wl-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 400px); gap: 64px; padding-block: 72px 80px; }
+  .wl-example { margin-top: 12px; position: sticky; top: 32px; }
+  .wl-section { padding-block: 56px; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; }
+  .wl-section h2 { font-size: 18px; }
+  .wl-features li { grid-template-columns: 1fr; gap: 8px; }
+}
+@media (pointer: coarse) { .wl-switch { padding-inline: 14px; } }

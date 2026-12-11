@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, index, pgSequence, pgTable, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, index, pgSequence, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
@@ -140,3 +140,27 @@ export const appSettings = pgTable('app_settings', {
   judge: text('judge', { enum: JUDGES }).notNull().default('words'),
   syncEpoch: uuid('sync_epoch').notNull().defaultRandom(),
 });
+
+export const WAITLIST_LOCALES = ['de', 'en'] as const;
+export type WaitlistLocale = (typeof WAITLIST_LOCALES)[number];
+
+/** People who asked to hear about Jobfill Cloud. Public sign-ups, unrelated to the owner's data. */
+export const waitlistSignups = pgTable(
+  'waitlist_signups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Trimmed and lowercased before it is stored, so the unique index catches repeats. */
+    email: text('email').notNull(),
+    locale: text('locale', { enum: WAITLIST_LOCALES }).notNull(),
+    /** Which wording of the data notice the person agreed to. */
+    consentVersion: text('consent_version').notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    /** Set once they confirm the address; double opt-in is not sent yet. */
+    confirmedAt: at('confirmed_at'),
+  },
+  (t) => [
+    uniqueIndex('waitlist_signups_email').on(t.email),
+    check('waitlist_signups_email_normalized', sql`${t.email} = lower(btrim(${t.email}))`),
+    check('waitlist_signups_locale', sql`${t.locale} in ('de', 'en')`),
+  ],
+);
