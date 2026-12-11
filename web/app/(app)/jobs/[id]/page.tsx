@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { cache } from 'react';
 import { STATUS_LABEL } from '@shared/types';
 import { Icon } from '@shared-ui/icons';
 import { JobForm } from '@/components/job-form';
@@ -10,11 +11,19 @@ import { dayOf, shortDate } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { getJob } from '@/lib/jobs';
 
-export const metadata: Metadata = { title: 'Job' };
+// The title and the page both need the job; read it once per request.
+const loadJob = cache((id: string) => getJob(db, id));
+
+export async function generateMetadata({ params }: PageProps<'/jobs/[id]'>): Promise<Metadata> {
+  await requireOwner();
+  const found = await loadJob((await params).id);
+  const name = found && [found.job.company, found.job.title].filter(Boolean).join(', ');
+  return { title: name || 'Job' };
+}
 
 export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   await requireOwner();
-  const found = await getJob(db, (await params).id);
+  const found = await loadJob((await params).id);
   if (!found) notFound();
   const { job, events, emails } = found;
   const timeline = [
