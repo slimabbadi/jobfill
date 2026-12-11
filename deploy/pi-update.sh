@@ -24,8 +24,25 @@ main() {
   before=$(git rev-parse HEAD)
 
   mkdir -p "$backups" && chmod 700 "$backups"
-  "${compose[@]}" exec -T db pg_dump -U jobfill -Fc jobfill >"$backups/before-$want.dump"
-  chmod 600 "$backups/before-$want.dump"
+  # Share backup.sh's lock so a nightly backup never dumps mid-update, and hold it until the end.
+  # Order is always update lock (fd 9, non-blocking) then backup lock (fd 8); backup.sh takes only
+  # the backup lock, so the two cannot deadlock. Backups are 0600 via mktemp, not a umask, so
+  # git checkout and .env keep their normal permissions.
+  exec 8>"$backups/.backup.lock"
+  flock -w "${JOBFILL_LOCK_WAIT_SECONDS:-1800}" 8 || {
+    echo "$(date -Is) a backup is still running; not updating" >&2
+    exit 1
+  }
+  # The EXIT trap runs after main's local variables have gone out of scope.
+  dump=$(mktemp "$backups/.update-dump.XXXXXX")
+  trap 'rm -f -- "$dump"' EXIT
+  "${compose[@]}" exec -T db pg_dump -U jobfill -Fc jobfill >"$dump"
+  if [[ $(head -c 5 "$dump") != PGDMP ]]; then
+    echo "pg_dump did not produce a custom-format archive" >&2
+    exit 1
+  fi
+  mv -f -- "$dump" "$backups/before-$want.dump"
+  trap - EXIT
 
   git fetch -q --tags origin
   git checkout -q "refs/tags/$want"

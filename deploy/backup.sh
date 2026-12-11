@@ -29,9 +29,10 @@ main() {
   [[ $keep_local_days =~ ^[1-9][0-9]*$ ]] || fail "JOBFILL_KEEP_LOCAL_DAYS must be a positive integer"
 
   mkdir -p "$backups" && chmod 700 "$backups"
-  # An overlapping run (a slow upload, or pi-update.sh running at 02:00) waits instead of skipping.
+  # An overlapping run (a slow upload, or pi-update.sh, which takes this same lock) waits instead
+  # of skipping. This script takes no other lock, so the order in pi-update.sh cannot deadlock.
   exec 9>"$backups/.backup.lock"
-  flock -w 1800 9 || fail "another backup is still running after 30 minutes"
+  flock -w "${JOBFILL_LOCK_WAIT_SECONDS:-1800}" 9 || fail "another backup or update still holds $backups/.backup.lock"
 
   local stamp name dump size listing
   stamp=$(date -u +%F)
