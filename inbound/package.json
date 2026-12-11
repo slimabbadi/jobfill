@@ -1,0 +1,16 @@
+{
+  "name": "jobfill-inbound",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "typecheck": "wrangler types .wrangler/runtime.d.ts --include-env=false && tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5",
+    "wrangler": "4.171.0"
+  }
+}

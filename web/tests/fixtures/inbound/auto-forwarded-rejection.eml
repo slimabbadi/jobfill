@@ -1,0 +1,29 @@
+Return-Path: <bounces@example.de>
+Delivered-To: u-7f3k9q2m46t8wxyz@in.example.com
+X-Forwarded-To: u-7f3k9q2m46t8wxyz@in.example.com
+X-Forwarded-For: applicant@example.com
+From: Fichtenwerk Recruiting <bewerbung@example.de>
+To: Bewerberin <applicant@example.com>
+Date: Tue, 1 Dec 2026 10:01:14 +0100
+Message-ID: <fichtenwerk-127@example.de>
+Subject: Ihre Bewerbung als Data Engineer
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="fichtenwerk-alt"
+
+--fichtenwerk-alt
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+Guten Tag,
+
+vielen Dank f=C3=BCr Ihre Bewerbung. Wir haben uns f=C3=BCr andere =
+Kandidaten entschieden.
+
+Mit freundlichen Gr=C3=BC=C3=9Fen
+Fichtenwerk Recruiting
+--fichtenwerk-alt
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Einladung zum Vorstellungsgespr=C3=A4ch</p></body></html>
+--fichtenwerk-alt--

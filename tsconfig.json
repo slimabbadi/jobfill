@@ -1,6 +1,6 @@
 {
   "extends": "./.wxt/tsconfig.json",
-  "exclude": [".output", "dist", "web"],
+  "exclude": [".output", "dist", "inbound", "web"],
   "compilerOptions": {
     "jsx": "react-jsx",
     "strict": true,

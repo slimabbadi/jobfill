@@ -1,0 +1,17 @@
+From: Gmail Team <forwarding-noreply@google.com>
+To: u-7f3k9q2m46t8wxyz@in.example.com
+Date: Fri, 11 Dec 2026 11:58:00 +0000
+Message-ID: <example-verification-938@example.com>
+Subject: (#012345678) Gmail Forwarding Confirmation - Receive Mail from applicant@example.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+applicant@example.com requested automatic forwarding to your address.
+
+Confirmation code: 012345678
+
+To confirm this request, follow the link below:
+https://mail-settings.google.com/mail/vf-%5Bsynthetic-confirm%5D-example
+
+If you approved it accidentally, cancel the verification here:
+https://mail-settings.google.com/mail/vf-%5Bsynthetic-cancel%5D-example
