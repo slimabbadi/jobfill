@@ -140,7 +140,7 @@ components:
 
 Jobfill is one person's job-search desk rendered as a dark SaaS app, finished to the Linear and Vercel dashboard bar. It is an Operate-mode product: daily, short sessions, many repeats. The interface stays calm and dense so the only loud thing on screen is whatever needs the owner now. Everything else recedes into graphite grounds and hairline borders.
 
-The system is dark only (an owner decision, not a theme toggle waiting to happen) and is shared verbatim by the private web app and the browser extension's dashboard and popup through one token file (`src/ui/tokens.css`) and one base stylesheet (`src/ui/base.css`). Depth comes from three stepped grounds and white-alpha hairlines, not from shadows or gradients. Status is never a filled badge: it is a coloured dot plus a text label.
+The system is dark only (an owner decision, not a theme toggle waiting to happen) and is shared by the private web app and the browser extension's dashboard and popup through one token file (`src/ui/tokens.css`, imported by the web app as `@shared-ui/tokens.css`). The extension's pages add `src/ui/base.css`; the web app has its own `web/app/globals.css` instead. Depth comes from three stepped grounds and white-alpha hairlines, not from shadows or gradients. Status is never a filled badge: it is a coloured dot plus a text label.
 
 It refuses the marketing-dashboard template: no hero metrics, no gradient cards, no decorative colour. Anything coloured is carrying meaning.
 
@@ -211,7 +211,7 @@ Dot colours: saved #8b8f9a, filled #a48bfa, applied #5c9dfa, interviewing #4cc0d
 
 An app shell: a fixed 232px sidebar (sticky, full height) beside a fluid canvas. The canvas begins with a sticky 52px topbar (breadcrumb or page name left, actions right, translucent canvas colour with a 10px blur and a hairline below). Content sits below in a centred column: 1040px max (wide pages use the full canvas, forms 720px), padded 32px top and 24px sides, with 36px between sections and 12px inside a section. The extension dashboard uses the same shell with a 1280px main column.
 
-Spacing is a 4px-based rhythm (4, 8, 12, 16, 24, 36) used consistently; lists use 52px minimum row height, controls 32-34px. The Today page leads with one headline sentence and a four-cell stat strip, then the replies queue, then waiting and in-conversation lists in a two-up grid that collapses under 380px columns. The Jobs board is four equal columns.
+Spacing is a 4px-based rhythm (4, 8, 12, 16, 24, 36) used consistently; lists use 52px minimum row height, controls 32-34px. The Today page leads with one headline sentence and a four-cell stat strip, then the replies queue, then waiting and in-conversation lists in a two-up grid that collapses under 380px columns. The Jobs board is five equal columns (To send, Applied, Interviewing, Offer, Rejected), with Withdrawn in a collapsible section below.
 
 Responsive: at 1100px the board becomes two columns and the job page stacks. At 760px and below the sidebar becomes a sticky brand bar, navigation moves to a fixed bottom tab bar (52px tabs, icon over label, 92% black with blur, safe-area aware), the board collapses to a single stage shown via a segmented tab control, stats become a 2x2 grid, and forms go single column. On coarse pointers, controls grow to 44px minimum (40px for in-card selects and chips). The extension popup is a fixed 340px column.
 
