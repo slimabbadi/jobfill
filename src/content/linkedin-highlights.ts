@@ -4,8 +4,10 @@ import { cleanLabel } from '@/lib/text';
 
 // LinkedIn's authenticated and public layouts differ. Prefer posting IDs and links.
 // Class names identify the card or header and its text when stable attributes aren't present.
-const IDS = ['data-job-id', 'data-occludable-job-id', 'data-entity-urn'];
-const ID_ELEMENT = '[data-job-id], [data-occludable-job-id], [data-entity-urn^="urn:li:jobPosting:"]';
+// The 2026 search-results layout hashes its class names; its cards carry the ID in componentkey.
+const IDS = ['data-job-id', 'data-occludable-job-id', 'data-entity-urn', 'componentkey'];
+const NEW_CARD = '[role="button"][componentkey^="job-card-component-ref-"]';
+const ID_ELEMENT = `[data-job-id], [data-occludable-job-id], [data-entity-urn^="urn:li:jobPosting:"], ${NEW_CARD}`;
 const SELECTORS = {
   card: `${ID_ELEMENT}, [data-view-name="job-card"], .job-card-container, .job-search-card`,
   jobLink: 'a[href*="/jobs/view/"], a[href*="currentJobId="]',
@@ -26,7 +28,7 @@ const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }
 function readId(element: Element): string | undefined {
   for (const attr of IDS) {
     const value = element.getAttribute(attr);
-    const id = value?.match(/^(?:urn:li:jobPosting:)?(\d+)$/)?.[1];
+    const id = value?.match(/^(?:urn:li:jobPosting:|job-card-component-ref-)?(\d+)$/)?.[1];
     if (id) return id;
   }
   return undefined;
@@ -36,11 +38,13 @@ function readPosting(root: Element, page: URL, detail = false) {
   const link = root.querySelector(SELECTORS.jobLink);
   const href = link?.getAttribute('href');
   const postingUrl = href ? URL.parse(href, page) : null;
-  const title = root.querySelector(detail ? SELECTORS.detailTitle : SELECTORS.cardTitle) ?? link;
+  // New-layout cards have no classes to go by: the title is the first paragraph, the company the second.
+  const [firstLine, secondLine] = !detail && root.matches(NEW_CARD) ? root.querySelectorAll('p') : [];
+  const title = root.querySelector(detail ? SELECTORS.detailTitle : SELECTORS.cardTitle) ?? link ?? firstLine;
   const company = detail
     ? root.querySelector(SELECTORS.detailCompany)
       ?? Array.from(root.querySelectorAll(SELECTORS.companyLink)).find((link) => link.textContent?.trim())
-    : root.querySelector(SELECTORS.cardCompany);
+    : root.querySelector(SELECTORS.cardCompany) ?? secondLine;
   const identifiedChild = root.querySelector(ID_ELEMENT);
   return {
     id: readId(root)
@@ -49,6 +53,26 @@ function readPosting(root: Element, page: URL, detail = false) {
     title: cleanLabel(title?.getAttribute('aria-label') ?? title?.querySelector('[aria-hidden="true"]')?.textContent ?? title?.textContent ?? ''),
     company: cleanLabel(company?.textContent ?? ''),
   };
+}
+
+/** In the new layout the header is the smallest block holding the posting link and the company link. */
+function findNewDetail(doc: Document): Element | null {
+  const link = Array.from(doc.querySelectorAll('a[href*="/jobs/view/"]')).find((link) => !link.closest(`${SELECTORS.card}, li`));
+  for (let block = link?.parentElement; block && block !== doc.body; block = block.parentElement) {
+    if (block.querySelector(`${SELECTORS.card}, li`)) return null;
+    if (block.querySelector(SELECTORS.companyLink)) return block;
+  }
+  return null;
+}
+
+/** The text column of a card. The new layout's card is a row, so the badge goes next to the title's paragraphs. */
+function cardSlot(card: Element): Element {
+  const body = card.querySelector(SELECTORS.cardBody);
+  if (body || !card.matches(NEW_CARD)) return body ?? card;
+  const [title, company] = card.querySelectorAll('p');
+  let column = title?.parentElement;
+  while (column && company && !column.contains(company)) column = column.parentElement;
+  return column ?? card;
 }
 
 function findCards(doc: Document, detail: Element | null): Set<Element> {
@@ -94,7 +118,7 @@ export function createLinkedInHighlights(doc: Document) {
   return {
     render(page: URL, match: ReturnType<typeof createLinkedInMatcher>) {
       const marked = new Set<Element>();
-      const detail = doc.querySelector(SELECTORS.detail);
+      const detail = doc.querySelector(SELECTORS.detail) ?? findNewDetail(doc);
       const selectedId = linkedInJobId(page.href);
       let selectedCardName: string | undefined;
 
@@ -115,7 +139,7 @@ export function createLinkedInHighlights(doc: Document) {
       for (const card of findCards(doc, detail)) {
         const posting = readPosting(card, page);
         if (selectedId && posting.id === selectedId) selectedCardName = postingNameKey(posting);
-        apply(card, card.querySelector(SELECTORS.cardBody) ?? card, posting);
+        apply(card, cardSlot(card), posting);
       }
 
       if (detail) {

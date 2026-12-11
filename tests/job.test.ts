@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detectAts, extractJob, looksLikeConfirmation, urlKey } from '../src/lib/job';
 import { WORKDAY_MATCHES } from '../src/lib/workday-hosts';
-import { createLinkedInMatcher, linkedInJobId, LINKEDIN_HOST } from '../src/lib/linkedin-match';
+import { createLinkedInMatcher, isLinkedInJobsPage, linkedInJobId, LINKEDIN_HOST } from '../src/lib/linkedin-match';
 
 function doc(html: string, title = ''): Document {
   const d = document.implementation.createHTMLDocument(title);
@@ -99,6 +99,11 @@ describe('matching a LinkedIn posting', () => {
     expect(createLinkedInMatcher([job, keyOnly])(posting)).toEqual({ confidence: 'id', job: keyOnly });
     expect(linkedInJobId(`${origin}/jobs/view/101?currentJobId=202`)).toBe('101');
     expect(linkedInJobId('https://example.com/jobs/search?currentJobId=101')).toBeUndefined();
+  });
+
+  it('recognizes the search-results page LinkedIn introduced in 2026', () => {
+    expect(isLinkedInJobsPage(new URL(`${origin}/jobs/search-results/?keywords=x`))).toBe(true);
+    expect(linkedInJobId(`${origin}/jobs/search-results/?currentJobId=101&keywords=x`)).toBe('101');
   });
 
   it('treats a unique, normalized company and title match as possible', () => {

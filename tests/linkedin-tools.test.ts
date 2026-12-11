@@ -184,3 +184,42 @@ it('tags other roles at a company you applied to or were rejected by', () => {
   expect(card?.querySelector(badge)?.textContent).toBe('Rejected here before');
   expect(document.querySelector(`[data-job-id="404"] ${badge}`)).toBeNull();
 });
+
+it('marks cards and the header in the 2026 search-results layout', () => {
+  // Shape of linkedin.com/jobs/search-results/ in December 2026: hashed classes, IDs only in componentkey.
+  document.body.innerHTML = `
+    <div componentkey="job-card-component-ref-101">
+      <div role="button" tabindex="0" componentkey="job-card-component-ref-101">
+        <img alt="">
+        <div class="text">
+          <p><span>Selected, Platform Engineer (m/w/d)</span><span aria-hidden="true">Platform Engineer (m/w/d)</span></p>
+          <p>Example Systems</p>
+          <p>Frankfurt am Main (Hybrid)</p>
+        </div>
+      </div>
+    </div>
+    <div componentkey="job-card-component-ref-303">
+      <div role="button" tabindex="0" componentkey="job-card-component-ref-303">
+        <div>
+          <p><span>Designer (Verified job)</span><span aria-hidden="true">Designer</span></p>
+          <p>Example Labs</p>
+        </div>
+      </div>
+    </div>
+    <div class="detail">
+      <a href="${origin}/company/example-systems/life/" aria-label="Company, Example Systems.">Example Systems</a>
+      <div><p><a href="${origin}/jobs/view/101/?trackingId=abc">Platform Engineer (m/w/d)</a></p></div>
+      <p>Frankfurt am Main, Hesse, Germany</p>
+    </div>
+  `;
+  const match = createLinkedInMatcher([
+    application('101', { company: 'Example Systems', title: 'Platform Engineer (m/w/d)' }),
+    application('202', { company: 'Example Labs', title: 'Research Engineer', status: 'rejected', history: [] }),
+  ]);
+  createLinkedInHighlights(document).render(new URL(`${origin}/jobs/search-results/?currentJobId=101`), match);
+
+  expect(document.querySelector(`[role="button"][componentkey$="-101"] > .text > ${badge}`)?.textContent).toBe('Applied · 12 Nov');
+  expect(document.querySelector(`[role="button"][componentkey$="-303"] ${badge}`)?.textContent).toBe('Rejected here before');
+  expect(document.querySelector('.detail')?.getAttribute('data-jobfill-linkedin-status')).toBe('applied');
+  expect(document.querySelectorAll(badge)).toHaveLength(3);
+});

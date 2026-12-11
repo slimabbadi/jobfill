@@ -2,7 +2,7 @@ import { norm } from './text';
 import type { Application, Status } from './types';
 
 export const LINKEDIN_HOST = 'linkedin.com';
-const JOBS_PATH = /^\/jobs(?:\/?$|\/(?:search|collections|view)(?:\/|$))/;
+const JOBS_PATH = /^\/jobs(?:\/?$|\/(?:search|search-results|collections|view)(?:\/|$))/;
 const VIEW_ID = /^\/jobs\/view\/(?:[^/]+-)?(\d+)(?:\/|$)/;
 
 export const isLinkedInJobsPage = (url: URL) =>
