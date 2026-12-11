@@ -533,6 +533,9 @@
 
 /* Profile, answers, settings */
 
+/* Same width as the panels below it on the settings page. */
+.sync-settings { max-width: 880px; }
+
 .panel {
   background: var(--bg-raised);
   border: 1px solid var(--line);

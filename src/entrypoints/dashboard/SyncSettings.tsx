@@ -43,7 +43,7 @@ export function SyncSettings() {
   }
 
   return (
-    <section className="setting" aria-labelledby="sync-h">
+    <section className="setting sync-settings" aria-labelledby="sync-h">
       <form onSubmit={(event) => {
         event.preventDefault();
         void act('sync-enable');
