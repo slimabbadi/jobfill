@@ -1,0 +1,59 @@
+<form data-automation-id="applyFlowMyInfoPage" id="information">
+  <h2 data-de="Meine Informationen">My Information</h2>
+  <div data-automation-id="formField-country">
+    <span id="country-label" data-de="Land">Country</span>
+    <button id="country" type="button" aria-labelledby="country-label" aria-haspopup="listbox" aria-expanded="false"
+      aria-required="true" data-options="United Kingdom|Germany|United States" data-options-de="Vereinigtes Königreich|Deutschland|Vereinigte Staaten"
+      data-de="Bitte auswählen">Select One</button>
+  </div>
+  <div data-automation-id="formField-legalName--firstName">
+    <span id="first-label" data-de="Vorname">Given Name(s)</span>
+    <input id="first" data-automation-id="legalNameSection_firstName" aria-labelledby="first-label" aria-required="true">
+  </div>
+  <div data-automation-id="formField-legalName--lastName">
+    <label for="last" data-de="Nachname">Family Name</label>
+    <input id="last" data-automation-id="legalNameSection_lastName" aria-required="true" value="Lovelace">
+  </div>
+  <div data-automation-id="formField-addressLine1">
+    <label for="street" data-de="Adresszeile 1">Address Line 1</label>
+    <input id="street" data-automation-id="addressSection_addressLine1" aria-required="true">
+  </div>
+  <div data-automation-id="formField-city" id="city-field">
+    <label for="city" data-de="Ort">City</label>
+    <input id="city" data-automation-id="addressSection_city" aria-required="true">
+  </div>
+  <div data-automation-id="formField-postalCode">
+    <label for="postal" data-de="Postleitzahl">Postal Code</label>
+    <input id="postal" data-automation-id="addressSection_postalCode" aria-required="true">
+  </div>
+  <div data-automation-id="formField-email">
+    <label for="email" data-de="E-Mail-Adresse">Email</label>
+    <input id="email" type="email" data-automation-id="email" aria-required="true">
+  </div>
+  <div data-automation-id="formField-countryPhoneCode">
+    <label for="phoneNumber--countryPhoneCode" data-de="Telefon-Ländervorwahl">Country Phone Code</label>
+    <div data-automation-id="multiSelectContainer">
+      <input id="phoneNumber--countryPhoneCode" aria-required="true" aria-expanded="false"
+        data-options="India (+91)|United Kingdom (+44)|Germany (+49)"
+        data-options-de="Indien (+91)|Vereinigtes Königreich (+44)|Deutschland (+49)">
+      <ul role="listbox" data-automation-id="selectedItemList">
+        <li role="option" data-automation-id="selectedItem" data-de="Indien (+91)">India (+91)</li>
+      </ul>
+      <span data-automation-id="promptIcon" aria-hidden="true">⌄</span>
+    </div>
+  </div>
+  <div data-automation-id="formField-phoneNumber">
+    <label for="phone" data-de="Telefonnummer">Phone Number</label>
+    <input id="phone" data-automation-id="phone-number" type="tel" aria-required="true">
+  </div>
+  <div data-automation-id="formField-source">
+    <label for="source--source" data-de="Wie haben Sie von uns erfahren?">How Did You Hear About Us?</label>
+    <div data-automation-id="multiSelectContainer">
+      <input id="source--source" type="search" aria-required="true" aria-expanded="false"
+        data-options="Company Website|LinkedIn|Employee Referral" data-options-de="Unternehmenswebsite|LinkedIn|Mitarbeiterempfehlung">
+      <ul role="listbox" data-automation-id="selectedItemList"></ul>
+      <span data-automation-id="promptIcon" aria-hidden="true">⌄</span>
+    </div>
+  </div>
+  <button data-automation-id="pageFooterNextButton" data-de="Speichern und weiter">Save and Continue</button>
+</form>

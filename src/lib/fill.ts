@@ -1,8 +1,12 @@
 import type { FillData, FillReport, SavedAnswer } from './types';
-import { classify, displayValue, enumMatcher, formatDate, profileValue } from './fields';
+import { classify, displayValue, ENUMS, enumMatcher, formatDate, profileValue } from './fields';
 import { chooseOption, cleanLabel, isPlaceholderOption, norm, similarity, splitIdentifier } from './text';
+import {
+  chooseWorkdayCountry, WORKDAY_DATE_MONTH, WORKDAY_FIELD, WORKDAY_PROMPT, WORKDAY_SELECTION,
+  workdayApplication, workdayDateParts, workdayDateValue, workdayDial, workdayKey, workdayOptionDial, workdayPhone, workdaySource,
+} from './workday';
 
-type Kind = 'text' | 'select' | 'radio' | 'checkgroup' | 'combobox' | 'file';
+type Kind = 'text' | 'select' | 'radio' | 'checkgroup' | 'combobox' | 'file' | 'prompt' | 'dateParts' | 'consent';
 
 export interface Target {
   kind: Kind;
@@ -28,6 +32,7 @@ const SKIP_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'pas
 const LABELISH = 'label, legend, [class*="label" i], [data-automation-id*="label" i], [id*="label" i]';
 const CONTROLS = 'input, select, textarea, [role="combobox"], button[aria-haspopup="listbox"]';
 const SENSITIVE = /password|social security|\bssn\b|date of birth|\bdob\b|credit card|bank|passport number|captcha/;
+const WORKDAY_HIDDEN = '[hidden], [inert], [aria-hidden="true"]';
 
 export function defaultIsVisible(el: Element): boolean {
   const rects = el.getClientRects();
@@ -137,12 +142,26 @@ function hintsOf(el: HTMLElement): string {
   return splitIdentifier(`${el.getAttribute('name') ?? ''} ${el.id}`);
 }
 
+function workdayVisible(el: HTMLElement, visible: (el: Element) => boolean): boolean {
+  const field = el.closest<HTMLElement>(WORKDAY_FIELD);
+  if (!el.isConnected || el.matches(':disabled, [aria-disabled="true"]') || el.closest(WORKDAY_HIDDEN)) return false;
+  if (el.matches('select, input[type="file"], input[type="checkbox"], input[type="radio"]')) {
+    const box = field ?? el.parentElement;
+    return visible(el) || (box !== null && visible(box));
+  }
+  return visible(el);
+}
+
 export function collectTargets(doc: Document, opts: EngineOptions = {}): Target[] {
   const visible = opts.isVisible ?? defaultIsVisible;
+  const workday = workdayApplication(doc);
+  if (workday && Array.from(workday.querySelectorAll<HTMLElement>('input[type="password"]')).some((el) => workdayVisible(el, visible))) {
+    return [];
+  }
   const targets: Target[] = [];
-  const groups = new Map<string, HTMLInputElement[]>();
+  const groups = new Map<string | Element, HTMLInputElement[]>();
 
-  const base = (el: HTMLElement, kind: Kind, question: string): Target => ({
+  const base = (el: HTMLElement, kind: Kind, question: string, required = isRequired(el, question)): Target => ({
     kind,
     el,
     group: [],
@@ -150,12 +169,17 @@ export function collectTargets(doc: Document, opts: EngineOptions = {}): Target[
     hints: hintsOf(el),
     autocomplete: el.getAttribute('autocomplete') ?? '',
     inputType: (el as HTMLInputElement).type ?? '',
-    required: isRequired(el, question),
+    required: required || (!!workday && (
+      /\b(required|erforderlich)$/i.test(el.getAttribute('aria-label') ?? '') ||
+      /\*\s*$/.test(el.closest(WORKDAY_FIELD)?.querySelector('label, legend')?.textContent ?? '')
+    )),
   });
 
-  for (const el of Array.from(doc.querySelectorAll<HTMLElement>(CONTROLS))) {
+  for (const el of Array.from((workday ?? doc).querySelectorAll<HTMLElement>(CONTROLS))) {
     if ((el as HTMLInputElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
     if (el.closest('[data-jobfill-ui]')) continue;
+    const field = workday ? el.closest<HTMLElement>(WORKDAY_FIELD) : null;
+    if (workday && (!workdayVisible(el, visible) || el.closest('[role="listbox"]'))) continue;
 
     if (el instanceof HTMLInputElement) {
       const type = el.type.toLowerCase();
@@ -165,11 +189,26 @@ export function collectTargets(doc: Document, opts: EngineOptions = {}): Target[
       }
       if (type === 'radio' || type === 'checkbox') {
         // Styled radios hide the real input; what matters is whether its label shows.
-        const shown = visible(el) || Array.from(el.labels ?? []).some(visible) || (el.parentElement && visible(el.parentElement));
+        const shown = workday || visible(el) || Array.from(el.labels ?? []).some(visible) || (el.parentElement && visible(el.parentElement));
         if (!shown) continue;
-        const key = `${type}:${el.name || el.closest('fieldset, [role="radiogroup"], [role="group"]')?.id || Math.random()}`;
+        const key = (type === 'radio' && field) || `${type}:${el.name || el.closest('fieldset, [role="radiogroup"], [role="group"]')?.id || Math.random()}`;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push(el);
+        continue;
+      }
+      if (field && el.matches(WORKDAY_DATE_MONTH)) {
+        const parts = workdayDateParts(field);
+        if (parts && [parts.month, parts.year, parts.day].every((part) => !part || (
+          !part.disabled && !part.readOnly && workdayVisible(part, visible)
+        ))) {
+          const question = textOf(field.querySelector('label, legend')) || questionFor(el);
+          targets.push(base(field, 'dateParts', question, isRequired(el, question)));
+        }
+        continue;
+      }
+      if (field && /dateSection(?:Year|Day)/.test(`${el.id} ${el.dataset.automationId ?? ''}`)) continue;
+      if (workday && !el.readOnly && el.closest(WORKDAY_PROMPT)) {
+        targets.push(base(el, 'prompt', questionFor(el)));
         continue;
       }
       if (SKIP_TYPES.has(type) || el.readOnly || !visible(el)) continue;
@@ -184,17 +223,24 @@ export function collectTargets(doc: Document, opts: EngineOptions = {}): Target[
     } else if (el instanceof HTMLSelectElement) {
       // Many custom dropdowns hide the native select behind their own widget; fill it anyway.
       targets.push(base(el, 'select', questionFor(el)));
-    } else if (visible(el)) {
+    } else if (visible(el) && (!workday || !(el instanceof HTMLButtonElement) || el.type === 'button')) {
       targets.push(base(el, 'combobox', questionFor(el)));
     }
   }
 
-  for (const [key, group] of groups) {
-    const kind: Kind = key.startsWith('radio') ? 'radio' : 'checkgroup';
+  for (const group of groups.values()) {
+    const first = group[0]!;
+    const kind: Kind = first.type === 'radio' ? 'radio' : 'checkgroup';
     // A lone checkbox is almost always a consent box; ticking those is the applicant's call.
-    if (kind === 'checkgroup' && group.length < 2) continue;
+    if (kind === 'checkgroup' && group.length < 2) {
+      if (workday) {
+        const consent = base(first, 'consent', questionFor(first));
+        if (consent.required) targets.push(consent);
+      }
+      continue;
+    }
     const question = groupQuestion(group);
-    targets.push({ ...base(group[0]!, kind, question), group });
+    targets.push({ ...base(first, kind, question, group.some((el) => isRequired(el, question))), group });
   }
 
   return targets;
@@ -223,12 +269,17 @@ function findAnswer(answers: SavedAnswer[], question: string): SavedAnswer | und
 }
 
 export function profileKeyFor(t: Target): string | null {
+  if (t.el.closest('[data-automation-id="applyFlowPage" i]')) {
+    if (workdayDial(t.el)) return 'phone';
+    const key = workdayKey(t.el);
+    if (key) return key;
+  }
   return classify({
     question: t.question,
     hints: t.hints,
     autocomplete: t.autocomplete,
     inputType: t.inputType,
-    choice: t.kind !== 'text' && t.kind !== 'file',
+    choice: t.kind === 'select' || t.kind === 'radio' || t.kind === 'checkgroup' || t.kind === 'combobox' || t.kind === 'prompt',
   });
 }
 
@@ -256,12 +307,20 @@ export function analyse(doc: Document, opts: EngineOptions = {}): Page {
   return { targets, keyOf, german };
 }
 
+const SOURCE_QUESTION = /^how did you (hear|learn) about\b|^wie (haben sie .*erfahren|sind sie .*aufmerksam geworden)/;
+
+function answerFor(t: Target, answers: SavedAnswer[]): SavedAnswer | undefined {
+  return findAnswer(answers, t.question) ??
+    (workdaySource(t.el) ? answers.find((a) => SOURCE_QUESTION.test(norm(a.question))) : undefined);
+}
+
 export function resolve(t: Target, data: FillData, key = profileKeyFor(t), german = false): Resolved | null {
+  if (t.kind === 'consent') return null;
   if (key) {
     const raw = profileValue(data.profile, key);
     if (raw) {
       const value =
-        key === 'birthDate' && t.inputType !== 'date'
+        key === 'birthDate' && t.inputType !== 'date' && t.kind !== 'dateParts'
           ? formatDate(raw, (t.el as HTMLInputElement).placeholder ?? '', german)
           : displayValue(key, raw, german);
       return { key, value, matcher: enumMatcher(key, raw) };
@@ -270,14 +329,16 @@ export function resolve(t: Target, data: FillData, key = profileKeyFor(t), germa
   // A field the profile could have answered but is blank stays blank, rather than
   // being filled by a loosely similar saved answer.
   if (key) return null;
-  const answer = findAnswer(data.answers, t.question);
-  return answer ? { value: answer.answer } : null;
+  const answer = answerFor(t, data.answers);
+  if (!answer) return null;
+  const matcher = ENUMS.yesNo.find((option) => norm(answer.answer) === option.value || norm(answer.answer) === norm(option.de ?? ''))?.match;
+  return { value: answer.answer, matcher };
 }
 
 function fire(el: Element, type: string) {
   const event =
     type.startsWith('mouse') || type === 'click'
-      ? new MouseEvent(type, { bubbles: true, cancelable: true, view: el.ownerDocument.defaultView })
+      ? new MouseEvent(type, { bubbles: true, cancelable: true })
       : new Event(type, { bubbles: true });
   el.dispatchEvent(event);
 }
@@ -286,12 +347,12 @@ function fire(el: Element, type: string) {
 function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-  el.focus();
+  focusEvents(el, 'focus');
   if (setter) setter.call(el, value);
   else el.value = value;
   fire(el, 'input');
   fire(el, 'change');
-  el.blur();
+  focusEvents(el, 'blur');
 }
 
 /** Input types that take free text, where typing key by key is safe. Date and number pickers aren't. */
@@ -391,6 +452,17 @@ function currentValue(t: Target): string {
         .join(', ');
     case 'combobox':
       return comboboxValue(el);
+    case 'prompt':
+      return Array.from(el.closest(WORKDAY_PROMPT)?.querySelectorAll(WORKDAY_SELECTION) ?? [], (item) => item.textContent?.trim() ?? '')
+        .filter(Boolean)
+        .join(', ');
+    case 'dateParts': {
+      const parts = workdayDateParts(el);
+      if (!parts?.month.value || !parts.year.value || (parts.day && !parts.day.value)) return '';
+      return [parts.day?.value, parts.month.value, parts.year.value].filter(Boolean).join(parts.day ? '.' : '/');
+    }
+    case 'consent':
+      return el instanceof HTMLInputElement && el.checked ? optionText(el) || '✓' : '';
     case 'file':
       return (el as HTMLInputElement).files?.length ? 'file' : '';
   }
@@ -420,12 +492,17 @@ function mark(t: Target, outline: string) {
   const box = (group && (el.closest('fieldset, [role="radiogroup"], [role="group"]') as HTMLElement | null)) || el;
   box.style.setProperty('outline', outline, 'important');
   box.style.setProperty('outline-offset', '2px', 'important');
-  const clear = () => {
-    box.style.removeProperty('outline');
-    box.style.removeProperty('outline-offset');
-  };
-  el.addEventListener('input', clear, { once: true });
-  el.addEventListener('change', clear, { once: true });
+  box.addEventListener('input', clearMark);
+  box.addEventListener('change', clearMark);
+}
+
+function clearMark(event: Event) {
+  const box = event.currentTarget;
+  if (!(box instanceof HTMLElement)) return;
+  box.style.removeProperty('outline');
+  box.style.removeProperty('outline-offset');
+  box.removeEventListener('input', clearMark);
+  box.removeEventListener('change', clearMark);
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -435,7 +512,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * phone field's hidden country picker, for one), so prefer the listbox the combobox
  * points at and otherwise take only options that are on screen.
  */
-function openOptions(el: HTMLElement, visible: (el: Element) => boolean): HTMLElement[] {
+function openOptions(el: HTMLElement, visible: (el: Element) => boolean, before?: Set<HTMLElement>): HTMLElement[] {
   const doc = el.ownerDocument;
   const ids = `${el.getAttribute('aria-controls') ?? ''} ${el.getAttribute('aria-owns') ?? ''}`.trim();
   const lists = ids
@@ -443,9 +520,21 @@ function openOptions(el: HTMLElement, visible: (el: Element) => boolean): HTMLEl
     .map((i) => (i ? doc.getElementById(i) : null))
     .filter((n): n is HTMLElement => !!n);
   const scope: ParentNode[] = lists.length ? lists : [doc];
+  const selector = before ? '[role="option"], [data-automation-id="promptOption"]:not([role="option"] *)' : '[role="option"]';
+  const excluded = before ? `${WORKDAY_SELECTION}, ${WORKDAY_HIDDEN}, [data-jobfill-ui], [aria-disabled="true"]` : '[data-jobfill-ui], [aria-disabled="true"]';
   return scope
-    .flatMap((root) => Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')))
-    .filter((o) => o.getAttribute('aria-disabled') !== 'true' && !o.closest('[data-jobfill-ui]') && visible(o));
+    .flatMap((root) => Array.from(root.querySelectorAll<HTMLElement>(selector)))
+    .filter((o) => (!before || lists.length || !before.has(o)) && !o.closest(excluded) && visible(o));
+}
+
+function workdayOption(t: Target, r: Resolved, country: string, labels: string[]): number {
+  if (workdayDial(t.el)) {
+    const indices = labels.flatMap((label, index) => workdayOptionDial(label) === r.value ? [index] : []);
+    const names = indices.map((index) => (labels[index] ?? '').replace(/\(?\s*\+\d+\s*\)?/g, '').trim());
+    const match = country ? chooseWorkdayCountry(names, country) : -1;
+    return (indices[match] ?? indices[0]) ?? -1;
+  }
+  return r.key === 'country' ? chooseWorkdayCountry(labels, r.value) : chooseOption(labels, r.value, r.matcher);
 }
 
 async function waitForOptions(el: HTMLElement, visible: (el: Element) => boolean, timeoutMs: number): Promise<HTMLElement[]> {
@@ -461,9 +550,7 @@ async function waitForOptions(el: HTMLElement, visible: (el: Element) => boolean
 async function fillCombobox(t: Target, r: Resolved, timeoutMs: number, visible: (el: Element) => boolean): Promise<boolean> {
   const el = t.el;
   el.focus();
-  fire(el, 'mousedown');
-  fire(el, 'mouseup');
-  fire(el, 'click');
+  clickChoice(el);
   if (el instanceof HTMLInputElement) {
     // Typing filters long lists (countries, schools) down to a handful of options.
     setTypedValue(el, r.value);
@@ -481,11 +568,62 @@ async function fillCombobox(t: Target, r: Resolved, timeoutMs: number, visible: 
   }
   const option = options[index]!;
   option.scrollIntoView?.({ block: 'nearest' });
-  fire(option, 'mousedown');
-  fire(option, 'mouseup');
-  fire(option, 'click');
+  clickChoice(option);
   await wait(60);
   return true;
+}
+
+function clickChoice(el: HTMLElement) {
+  fire(el, 'mousedown');
+  fire(el, 'mouseup');
+  fire(el, 'click');
+}
+
+async function fillWorkdayChoice(t: Target, r: Resolved, country: string, timeoutMs: number, visible: (el: Element) => boolean): Promise<boolean> {
+  const { el } = t;
+  const prompt = t.kind === 'prompt' && el instanceof HTMLInputElement ? el : null;
+  const active = () => workdayVisible(el, visible);
+  const optionText = (o: HTMLElement) => o.textContent?.trim() || o.getAttribute('aria-label') || '';
+  const alreadyOpen = el.getAttribute('aria-expanded') === 'true';
+  const before = new Set(openOptions(el, visible, new Set()));
+  const choose = (labels: string[]) => workdayOption(t, r, country, labels);
+  const key = (name: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  const valueBefore = prompt?.value ?? '';
+  focusEvents(el, 'focus');
+  if (!alreadyOpen) {
+    const icon = prompt?.closest(WORKDAY_PROMPT)?.querySelector<HTMLElement>('[data-automation-id="promptIcon"]');
+    clickChoice(icon ?? el);
+  }
+  if (prompt && active()) {
+    setTypedValue(prompt, workdayDial(el) ? `+${r.value}` : r.value);
+    key('Enter');
+  }
+
+  try {
+    const deadline = Date.now() + timeoutMs;
+    while (active()) {
+      const choices = openOptions(el, visible, before);
+      const option = choices[choose(choices.map(optionText))];
+      if (option) {
+        option.scrollIntoView?.({ block: 'nearest' });
+        clickChoice(option);
+        await wait(60);
+        return active() && choose([currentValue(t)]) === 0;
+      }
+      if (choices.length && !prompt) break;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await wait(Math.min(80, remaining));
+    }
+    return false;
+  } finally {
+    if (active()) {
+      key('Escape');
+      if (el.getAttribute('aria-expanded') === 'true' && el instanceof HTMLButtonElement) clickChoice(el);
+      if (prompt && prompt.value !== valueBefore) setTypedValue(prompt, valueBefore);
+      focusEvents(el, 'blur');
+    }
+  }
 }
 
 function setTypedValue(el: HTMLInputElement, value: string) {
@@ -512,7 +650,7 @@ export function documentFor(t: Target, all: Target[]): 'resume' | 'coverLetter' 
   return all.filter((x) => x.kind === 'file').length === 1 ? 'resume' : null;
 }
 
-function fillSync(t: Target, r: Resolved): boolean {
+function fillSync(t: Target, r: Resolved, overwrite: boolean, workday: boolean, country: string): boolean {
   const el = t.el;
   switch (t.kind) {
     case 'text': {
@@ -524,14 +662,30 @@ function fillSync(t: Target, r: Resolved): boolean {
         return true;
       }
       if (input.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(r.value)) return false;
-      if (isTypeable(input)) typeText(input, r.value);
-      else setNativeValue(input, r.value);
-      return true;
+      if (workday || !isTypeable(input)) setNativeValue(input, r.value);
+      else typeText(input, r.value);
+      return !workday || !!input.value.trim();
+    }
+    case 'dateParts': {
+      const parts = workdayDateParts(el);
+      const date = workdayDateValue(r.value);
+      if (!parts || !date || (parts.day && !date.day && !parts.day.value)) return false;
+      const fields = ['month', 'year', 'day'] as const;
+      if (!overwrite && fields.some((part) => parts[part]?.value && date[part] && Number(parts[part]?.value) !== Number(date[part]))) {
+        return false;
+      }
+      for (const part of fields) {
+        const input = parts[part];
+        const value = date[part];
+        if (input && value && (overwrite || !input.value)) setNativeValue(input, value);
+      }
+      return !!currentValue(t);
     }
     case 'select': {
       const select = el as HTMLSelectElement;
       const options = Array.from(select.options);
-      const index = chooseOption(options.map((o) => o.text), r.value, r.matcher);
+      const labels = options.map((o) => workday && o.disabled ? '' : o.text);
+      const index = workday ? workdayOption(t, r, country, labels) : chooseOption(labels, r.value, r.matcher);
       if (index < 0) return false;
       select.value = options[index]!.value;
       fire(select, 'input');
@@ -556,16 +710,68 @@ function fillSync(t: Target, r: Resolved): boolean {
  * value are left alone unless `data.overwrite` is set, so a second run is harmless.
  */
 export async function fillPage(doc: Document, data: FillData, opts: EngineOptions = {}): Promise<FillReport> {
-  const { targets, keyOf, german } = analyse(doc, opts);
+  let page = analyse(doc, opts);
+  const workday = workdayApplication(doc) !== null;
+  const visible = opts.isVisible ?? defaultIsVisible;
+  const active = (t: Target) => !workday || workdayVisible(t.el, visible);
   // Location fields search a places API as you type, so give options time to arrive.
   const timeoutMs = opts.optionTimeoutMs ?? 2500;
   let filled = 0;
-  const done = new Set<Target>();
+  const done = new Set<HTMLElement>();
+  const failed = new Set<HTMLElement>();
   const comboboxes: [Target, Resolved][] = [];
 
+  function record(t: Target, ok: boolean) {
+    if (!active(t)) return;
+    if (!ok) {
+      failed.add(t.el);
+      return;
+    }
+    filled++;
+    done.add(t.el);
+    mark(t, FILLED_STYLE);
+  }
+
+  const savedCountry = profileValue(data.profile, 'country');
+  const fillNative = (t: Target, r: Resolved) => fillSync(t, r, data.overwrite, workday, savedCountry);
+  function fillChoice(t: Target, r: Resolved) {
+    if (t.kind === 'select') return fillNative(t, r);
+    return workday
+      ? fillWorkdayChoice(t, r, savedCountry, timeoutMs, visible)
+      : fillCombobox(t, r, timeoutMs, visible);
+  }
+
+  const countryChoice = (t: Target) =>
+    (t.kind === 'combobox' || t.kind === 'select' || t.kind === 'prompt') && page.keyOf.get(t) === 'country';
+  const dialChoice = (t: Target) =>
+    (t.kind === 'combobox' || t.kind === 'select' || t.kind === 'prompt') && workdayDial(t.el);
+
+  if (workday) {
+    // Workday can rebuild the address controls when the country changes.
+    const country = page.targets.find(countryChoice);
+    if (country && (data.overwrite || !currentValue(country))) {
+      const r = resolve(country, data, 'country', page.german);
+      if (r) {
+        record(country, await fillChoice(country, r));
+        page = analyse(doc, opts);
+      }
+    }
+    const dial = page.targets.find(dialChoice);
+    const phone = page.targets.find((t) => t.kind === 'text' && page.keyOf.get(t) === 'phone');
+    const { dial: code, number } = workdayPhone(profileValue(data.profile, 'phone'));
+    if (dial && phone && code && number && (data.overwrite || !currentValue(phone)) &&
+        workdayOptionDial(currentValue(dial)) !== code) {
+      record(dial, await fillChoice(dial, { value: code }));
+      page = analyse(doc, opts);
+    }
+  }
+
+  const { targets, keyOf, german } = page;
+  const dial = workday ? targets.find(dialChoice) : undefined;
   for (const t of targets) {
+    if (!active(t) || (workday && (countryChoice(t) || dialChoice(t)))) continue;
     if (!data.overwrite && currentValue(t)) {
-      done.add(t);
+      done.add(t.el);
       continue;
     }
     if (t.kind === 'file') {
@@ -579,7 +785,7 @@ export async function fillPage(doc: Document, data: FillData, opts: EngineOption
           fire(t.el, 'input');
           fire(t.el, 'change');
           filled++;
-          done.add(t);
+          done.add(t.el);
         } catch {
           // DataTransfer is missing in some test environments; leave the upload to the user.
         }
@@ -588,29 +794,26 @@ export async function fillPage(doc: Document, data: FillData, opts: EngineOption
     }
     const r = resolve(t, data, keyOf.get(t) ?? null, german);
     if (!r) continue;
-    if (t.kind === 'combobox') {
+    if (t.kind === 'combobox' || t.kind === 'prompt') {
       comboboxes.push([t, r]);
       continue;
     }
-    if (fillSync(t, r)) {
-      filled++;
-      done.add(t);
-      mark(t, FILLED_STYLE);
+    if (dial && t.kind === 'text' && r.key === 'phone') {
+      const { dial: code, number } = workdayPhone(r.value);
+      if (!number || (code && workdayOptionDial(currentValue(dial)) !== code)) continue;
+      r.value = number;
     }
+    record(t, fillNative(t, r));
   }
 
   // Custom dropdowns open one shared popup, so they have to go one at a time.
   for (const [t, r] of comboboxes) {
-    if (await fillCombobox(t, r, timeoutMs, opts.isVisible ?? defaultIsVisible)) {
-      filled++;
-      done.add(t);
-      mark(t, FILLED_STYLE);
-    }
+    if (active(t)) record(t, await fillChoice(t, r));
   }
 
   let needsYou = 0;
   for (const t of targets) {
-    if (done.has(t) || t.kind === 'file' || !t.required || currentValue(t)) continue;
+    if (!active(t) || done.has(t.el) || t.kind === 'file' || !t.required || (!failed.has(t.el) && currentValue(t))) continue;
     needsYou++;
     mark(t, ATTENTION_STYLE);
   }
@@ -671,7 +874,8 @@ export function describePage(doc: Document, data: FillData, opts: EngineOptions 
     }
     // Unlabelled widgets (a phone field's country-code picker) are noise in a list of questions.
     if (!key && (norm(question).length < 3 || DIAL_CODE.test(norm(question)))) continue;
-    const answer = key ? undefined : findAnswer(data.answers, t.question);
+    if (workdayDial(t.el)) continue;
+    const answer = key ? undefined : answerFor(t, data.answers);
     const value = key ? profileValue(data.profile, key) : (answer?.answer ?? '');
     const status: RowStatus = pageValue ? 'onPage' : value ? 'ready' : key ? 'missing' : 'unknown';
     rows.push({ target: t, question, key, answer, value, pageValue, status, choices: choicesOf(t) });
@@ -695,6 +899,9 @@ export function revealTarget(t: Target): void {
 /** Fields that look like a job application rather than a login or search box. */
 export function looksLikeApplication(doc: Document, opts: EngineOptions = {}): boolean {
   const { targets, keyOf } = analyse(doc, opts);
+  if (workdayApplication(doc)) {
+    return targets.some((t) => t.el.closest(WORKDAY_FIELD) || workdayKey(t.el));
+  }
   if (targets.length < 3) return false;
   const keys = new Set(keyOf.values());
   const hasFile = targets.some((t) => t.kind === 'file');
@@ -710,7 +917,7 @@ export function captureAnswers(doc: Document, opts: EngineOptions = {}): { quest
   const seen = new Set<string>();
   const { targets, keyOf } = analyse(doc, opts);
   for (const t of targets) {
-    if (t.kind === 'file' || keyOf.get(t)) continue;
+    if (t.kind === 'file' || t.kind === 'consent' || keyOf.get(t)) continue;
     const question = cleanLabel(t.question);
     const answer = currentValue(t);
     const key = norm(question);

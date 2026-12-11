@@ -1,0 +1,34 @@
+<form data-automation-id="applyFlowQuestionnairePage" id="questions" hidden>
+  <h2 data-de="Bewerbungsfragen">Application Questions</h2>
+  <div data-automation-id="formField-workAuthorization">
+    <p id="authorization-label" data-de="Sind Sie berechtigt, in Deutschland zu arbeiten?">Are you authorized to work in Germany?</p>
+    <div role="radiogroup" aria-labelledby="authorization-label">
+      <label><input id="authorized-yes" type="radio" aria-required="true"><span data-de="Ja">Yes</span></label>
+      <label><input id="authorized-no" type="radio"><span data-de="Nein">No</span></label>
+    </div>
+  </div>
+  <div data-automation-id="formField-sponsorship">
+    <label for="sponsorship" data-de="Benötigen Sie ein Visum?">Will you require visa sponsorship?</label>
+    <button id="sponsorship" type="button" aria-haspopup="listbox" aria-expanded="false"
+      aria-required="true" data-options="Yes|No" data-options-de="Ja|Nein" data-unlinked data-de="Bitte auswählen">Select One</button>
+  </div>
+  <div data-automation-id="formField-startDate">
+    <label data-de="Frühestmöglicher Eintrittstermin">Earliest start date</label>
+    <div data-automation-id="dateSection">
+      <input id="start-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" role="spinbutton"
+        aria-label="Month" aria-required="true" maxlength="2" placeholder="MM">
+      /
+      <input id="start-dateSectionYear-input" data-automation-id="dateSectionYear-input" role="spinbutton"
+        aria-label="Year" aria-required="true" maxlength="4" placeholder="YYYY">
+    </div>
+  </div>
+  <div data-automation-id="formField-shift">
+    <label for="shift" data-de="Welche Schicht bevorzugen Sie?">Which shift do you prefer?</label>
+    <button id="shift" type="button" aria-haspopup="listbox" aria-expanded="false"
+      data-options="Morning|Afternoon" data-options-de="Morgens|Nachmittags" data-de="Bitte auswählen" aria-required="true">Select One</button>
+  </div>
+  <div data-automation-id="formField-terms">
+    <label><input id="terms" type="checkbox" required><span data-de="Ich stimme den Bedingungen zu">I accept the terms</span></label>
+  </div>
+  <button data-automation-id="pageFooterNextButton" data-de="Bewerbung absenden">Submit</button>
+</form>

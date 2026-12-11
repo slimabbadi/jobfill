@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { captureAnswers, collectTargets, documentFor, fillPage, looksLikeApplication } from '../src/lib/fill';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { captureAnswers, collectTargets, describePage, documentFor, fillPage, looksLikeApplication } from '../src/lib/fill';
 import { classify } from '../src/lib/fields';
 import type { FillData } from '../src/lib/types';
+import { workdayFixture } from './workday-fixture';
 
 const opts = { isVisible: () => true, optionTimeoutMs: 50 };
 
@@ -183,6 +184,121 @@ describe('SmartRecruiters-style form', () => {
     const report = await fillPage(document, data, opts);
     expect($<HTMLTextAreaElement>('#open-question').value).toBe('');
     expect(report.needsYou).toBe(1);
+  });
+});
+
+describe('Workday application wizard', () => {
+  const workdayOpts = { ...opts, optionTimeoutMs: 180 };
+  const workdayData: FillData = {
+    ...data,
+    profile: {
+      ...data.profile,
+      country: 'Deutschland',
+      phone: '+49 (0)151 2345678',
+      address1: 'Musterstraße 1',
+      city: 'Berlin',
+      postalCode: '10115',
+      startDate: '01.06.2027',
+    },
+    answers: [
+      ...data.answers,
+      { id: '2', question: 'Which shift do you prefer?', answer: 'Night', updatedAt: 0 },
+      { id: '3', question: 'Welche Schicht bevorzugen Sie?', answer: 'Night', updatedAt: 0 },
+      { id: '4', question: 'I accept the terms', answer: 'Yes', updatedAt: 0 },
+    ],
+  };
+
+  function loadWorkday(lang: 'en' | 'de') {
+    const { html, script } = workdayFixture(lang);
+    document.documentElement.lang = lang;
+    document.body.innerHTML = html;
+    const widgets = document.createElement('script');
+    widgets.textContent = script;
+    document.body.append(widgets);
+  }
+
+  afterEach(() => document.documentElement.removeAttribute('lang'));
+
+  it.each([
+    { lang: 'en', country: 'Germany', sponsorship: 'No' },
+    { lang: 'de', country: 'Deutschland', sponsorship: 'Nein' },
+  ] as const)('fills only the current step in $lang', async ({ lang, country, sponsorship }) => {
+    loadWorkday(lang);
+    expect(looksLikeApplication(document, workdayOpts)).toBe(true);
+
+    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 9, needsYou: 0 });
+    expect($('#country').textContent).toBe(country);
+    expect($<HTMLInputElement>('#first').value).toBe('Ada');
+    expect($('#first').dataset).toMatchObject({ reactValue: 'Ada', changed: 'Ada', blurred: 'Ada' });
+    expect($<HTMLInputElement>('#last').value).toBe('Lovelace');
+    expect($<HTMLInputElement>('#street').value).toBe('Musterstraße 1');
+    expect($<HTMLInputElement>('#city').value).toBe('Berlin');
+    expect($<HTMLInputElement>('#postal').value).toBe('10115');
+    expect($<HTMLInputElement>('#email').value).toBe('ada@example.com');
+    expect($('#phoneNumber--countryPhoneCode + ul').textContent).toBe(`${country} (+49)`);
+    expect($<HTMLInputElement>('#phone').value).toBe('1512345678');
+    expect($('#source--source + ul').textContent).toBe('LinkedIn');
+    expect($<HTMLInputElement>('#authorized-yes').checked).toBe(false);
+    expect($('#questions').hidden).toBe(true);
+    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 0, needsYou: 0 });
+
+    $('#information button[data-automation-id="pageFooterNextButton"]').click();
+
+    expect(looksLikeApplication(document, workdayOpts)).toBe(true);
+    const rows = describePage(document, workdayData, workdayOpts);
+    expect(rows.some(({ target }) => target.el.id === 'first')).toBe(false);
+    expect(rows.filter(({ key }) => key === 'startDate')).toHaveLength(1);
+    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 3, needsYou: 2 });
+    expect($<HTMLInputElement>('#authorized-yes').checked).toBe(true);
+    expect($('#sponsorship').textContent).toBe(sponsorship);
+    expect($<HTMLInputElement>('#start-dateSectionMonth-input').value).toBe('06');
+    expect($<HTMLInputElement>('#start-dateSectionYear-input').value).toBe('2027');
+    expect($('#shift').getAttribute('aria-expanded')).toBe('false');
+    expect($('#shift').style.outline).toMatch(/#d99a1e|rgb\(217, 154, 30\)/i);
+    expect($('#terms').style.outline).toMatch(/#d99a1e|rgb\(217, 154, 30\)/i);
+    expect($<HTMLInputElement>('#terms').checked).toBe(false);
+    expect($('#questions').dataset.submitted).toBeUndefined();
+  });
+
+  it('leaves the number blank when its international code is unavailable', async () => {
+    loadWorkday('en');
+    $('#phoneNumber--countryPhoneCode').dataset.options = 'India (+91)';
+    await fillPage(document, workdayData, workdayOpts);
+
+    expect($('#phoneNumber--countryPhoneCode + ul').textContent?.trim()).toBe('India (+91)');
+    expect($<HTMLInputElement>('#phone').value).toBe('');
+    expect($('#phone').style.outline).toMatch(/#d99a1e|rgb\(217, 154, 30\)/i);
+  });
+
+  it('fills only the missing part of an incomplete date when it matches the saved date', async () => {
+    loadWorkday('en');
+    $('#information').hidden = true;
+    $('#questions').hidden = false;
+    $<HTMLInputElement>('#start-dateSectionMonth-input').value = '6';
+    await fillPage(document, workdayData, workdayOpts);
+
+    expect($<HTMLInputElement>('#start-dateSectionMonth-input').value).toBe('6');
+    expect($<HTMLInputElement>('#start-dateSectionYear-input').value).toBe('2027');
+  });
+
+  it('flags an incomplete date with a month that conflicts with the saved date', async () => {
+    loadWorkday('en');
+    $('#information').hidden = true;
+    $('#questions').hidden = false;
+    $<HTMLInputElement>('#start-dateSectionMonth-input').value = '04';
+    await fillPage(document, workdayData, workdayOpts);
+
+    expect($<HTMLInputElement>('#start-dateSectionMonth-input').value).toBe('04');
+    expect($<HTMLInputElement>('#start-dateSectionYear-input').value).toBe('');
+    expect($('[data-automation-id="formField-startDate"]').style.outline).toMatch(/#d99a1e|rgb\(217, 154, 30\)/i);
+  });
+
+  it('keeps candidate sign-in fields out of the application', async () => {
+    loadWorkday('en');
+    $('#information').insertAdjacentHTML('beforeend', '<input type="password" aria-label="Password">');
+    expect(looksLikeApplication(document, workdayOpts)).toBe(false);
+    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 0, needsYou: 0 });
+    expect($<HTMLInputElement>('#email').value).toBe('');
   });
 });
 

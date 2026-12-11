@@ -2,7 +2,7 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { browser } from 'wxt/browser';
 import { captureAnswers, describePage, fillPage, looksLikeApplication } from '@/lib/fill';
 import { createPanel } from '@/content/panel';
-import { extractJob, looksLikeConfirmation } from '@/lib/job';
+import { detectAts, extractJob, looksLikeConfirmation } from '@/lib/job';
 import {
   findApplication,
   getAll,
@@ -16,6 +16,7 @@ import {
 import type { FillReport, Message, PageInfo } from '@/lib/types';
 import { relativeDay } from '@/lib/dates';
 import { norm } from '@/lib/text';
+import { workdayApplication } from '@/lib/workday';
 
 /** Final submit buttons, in English and German (matched after norm(), so "Bewerbung absenden"). */
 const SUBMIT_TEXT =
@@ -59,7 +60,12 @@ export default defineContentScript({
       if (settings.enabled && panel?.isOpen) panel.refresh();
     }
 
-    async function fill(): Promise<FillReport> {
+    let filling: Promise<FillReport> | undefined;
+    function fill(): Promise<FillReport> {
+      return filling ??= fillCurrentStep().finally(() => { filling = undefined; });
+    }
+
+    async function fillCurrentStep(): Promise<FillReport> {
       const data = await getAll();
       if (!data.settings.enabled) return { filled: 0, needsYou: 0 };
       const report = await fillPage(document, {
@@ -134,6 +140,8 @@ export default defineContentScript({
     function onSubmit(e: Event) {
       const form = e.target;
       if (!e.isTrusted || !(form instanceof HTMLFormElement)) return;
+      // Workday also submits forms to move between steps. Its final click or confirmation logs the job.
+      if (workdayApplication(document)) return;
       // A search box or newsletter signup elsewhere on the page is a form too.
       if (form.querySelectorAll('input, select, textarea').length < 3) return;
       if (filledHere || looksLikeApplication(document)) void submitted();
@@ -143,15 +151,23 @@ export default defineContentScript({
     document.addEventListener('submit', onSubmit, true);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const observer = new MutationObserver(() => {
+    const workday = detectAts(new URL(location.href))?.ats.name === 'Workday';
+    const observer = new MutationObserver((changes) => {
+      if (!changes.some(({ target, type }) => type === 'childList' ||
+        (target instanceof HTMLElement && !target.closest('[data-jobfill-ui]') && !target.matches('input, button, select, textarea')))) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        void refresh();
-        void checkConfirmation();
+        void refresh().catch(console.error);
+        void checkConfirmation().catch(console.error);
       }, 700);
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      ...(workday && { attributeFilter: ['hidden', 'inert', 'aria-hidden', 'class', 'style'] }),
+    });
     ctx.onInvalidated(() => {
+      clearTimeout(timer);
       observer.disconnect();
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('submit', onSubmit, true);
@@ -161,7 +177,7 @@ export default defineContentScript({
     const stopWatching = onChange(() => void refresh());
     ctx.onInvalidated(stopWatching);
 
-    ui.onFill(() => void fill());
+    ui.onFill(() => void fill().catch(console.error));
     ui.onDismiss(() => {
       dismissed = true;
       ui.setButtonVisible(false);
