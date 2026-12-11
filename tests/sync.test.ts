@@ -21,6 +21,8 @@ vi.mock('wxt/browser', () => ({
 
 const server = 'https://jobs.example.com';
 const token = 'x'.repeat(43);
+const originalEpoch = 'c0c0259c-cffe-412b-8a35-582c21a7b037';
+const restoredEpoch = 'e56a529b-eebc-461d-9e12-3323fe1bdbb3';
 const job = { company: 'Acme', title: 'Developer', location: '', url: '', urlKey: '', source: '' };
 let now: number;
 
@@ -124,4 +126,101 @@ it('treats a 404 on a pull as a server problem, not a skipped change', async () 
   await engine.configureSync(server, token);
   await engine.kickSync();
   expect(await engine.getSyncStatus()).toMatchObject({ error: expect.stringContaining('couldn’t sync') });
+});
+
+it('keeps the cursor for the same epoch after reconfiguring sync', async () => {
+  const { configureSync, editLocalApplication, kickSync, pauseSync } = await import('../src/lib/sync-client');
+  await editLocalApplication({ kind: 'record', job, status: 'saved' });
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json(JSON.parse(String(init.body)))
+      : Response.json({ changes: [], cursor: 9, more: false, epoch: originalEpoch }));
+  await configureSync(server, token);
+  await kickSync();
+  expect(fetchServer.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1);
+
+  await pauseSync();
+  fetchServer.mockClear();
+  await configureSync(server, token);
+  await kickSync();
+  expect(fetchServer).toHaveBeenCalled();
+  for (const [url, init] of fetchServer.mock.calls) {
+    expect(init.method).toBe('GET');
+    expect(url.searchParams.get('cursor')).toBe('9');
+  }
+  expect(storage.get('syncState')).toMatchObject({ cursor: 9, epoch: originalEpoch, queue: [] });
+});
+
+it('persists the reset cursor and requeues acknowledged local jobs when the server epoch changes', async () => {
+  let engine = await import('../src/lib/sync-client');
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied' });
+  if (!saved) throw new Error('Expected the local job to be saved');
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json(JSON.parse(String(init.body)))
+      : Response.json({ changes: [], cursor: 9, more: false, epoch: originalEpoch }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0 });
+
+  fetchServer.mockClear();
+  fetchServer.mockImplementation(async (url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? new Response(null, { status: 503 })
+      : Response.json({ changes: [], cursor: Number(url.searchParams.get('cursor')), more: false, epoch: restoredEpoch }));
+  await engine.kickSync();
+  expect(fetchServer.mock.calls[0]?.[0].searchParams.get('cursor')).toBe('9');
+  expect(storage.get('syncState')).toMatchObject({
+    cursor: 0, epoch: restoredEpoch, queue: [{ kind: 'upsert', job: saved }],
+  });
+
+  vi.resetModules();
+  engine = await import('../src/lib/sync-client');
+  now += 30_000;
+  const recovered = { ...saved, id: 'restored-server-job', company: 'Other' };
+  fetchServer.mockClear();
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json(JSON.parse(String(init.body)))
+      : Response.json({
+        changes: [{ kind: 'upsert', job: recovered }], cursor: 2, more: false, epoch: restoredEpoch,
+      }));
+  await engine.kickSync();
+  const pulls = fetchServer.mock.calls.filter(([, init]) => init.method === 'GET');
+  const pushes = fetchServer.mock.calls.filter(([, init]) => init.method === 'POST');
+  expect(pulls.map(([url]) => url.searchParams.get('cursor'))).toEqual(['0', '0']);
+  expect(pushes.map(([, init]) => JSON.parse(init.body))).toEqual([{ kind: 'upsert', job: saved }]);
+  expect(storage.get('applications')).toEqual([saved, recovered]);
+  expect(storage.get('syncState')).toMatchObject({ cursor: 2, epoch: restoredEpoch, queue: [] });
+});
+
+it('detects a restore before pushing pending changes and keeps those changes behind the replay', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  const removed = await engine.editLocalApplication({ kind: 'record', job: { ...job, title: 'Engineer' }, status: 'saved' });
+  if (!saved || !removed) throw new Error('Expected both local jobs to be saved');
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json(JSON.parse(String(init.body)))
+      : Response.json({ changes: [], cursor: 9, more: false, epoch: originalEpoch }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  await engine.pauseSync();
+  await engine.editLocalApplication({ kind: 'delete', id: removed.id });
+
+  fetchServer.mockClear();
+  fetchServer.mockImplementation(async (url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json(JSON.parse(String(init.body)))
+      : Response.json({ changes: [], cursor: Number(url.searchParams.get('cursor')), more: false, epoch: restoredEpoch }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  expect(fetchServer.mock.calls[0]?.[1].method).toBe('GET');
+  const pushes = fetchServer.mock.calls.filter(([, init]) => init.method === 'POST');
+  expect(pushes.map(([, init]) => JSON.parse(init.body))).toMatchObject([
+    { kind: 'upsert', job: { id: saved.id } },
+    { kind: 'delete', id: removed.id },
+  ]);
+  expect(storage.get('applications')).toEqual([saved]);
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0 });
 });

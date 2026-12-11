@@ -1,4 +1,4 @@
-import { bigint, index, pgSequence, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
+import { bigint, index, pgSequence, pgTable, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
@@ -127,9 +127,10 @@ export type Email = typeof emails.$inferSelect;
 export const JUDGES = ['words', 'jev', 'chat'] as const;
 export type JudgeName = (typeof JUDGES)[number];
 
-/** Choices made in Settings. At most one row. */
+/** Settings and sync metadata for this instance. One row. */
 export const appSettings = pgTable('app_settings', {
   id: text('id').primaryKey(),
   /** What decides whether an email is a rejection, offer, interview or receipt. */
   judge: text('judge', { enum: JUDGES }).notNull().default('words'),
+  syncEpoch: uuid('sync_epoch').notNull().defaultRandom(),
 });

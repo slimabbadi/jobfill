@@ -36,4 +36,9 @@ export const syncChange = z.discriminatedUnion('kind', [
 export type SyncChange = z.infer<typeof syncChange>;
 
 export const syncCursor = z.number().int().nonnegative();
-export const syncPull = z.object({ changes: z.array(syncChange), cursor: syncCursor, more: z.boolean() });
+export const syncPull = z.object({
+  changes: z.array(syncChange),
+  cursor: syncCursor,
+  more: z.boolean(),
+  epoch: z.uuid().optional(),
+});

@@ -79,7 +79,9 @@ describe('job sync', () => {
     const first = await pullChanges(db, 0);
     expect(first.changes).toMatchObject([{ kind: 'upsert', job: { history: posting.history } }]);
     await upsert();
-    expect(await pullChanges(db, first.cursor)).toEqual({ changes: [], cursor: first.cursor, more: false });
+    expect(await pullChanges(db, first.cursor)).toEqual({
+      changes: [], cursor: first.cursor, more: false, epoch: first.epoch,
+    });
   });
 
   it('matches posting URLs and normalized company and role, including jobs imported before sync', async () => {

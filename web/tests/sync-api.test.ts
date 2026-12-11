@@ -5,6 +5,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { GET, POST } from '@/app/api/sync/route';
 import { createDeviceToken, listDeviceTokens, revokeDeviceToken } from '@/lib/device-tokens';
 import * as schema from '@/lib/db/schema';
+import { syncPull } from '@shared/sync-protocol';
 
 const { getDb, viewer } = vi.hoisted(() => ({ getDb: vi.fn(), viewer: vi.fn() }));
 vi.mock('@/lib/db', () => ({ get db() { return getDb(); } }));
@@ -59,4 +60,17 @@ it('also accepts an owner session and validates cursor and content type', async 
   const response = await send();
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
+});
+
+it('returns a stable database epoch on successive pulls', async () => {
+  viewer.mockResolvedValue('owner');
+  const first = syncPull.parse(await (await send()).json());
+  expect(first.epoch).toMatch(/^[a-f0-9-]{36}$/);
+
+  expect((await send(undefined, { ...mutation, id: 'epoch-test-job' })).status).toBe(200);
+  const response = await GET(new Request(`${api}?cursor=${first.cursor}`));
+  expect(response.status).toBe(200);
+  const next = syncPull.parse(await response.json());
+  expect(next.changes).toContainEqual({ kind: 'delete', id: 'epoch-test-job' });
+  expect(next.epoch).toBe(first.epoch);
 });

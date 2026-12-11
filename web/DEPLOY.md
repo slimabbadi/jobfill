@@ -281,8 +281,11 @@ docker compose -f docker-compose.prod.yml up -d --wait db
 docker compose -f docker-compose.prod.yml stop web worker
 docker compose -f docker-compose.prod.yml exec -T db \
   pg_restore -U jobfill -d jobfill --clean --if-exists --single-transaction --exit-on-error \
-  < "$work/restore.dump"
-docker compose -f docker-compose.prod.yml up -d
+  < "$work/restore.dump" &&
+  docker compose -f docker-compose.prod.yml run --rm migrate &&
+  docker compose -f docker-compose.prod.yml exec -T db \
+    psql -U jobfill -d jobfill -v ON_ERROR_STOP=1 -c "UPDATE app_settings SET sync_epoch = gen_random_uuid() WHERE id = 'app';" &&
+  docker compose -f docker-compose.prod.yml up -d
 rm -rf "$work"
 ```
 
@@ -290,10 +293,12 @@ If the Pi is fine and you only need a recent copy, skip R2 and the key: use a pl
 `/opt/jobfill/backups` (`jobfill-YYYY-MM-DD.dump`, or the `before-<tag>.dump` that
 `deploy/pi-update.sh` writes) in place of `"$work/restore.dump"`.
 
-For a rollback to an older dump, start sync from a fresh browser profile so it reads the
-restored job list from the beginning. Keep the old browser’s extension backup if you need to
-recover newer jobs. Tokens created after the dump must be created again. If the auth secret
-changed, reconnect Gmail.
+The migration adds sync metadata to older dumps. The SQL then rotates the sync epoch, which
+a dump otherwise restores to its saved value. Resume sync in the same browser profiles.
+Extensions that previously recorded the server's epoch will send their local jobs again and
+read the restored job list from the beginning. Before a future restore, let each browser
+complete a sync with the updated extension and server so it records the epoch.
+Tokens created after the dump must be created again. If the auth secret changed, reconnect Gmail.
 
 ### Monthly restore test
 

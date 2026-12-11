@@ -78,6 +78,13 @@
       "when": 1796983433751,
       "tag": "0010_extension_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796991714031,
+      "tag": "0011_sync_epoch",
+      "breakpoints": true
     }
   ]
 }
