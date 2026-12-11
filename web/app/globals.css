@@ -293,5 +293,6 @@ a.stat:hover { background: var(--bg-hover); }
 .setting .field { max-width: 340px; }
 .setting h2 { font-size: 15px; }
 .setting-body p { color: var(--text-2); }
+.setting-body .problem { color: var(--danger); }
 .setting-body + form > .setting-body { padding-top: 0; }
 .setting-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 20px; background: rgb(255 255 255 / 0.02); border-top: 1px solid var(--line); }
