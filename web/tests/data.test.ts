@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { sql } from 'drizzle-orm';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
 import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
@@ -466,6 +467,17 @@ describe('syncing Gmail', () => {
     expect(await discoverCached(db, judge, 40, start)).toEqual({ checked: 0, found: 0, left: 0 });
     expect(asked).toHaveLength(1);
     expect((await foundApplications(db))[0]).toMatchObject({ company: 'Initech' });
+  });
+
+  it('migrates indexes for Gmail discovery order and expiry', async () => {
+    const indexes = await db.select({ definition: sql<string>`indexdef` })
+      .from(sql`pg_indexes`)
+      .where(sql`tablename = 'gmail_messages'`);
+
+    expect(indexes.map(({ definition }) => definition)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/gmail_messages_received.*\(received_at\)$/),
+      expect.stringMatching(/gmail_messages_discovery.*\(received_at DESC\).*WHERE.*fetched_at IS NOT NULL.*judged_at IS NULL/),
+    ]));
   });
 
   it('waits when Gmail asks to slow down, and keeps the queue', async () => {
