@@ -102,7 +102,7 @@ export function Applications({ data }: { data: StoreData }) {
         <List apps={visible} onOpen={setOpenId} />
       )}
 
-      {openId && <AppDrawer key={openId} app={open ?? null} onClose={() => setOpenId(null)} />}
+      {(openId === 'new' || open) && <AppDrawer key={openId} app={open ?? null} onClose={() => setOpenId(null)} />}
     </>
   );
 }

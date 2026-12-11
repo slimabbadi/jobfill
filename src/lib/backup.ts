@@ -1,6 +1,8 @@
 import type { Application } from './types';
-import { STATUS_LABEL, STATUSES } from './types';
+import { STATUS_LABEL } from './types';
 import { getAll, getSettings, replaceAll, saveSettings } from './store';
+import { syncApplication } from './sync-protocol';
+import { z } from 'zod';
 
 const FORMAT = 'jobfill-backup';
 
@@ -26,10 +28,10 @@ export async function restoreJson(text: string): Promise<{ applications: number;
     throw new Error('This file isn’t valid JSON. Choose a file exported from Jobfill.');
   }
   if (parsed.format !== FORMAT) throw new Error('This file isn’t a Jobfill backup.');
-  const applications = Array.isArray(parsed.applications) ? (parsed.applications as Application[]) : [];
+  const parsedApplications = z.array(syncApplication).safeParse(parsed.applications ?? []);
   const answers = Array.isArray(parsed.answers) ? parsed.answers : [];
-  const valid = applications.every((a) => a && typeof a.id === 'string' && STATUSES.includes(a.status));
-  if (!valid) throw new Error('The backup’s application list is damaged, so nothing was changed.');
+  if (!parsedApplications.success) throw new Error('The backup’s application list is damaged, so nothing was changed.');
+  const applications = parsedApplications.data;
   const current = await getAll();
   await replaceAll({
     profile: (parsed.profile as typeof current.profile) ?? {},

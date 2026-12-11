@@ -5,6 +5,7 @@ import { saveSettings } from '@/lib/store';
 import { applicationsCsv, downloadText, restoreJson } from '@/lib/backup';
 import type { StoreData } from '@/ui/useStore';
 import { exportBackup } from './App';
+import { SyncSettings } from './SyncSettings';
 
 export function SettingsPage({ data }: { data: StoreData }) {
   const { settings } = data;
@@ -14,7 +15,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
   async function restore(file: File | undefined) {
     setMessage('');
     if (!file) return;
-    if (!confirm('Restoring replaces your profile, saved answers and applications with the backup’s. Continue?')) return;
+    if (!confirm('Restore your profile and saved answers from this file? If you’ve set up sync, backup jobs merge with your list. Otherwise they replace it.')) return;
     try {
       const result = await restoreJson(await file.text());
       setMessage(`Restored ${result.applications} applications and ${result.answers} saved answers.`);
@@ -33,11 +34,12 @@ export function SettingsPage({ data }: { data: StoreData }) {
         </div>
       </header>
 
+      <SyncSettings />
+
       <section className="panel">
         <h2>Backup</h2>
         <p className="muted">
-          Everything Jobfill knows is stored in this browser only. Uninstalling the extension or clearing browser data
-          deletes it, so keep a backup file somewhere safe.
+          Uninstalling the extension or clearing browser data deletes your local data. Keep a backup file somewhere safe.
         </p>
         <p className="small">{last ? `Last backup: ${last}` : 'No backup yet.'}</p>
         <div className="actions">

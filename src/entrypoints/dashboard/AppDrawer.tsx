@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { extractJob, urlKey } from '@/lib/job';
-import { deleteApplication, findApplication, getApplications, id, saveApplications, updateApplication } from '@/lib/store';
+import { addApplication, deleteApplication, id, updateApplication } from '@/lib/store';
 
 interface Draft {
   url: string;
@@ -106,17 +106,15 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
       setMessage('Add at least a company or a role.');
       return;
     }
-    const apps = await getApplications();
-    const existing = findApplication(apps, fields);
-    if (existing) {
-      setMessage(`You already track this job (${STATUS_LABEL[existing.status]}). Search for ${existing.company} to open it.`);
+    const now = Date.now();
+    const newId = id();
+    const saved = await addApplication({
+      id: newId, ...fields, createdAt: now, updatedAt: now, history: [{ status: fields.status, at: now }],
+    });
+    if (saved.id !== newId) {
+      setMessage(`You already track this job (${STATUS_LABEL[saved.status]}). Search for ${saved.company} to open it.`);
       return;
     }
-    const now = Date.now();
-    await saveApplications([
-      { id: id(), ...fields, createdAt: now, updatedAt: now, history: [{ status: fields.status, at: now }] },
-      ...apps,
-    ]);
     onClose();
   }
 

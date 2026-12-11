@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { browser } from 'wxt/browser';
 import { Icon, Mark } from '@/ui/icons';
 import { useStore } from '@/ui/useStore';
 import { isStale } from '@/lib/dates';
@@ -32,6 +33,7 @@ export function App() {
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash());
+    void browser.runtime.sendMessage({ type: 'sync-open' });
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
   }, []);
@@ -66,7 +68,7 @@ export function App() {
             </li>
           ))}
         </ul>
-        <p className="rail-note small">Everything stays in this browser. No account, no limits.</p>
+        <p className="rail-note small">Works locally with optional job sync.</p>
       </nav>
       <main className="main">
         {backupDue && page !== 'settings' && (
@@ -75,7 +77,7 @@ export function App() {
               {data.settings.lastBackupAt
                 ? 'Your last backup is more than a week old.'
                 : 'You haven’t backed up yet.'}{' '}
-              Your applications live only in this browser, and uninstalling Jobfill deletes them.
+              Uninstalling Jobfill deletes your local data.
             </p>
             <button className="btn" type="button" onClick={exportBackup}>
               Export backup

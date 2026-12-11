@@ -7,7 +7,7 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   manifest: {
     name: 'Jobfill',
-    description: 'Fill job applications from your saved details and track where you applied. Local, no account, no limits.',
+    description: 'Fill job applications from your saved details and track where you applied. Local by default, with optional sync to your own server.',
     permissions: ['storage', 'unlimitedStorage', 'activeTab', 'alarms', 'downloads'],
     host_permissions: ['<all_urls>'],
     commands: {

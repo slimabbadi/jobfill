@@ -1,0 +1,261 @@
+import { browser } from 'wxt/browser';
+import { syncChange, syncPull } from './sync-protocol';
+import type { SyncChange, SyncMutation } from './sync-protocol';
+import { editApplications, getApplications } from './store';
+import type { ApplicationEdit, Shape } from './store';
+import type { Application } from './types';
+
+export const SYNC_ALARM = 'job-sync';
+export const SYNC_RETRY = 'job-sync-retry';
+
+interface Credentials {
+  url: string;
+  token: string;
+}
+
+interface SyncState {
+  url: string;
+  token?: string;
+  generation: string;
+  cursor: number;
+  queue: SyncMutation[];
+  lastSync?: number;
+  error?: string;
+  failures?: number;
+  retryAt?: number;
+}
+
+export interface SyncStatus {
+  url: string;
+  enabled: boolean;
+  pending: number;
+  lastSync?: number;
+  error?: string;
+}
+
+async function readState(): Promise<SyncState | undefined> {
+  return (await browser.storage.local.get('syncState')).syncState as SyncState | undefined;
+}
+
+export async function getSyncStatus(): Promise<SyncStatus> {
+  const state = await readState();
+  return {
+    url: state?.url ?? '',
+    enabled: !!state?.token,
+    pending: state?.queue.length ?? 0,
+    lastSync: state?.lastSync,
+    error: state?.error,
+  };
+}
+
+// A single background instance writes jobs and the queue together. Network waits stay outside this lock.
+let writes = Promise.resolve();
+function write<T>(fn: () => Promise<T>): Promise<T> {
+  const result = writes.then(fn);
+  writes = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+export async function editLocalApplication(edit: ApplicationEdit): Promise<Application | undefined> {
+  const job = await write(async () => {
+    const { apps, job, change } = editApplications(await getApplications(), edit);
+    if (!change) return job;
+    const state = await readState();
+    if (state) state.queue.push(change);
+    await browser.storage.local.set({ applications: apps, ...(state ? { syncState: state } : {}) });
+    return job;
+  });
+  kickSync();
+  return job;
+}
+
+export async function restoreLocalBackup(data: Shape): Promise<void> {
+  await write(async () => {
+    const state = await readState();
+    if (!state) {
+      await browser.storage.local.set(data);
+      return;
+    }
+    const applications = new Map((await getApplications()).map((app) => [app.id, app]));
+    for (const job of data.applications) {
+      const current = applications.get(job.id);
+      if (!current || job.updatedAt > current.updatedAt) applications.set(job.id, job);
+      state.queue.push({ kind: 'upsert', job });
+    }
+    await browser.storage.local.set({ ...data, applications: [...applications.values()], syncState: state });
+  });
+  kickSync();
+}
+
+function credentials(rawUrl: string, rawToken: string): Credentials {
+  const url = URL.parse(rawUrl.trim());
+  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (!url || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('Enter the server’s HTTPS address, without a path.');
+  }
+  const token = rawToken.trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Copy a device token from the server’s Browser extension settings.');
+  return { url: url.origin, token };
+}
+
+async function request(config: Credentials, cursor: number, mutation?: SyncMutation): Promise<unknown> {
+  const url = new URL('/api/sync', config.url);
+  if (!mutation) url.searchParams.set('cursor', String(cursor));
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: mutation ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${config.token}`, ...(mutation ? { 'Content-Type': 'application/json' } : {}) },
+      body: mutation && JSON.stringify(mutation),
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new Error('Couldn’t reach the server. Check the address and your connection.');
+  }
+  if (response.status === 401) throw new Error('The server rejected this token. Create a new device token and update sync.');
+  if (!response.ok) throw new Error('The server couldn’t sync your jobs. Check that it is running the latest Jobfill version.');
+  return response.json().catch(() => undefined);
+}
+
+export async function testConnection(url: string, token: string): Promise<void> {
+  const current = await readState();
+  const config = credentials(url, token || (URL.parse(url.trim())?.origin === current?.url ? current?.token ?? '' : ''));
+  if (!syncPull.safeParse(await request(config, 0)).success) {
+    throw new Error('This address didn’t return a Jobfill job list. Check the server address.');
+  }
+}
+
+export async function configureSync(url: string, token: string): Promise<void> {
+  await write(async () => {
+    const current = await readState();
+    const config = credentials(url, token || (URL.parse(url.trim())?.origin === current?.url ? current?.token ?? '' : ''));
+    const generation = crypto.randomUUID();
+    let state: SyncState;
+    if (current?.url === config.url && (current.token || current.cursor || current.queue.length)) {
+      state = { ...current, ...config, generation, error: undefined, failures: undefined, retryAt: undefined };
+    } else {
+      const queue = (await getApplications()).map((job): SyncMutation => ({ kind: 'upsert', job }));
+      state = { ...config, generation, cursor: 0, queue };
+    }
+    await browser.storage.local.set({ syncState: state });
+  });
+  kickSync();
+}
+
+export async function pauseSync(): Promise<void> {
+  await write(async () => {
+    const state = await readState();
+    if (!state) return;
+    await browser.storage.local.set({
+      syncState: { ...state, token: undefined, generation: crypto.randomUUID(), error: undefined, failures: undefined, retryAt: undefined },
+    });
+  });
+}
+
+const jobId = (change: SyncMutation | SyncChange) => change.kind === 'upsert' ? change.job.id : change.id;
+
+function applyChange(apps: Map<string, Application>, change: SyncChange) {
+  if (change.kind === 'upsert') apps.set(change.job.id, change.job);
+  else apps.delete(change.id);
+}
+
+async function acceptPush(generation: string, sent: SyncMutation, change: SyncChange) {
+  return write(async () => {
+    const state = await readState();
+    if (state?.generation !== generation) return false;
+    const from = jobId(sent);
+    const to = jobId(change);
+    state.queue.shift();
+    const apps = new Map((await getApplications()).map((job) => [job.id, job]));
+    if (from !== to) {
+      const pending = state.queue.some((item) => jobId(item) === from);
+      if (pending) {
+        const job = apps.get(from);
+        if (job && job.updatedAt >= (apps.get(to)?.updatedAt ?? 0)) apps.set(to, { ...job, id: to });
+        state.queue = state.queue.map((item) => {
+          if (jobId(item) !== from) return item;
+          return item.kind === 'upsert' ? { ...item, job: { ...item.job, id: to } } : { ...item, id: to };
+        });
+      }
+      apps.delete(from);
+    }
+    if (!state.queue.some((item) => jobId(item) === to)) applyChange(apps, change);
+    await browser.storage.local.set({ applications: [...apps.values()], syncState: state });
+    return true;
+  });
+}
+
+async function syncOnce() {
+  let state = await readState();
+  if (!state?.token) return;
+  const config = { url: state.url, token: state.token };
+  const { generation } = state;
+  if (state.retryAt && state.retryAt > Date.now()) {
+    await browser.alarms.create(SYNC_RETRY, { when: state.retryAt });
+    return;
+  }
+
+  try {
+    while (state?.generation === generation) {
+      const sent = state.queue[0];
+      if (!sent) break;
+      const change = syncChange.safeParse(await request(config, 0, sent));
+      if (!change.success) throw new Error('The server returned an invalid job. Check that it is running the latest Jobfill version.');
+      if (!(await acceptPush(generation, sent, change.data))) return;
+      state = await readState();
+    }
+
+    while (state?.generation === generation) {
+      const page = syncPull.safeParse(await request(config, state.cursor));
+      if (!page.success) throw new Error('The server returned an invalid job list. Check that it is running the latest Jobfill version.');
+      const { more, changes, cursor } = page.data;
+      if (more && cursor <= state.cursor) throw new Error('The server couldn’t advance sync. Check its version.');
+      state = await write(async () => {
+        const current = await readState();
+        if (current?.generation !== generation) return undefined;
+        const pending = new Set(current.queue.map(jobId));
+        const apps = new Map((await getApplications()).map((job) => [job.id, job]));
+        for (const change of changes) {
+          if (!pending.has(jobId(change))) applyChange(apps, change);
+        }
+        Object.assign(current, { cursor, failures: undefined, retryAt: undefined, error: undefined });
+        if (!more) current.lastSync = Date.now();
+        await browser.storage.local.set({
+          syncState: current,
+          ...(changes.some((change) => !pending.has(jobId(change))) ? { applications: [...apps.values()] } : {}),
+        });
+        return current;
+      });
+      if (!more) return;
+    }
+  } catch (error) {
+    await write(async () => {
+      const current = await readState();
+      if (current?.generation !== generation) return;
+      const failures = (current.failures ?? 0) + 1;
+      const retryAt = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (failures - 1));
+      const message = error instanceof Error ? error.message : 'Sync failed. Jobfill will try again.';
+      await browser.storage.local.set({ syncState: { ...current, failures, retryAt, error: message } });
+      await browser.alarms.create(SYNC_RETRY, { when: retryAt });
+    });
+  }
+}
+
+let requested = false;
+let running: Promise<void> | undefined;
+export function kickSync(): Promise<void> {
+  requested = true;
+  if (!running) {
+    running = Promise.resolve().then(async () => {
+      while (requested) {
+        requested = false;
+        await syncOnce();
+      }
+    }).finally(() => { running = undefined; });
+  }
+  return running;
+}

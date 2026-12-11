@@ -1,13 +1,14 @@
 import { browser } from 'wxt/browser';
 import type { Application, JobInfo, Profile, Resume, SavedAnswer, Settings, Status } from './types';
 import { DEFAULT_SETTINGS, STATUSES } from './types';
+import type { SyncMutation } from './sync-protocol';
 import { norm } from './text';
 
 /**
- * All data lives in extension local storage on this machine. Nothing is sent anywhere.
+ * The local copy stays in this browser even when job sync is enabled.
  * Keys are split so saving a profile doesn't rewrite the (possibly large) resume.
  */
-interface Shape {
+export interface Shape {
   profile: Profile;
   resume: Resume | null;
   /** Anschreiben: German applications often require one as a separate upload */
@@ -48,7 +49,6 @@ export const saveCoverLetter = (r: Resume | null) => set('coverLetter', r);
 export const getAnswers = () => get('answers');
 export const saveAnswers = (a: SavedAnswer[]) => set('answers', a);
 export const getApplications = () => get('applications');
-export const saveApplications = (a: Application[]) => set('applications', a);
 export const getSettings = () => get('settings');
 export const saveSettings = (s: Settings) => set('settings', s);
 
@@ -65,13 +65,13 @@ export async function getAll(): Promise<Shape> {
 }
 
 export async function replaceAll(data: Shape): Promise<void> {
-  await browser.storage.local.set(data);
+  await browser.runtime.sendMessage({ type: 'restore-backup', data });
 }
 
 /** Re-run `fn` whenever any stored key changes (from this page, the popup, or a tab). */
 export function onChange(fn: () => void): () => void {
-  const listener = (_: unknown, area: string) => {
-    if (area === 'local') fn();
+  const listener = (changes: Record<string, unknown>, area: string) => {
+    if (area === 'local' && Object.keys(DEFAULTS).some((key) => key in changes)) fn();
   };
   browser.storage.onChanged.addListener(listener);
   return () => browser.storage.onChanged.removeListener(listener);
@@ -88,57 +88,83 @@ export function findApplication(apps: Application[], job: Pick<JobInfo, 'urlKey'
 
 const rank = (s: Status) => STATUSES.indexOf(s);
 
-/**
- * Record a job at `status`. An existing record only moves forward (saved -> filled ->
- * applied), so filling a form you already applied to doesn't demote it.
- */
-export async function recordJob(job: JobInfo, status: Status): Promise<Application> {
-  const apps = await getApplications();
-  const now = Date.now();
-  const existing = findApplication(apps, job);
-  if (existing) {
-    const forward = rank(status) > rank(existing.status) && rank(existing.status) < rank('applied');
-    if (forward) {
-      existing.status = status;
-      existing.history.push({ status, at: now });
-      if (status === 'applied') existing.appliedAt = now;
+export type ApplicationEdit =
+  | { kind: 'record'; job: JobInfo; status: Status }
+  | { kind: 'add'; job: Application }
+  | { kind: 'update'; id: string; patch: Partial<Application> }
+  | { kind: 'delete'; id: string };
+
+export const recordJob = (job: JobInfo, status: Status): Promise<Application> =>
+  browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'record', job, status } });
+
+export const addApplication = (job: Application): Promise<Application> =>
+  browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'add', job } });
+
+export async function updateApplication(id: string, patch: Partial<Application>): Promise<void> {
+  await browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'update', id, patch } });
+}
+
+export async function deleteApplication(id: string): Promise<void> {
+  await browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'delete', id } });
+}
+
+export function editApplications(apps: Application[], edit: ApplicationEdit): {
+  apps: Application[]; job?: Application; change?: SyncMutation;
+} {
+  const existing = 'job' in edit
+    ? findApplication(apps, edit.job)
+    : apps.find((a) => a.id === edit.id);
+  const now = Math.max(Date.now(), existing ? existing.updatedAt + 1 : 0);
+
+  if (edit.kind === 'delete') {
+    if (!existing) return { apps };
+    return {
+      apps: apps.filter((a) => a.id !== edit.id),
+      change: { kind: 'delete', id: edit.id, updatedAt: now },
+    };
+  }
+  if (edit.kind === 'add' && existing) return { apps, job: existing };
+  if (edit.kind === 'update' && !existing) return { apps };
+
+  let job: Application;
+  if (edit.kind === 'add') {
+    job = edit.job;
+  } else if (edit.kind === 'update' && existing) {
+    job = { ...existing, ...edit.patch, updatedAt: now };
+    if (edit.patch.status && edit.patch.status !== existing.status) {
+      job.history = [...existing.history, { status: edit.patch.status, at: now }];
+      if (edit.patch.status === 'applied' && !job.appliedAt) job.appliedAt = now;
+      if (edit.patch.status === 'saved' || edit.patch.status === 'filled') job.appliedAt = undefined;
     }
-    existing.company ||= job.company;
-    existing.title ||= job.title;
-    existing.location ||= job.location;
-    existing.updatedAt = now;
-    await saveApplications(apps);
-    return existing;
+  } else if (edit.kind === 'record') {
+    if (existing) {
+      // Filling a form you already sent must not demote that application.
+      const forward = rank(edit.status) > rank(existing.status) && rank(existing.status) < rank('applied');
+      job = {
+        ...existing,
+        company: existing.company || edit.job.company,
+        title: existing.title || edit.job.title,
+        location: existing.location || edit.job.location,
+        status: forward ? edit.status : existing.status,
+        history: forward ? [...existing.history, { status: edit.status, at: now }] : existing.history,
+        appliedAt: forward && edit.status === 'applied' ? now : existing.appliedAt,
+        updatedAt: now,
+      };
+    } else {
+      job = {
+        id: id(), ...edit.job, status: edit.status,
+        appliedAt: edit.status === 'applied' ? now : undefined,
+        createdAt: now, updatedAt: now, notes: '', history: [{ status: edit.status, at: now }],
+      };
+    }
+  } else {
+    return { apps };
   }
-  const app: Application = {
-    id: id(),
-    ...job,
-    status,
-    appliedAt: status === 'applied' ? now : undefined,
-    createdAt: now,
-    updatedAt: now,
-    notes: '',
-    history: [{ status, at: now }],
+  return {
+    apps: existing ? apps.map((item) => item.id === existing.id ? job : item) : [job, ...apps],
+    job,
+    change: { kind: 'upsert', job },
   };
-  await saveApplications([app, ...apps]);
-  return app;
-}
-
-export async function updateApplication(appId: string, patch: Partial<Application>): Promise<void> {
-  const apps = await getApplications();
-  const app = apps.find((a) => a.id === appId);
-  if (!app) return;
-  const now = Date.now();
-  if (patch.status && patch.status !== app.status) {
-    app.history.push({ status: patch.status, at: now });
-    if (patch.status === 'applied' && !app.appliedAt && !patch.appliedAt) app.appliedAt = now;
-  }
-  Object.assign(app, patch, { updatedAt: now });
-  await saveApplications(apps);
-}
-
-export async function deleteApplication(appId: string): Promise<void> {
-  await saveApplications((await getApplications()).filter((a) => a.id !== appId));
 }
 
 /** Add or update answers by question; the most recent answer to a question wins. */
