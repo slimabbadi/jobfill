@@ -4,6 +4,8 @@ x-database-url: &database-url "postgres://jobfill:${POSTGRES_PASSWORD:?Set a hex
 x-worker-build: &worker-build
   context: .
   target: worker
+# Releases come from CI (deploy/pi-update.sh sets JOBFILL_TAG); without a tag, `up --build` builds locally.
+x-worker-image: &worker-image ghcr.io/slimabbadi/jobfill-worker:${JOBFILL_TAG:-local}
 x-app-env: &app-env
   DATABASE_URL: *database-url
   BETTER_AUTH_URL: ${BETTER_AUTH_URL:?Set your public HTTPS URL in .env}
@@ -35,6 +37,7 @@ services:
       retries: 10
 
   migrate:
+    image: *worker-image
     build: *worker-build
     command: ["pnpm", "db:migrate"]
     environment:
@@ -45,6 +48,7 @@ services:
     restart: "no"
 
   web:
+    image: ghcr.io/slimabbadi/jobfill-web:${JOBFILL_TAG:-local}
     build:
       context: .
       target: web
@@ -63,6 +67,7 @@ services:
       start_period: 30s
 
   worker:
+    image: *worker-image
     build: *worker-build
     restart: unless-stopped
     environment:

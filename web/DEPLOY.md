@@ -110,18 +110,49 @@ update Jobfill.
   `tailscale serve --bg 3400` and use the resulting HTTPS hostname for auth, redirects and
   extension sync. Access requires a device on your tailnet. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
-## Update and check logs
+## Release and update
 
-Back up PostgreSQL before updates. Pull a trusted revision and rebuild the app images:
+Develop and test on your own computer. To release, tag a commit that passed CI and push the tag:
 
 ```sh
-git pull --ff-only
-docker compose -f docker-compose.prod.yml up -d --build
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+The Release workflow runs the tests again and builds the web and worker images for amd64 and
+arm64 on native runners. It pushes them to `ghcr.io/<owner>/jobfill-web` and `jobfill-worker`,
+then creates the GitHub release. GitHub makes new packages private, so after the first release
+open both packages on GitHub, go to **Package settings**, and set their visibility to public.
+The images hold no secrets; the server gets those from `.env` at runtime.
+
+The server follows releases with `deploy/pi-update.sh`. Once it's on a release, it never builds,
+so updates take seconds even on a Raspberry Pi. Run it from cron every 10 minutes:
+
+```sh
+*/10 * * * * /srv/jobfill/deploy/pi-update.sh >> /srv/jobfill-update.log 2>&1
+```
+
+Set `JOBFILL_APP_DIR` and `JOBFILL_BACKUP_DIR` in the cron line if you don't use the default
+`/opt/jobfill` layout. When a new release appears, the script:
+
+1. Dumps PostgreSQL to `before-<tag>.dump`.
+2. Checks out the tag, sets `JOBFILL_TAG` in `.env`, then pulls the images.
+3. Restarts the stack and waits for it to be healthy.
+
+If the stack doesn't become healthy, it switches back to the previous version and exits with an
+error. Run `deploy/pi-update.sh v1.1.0` to move to a specific release, including going back to
+an older one.
+
+Check the result and logs:
+
+```sh
 docker compose -f docker-compose.prod.yml ps -a
 docker compose -f docker-compose.prod.yml logs --tail=80 migrate web worker cloudflared
 ```
 
-Compose applies migrations before starting the updated app and worker. Use
+Without `JOBFILL_TAG`, `docker compose -f docker-compose.prod.yml up -d --build` still builds
+from the checkout, for testing an unreleased commit on the server. Compose applies migrations
+before starting the updated app and worker. Use
 `docker compose -f docker-compose.prod.yml logs -f web worker` to follow logs. For the tunnel,
 check that its route still targets `http://web:3400` and that the connector is healthy.
 

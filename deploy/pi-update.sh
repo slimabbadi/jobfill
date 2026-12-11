@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Moves this server to the newest GitHub release (or the tag given), using the images CI built.
+# Backs up the database first and goes back to the previous version if the new one isn't healthy.
+# Run from cron; safe to run often, it does nothing when already up to date.
+set -euo pipefail
+
+main() {
+  local app=${JOBFILL_APP_DIR:-/opt/jobfill/app}
+  local backups=${JOBFILL_BACKUP_DIR:-/opt/jobfill/backups}
+  local repo=slimabbadi/jobfill
+  cd "$app"
+  exec 9>"$app/.update.lock"
+  flock -n 9 || exit 0
+
+  local want=${1:-$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')}
+  local current
+  current=$(sed -n 's/^JOBFILL_TAG=//p' .env)
+  [[ "$want" == "$current" ]] && exit 0
+  echo "$(date -Is) updating ${current:-local build} -> $want"
+
+  local compose=(docker compose -f docker-compose.prod.yml)
+  local before
+  before=$(git rev-parse HEAD)
+
+  mkdir -p "$backups" && chmod 700 "$backups"
+  "${compose[@]}" exec -T db pg_dump -U jobfill -Fc jobfill >"$backups/before-$want.dump"
+  chmod 600 "$backups/before-$want.dump"
+
+  git fetch -q --tags origin
+  git checkout -q "refs/tags/$want"
+  set_tag "$want"
+  if "${compose[@]}" pull -q && "${compose[@]}" up -d --no-build --wait --wait-timeout 300; then
+    echo "$(date -Is) running $want"
+    docker image prune -f >/dev/null
+    return
+  fi
+
+  echo "$(date -Is) $want did not come up healthy; going back to ${current:-$before}" >&2
+  git checkout -q "$before"
+  set_tag "$current"
+  if [[ -n "$current" ]]; then "${compose[@]}" up -d --no-build --wait; else "${compose[@]}" up -d --build --wait; fi
+  echo "If a migration ran, restore $backups/before-$want.dump (see web/DEPLOY.md)." >&2
+  exit 1
+}
+
+set_tag() {
+  if grep -q '^JOBFILL_TAG=' .env; then sed -i "s/^JOBFILL_TAG=.*/JOBFILL_TAG=$1/" .env; else echo "JOBFILL_TAG=$1" >>.env; fi
+}
+
+# Everything runs inside main, so bash has read the whole script before git checkout rewrites it.
+main "$@"
