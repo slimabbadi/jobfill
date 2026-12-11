@@ -53,7 +53,7 @@ body:has(.bulk-bar) .toast-area { bottom: 88px; }
   .board > section[data-folded] > :not(.column-tools, .column-head) { display: none; }
   .board > section[data-folded] .column-tools { position: static; }
   .board > section[data-folded] .column-tools .pick-hit { display: none; }
-  .board > section[data-folded] .column-head { flex-direction: column; padding: 4px 0 0; writing-mode: vertical-rl; gap: 8px; }
+  .board > section[data-folded] .column-head { padding: 8px 0 0; writing-mode: vertical-rl; gap: 8px; }
   .board > section[data-folded] .column-head .count { writing-mode: horizontal-tb; }
 }
 @media (max-width: 760px) {

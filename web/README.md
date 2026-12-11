@@ -45,6 +45,28 @@ Today under **Found in your email**, grouped by company with a guessed name and 
 ([lib/guess.ts](lib/guess.ts)). Check the name and click **Add to board**: the job is added at the
 stage its latest email shows, dated from the first one.
 
+### Working through a pile
+
+Every list can be handled in bulk. Tick a row (or shift-click to tick a range) and a bar appears with
+what you can do to the selection; **Escape** clears it, and **Ctrl or Cmd+A** picks everything in the
+list when focus is in it. Select all follows the search on the Jobs board.
+
+- **Replies to check:** *Accept N* files each reply under the job and status shown on its own card,
+  so it is your confirmation, not a guess. A reply with no job chosen, or one word matching reads
+  differently, is left for you to check one by one. *Ignore N* sets them aside.
+- **Found in your email:** *Add N* uses the company and role as they are in each card; *Ignore N*.
+  Cards with no company, or that word matching disputes, are left alone.
+- **Jobs board:** move the selection to a status, mark it rejected, or delete it. Dragging one of
+  several selected cards moves them all. Found rejections can be added or ignored together.
+- Each bulk action says what it did and offers **Undo** for 10 seconds. Undoing a delete restores
+  the jobs, and the extension picks them up on its next sync.
+- Sections on Today, the board's columns (on wide screens) and the Withdrawn list fold, and stay
+  folded in that browser. A job's email history opens and closes with one button.
+
+The bulk actions are in [lib/bulk.ts](lib/bulk.ts), checked and size-capped (500) in
+[lib/bulk-actions.ts](lib/bulk-actions.ts). They run in one transaction through the same functions as
+the single actions, so job revisions and extension sync work unchanged.
+
 Run it with `pnpm worker` in `web/`, next to `pnpm dev`. Settings says when it isn't running.
 
 ### Google Cloud setup

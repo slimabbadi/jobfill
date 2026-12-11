@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
@@ -733,6 +733,6 @@ describe('bulk actions', () => {
     await mail('p1');
     await ignoreEmails(db, ['p1'], 'pending');
     await moveJobs(db, [a], 'offer');
-    expect(heard.length).toBeGreaterThanOrEqual(2);
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThanOrEqual(2));
   });
 });

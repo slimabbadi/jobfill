@@ -8,12 +8,8 @@ import { norm } from '@shared/text';
 import { Icon } from '@shared-ui/icons';
 import { PickBox, SelectionBar } from '@/components/bulk';
 import { useNotice } from '@/components/notice';
+import { plural, useAddFound, useIgnore, useJobBulk } from '@/components/use-bulk';
 import { addFoundAction, ignoreFoundAction, setStatusAction } from '@/lib/actions';
-import type { AddedFound, MovedJob } from '@/lib/bulk';
-import {
-  bulkAddFoundAction, bulkDeleteJobsAction, bulkIgnoreEmailsAction, bulkMoveJobsAction, bulkRestoreIgnoredAction,
-  bulkRestoreJobsAction, bulkRevertMovesAction, bulkUndoAddedFoundAction,
-} from '@/lib/bulk-actions';
 import { STAGES } from '@/lib/stages';
 import { useDisclosure } from '@/lib/use-disclosure';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -37,9 +33,6 @@ interface FoundRejection {
   subject: string;
   when: string;
 }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const FAILED = 'That didn’t save. Check your connection and try again.';
 
 export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRejection[] }) {
   const [shown, move] = useOptimistic(jobs, (list, next: { ids: string[]; status: Status | 'deleted' }) =>
@@ -85,112 +78,11 @@ export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRej
   const picks = useSelection('board-jobs', jobOrder);
   const mailPicks = useSelection('board-found', mailOrder);
 
-  function moveSelected(to: Status) {
-    const ids = picks.ids;
-    start(async () => {
-      move({ ids, status: to });
-      try {
-        const { moved } = await bulkMoveJobsAction(ids, to);
-        picks.clear();
-        if (!moved.length) return show(`Nothing moved: ${ids.length === 1 ? 'it is' : 'they are'} already in ${STATUS_LABEL[to]}, or deleted.`);
-        const left = ids.length - moved.length;
-        show(
-          `${plural(moved.length, 'job')} moved to ${STATUS_LABEL[to]}.${left ? ` ${left} skipped.` : ''}`,
-          () => undoMoves(moved),
-        );
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function undoMoves(moved: MovedJob[]) {
-    start(async () => {
-      for (const from of new Set(moved.map((m) => m.from))) move({ ids: moved.filter((m) => m.from === from).map((m) => m.id), status: from });
-      try {
-        const { reverted } = await bulkRevertMovesAction(moved);
-        show(reverted ? `Moved ${plural(reverted, 'job')} back.` : 'Nothing moved back: those jobs were moved again.');
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function deleteSelected() {
-    const ids = picks.ids;
-    if (!confirm(`Delete ${plural(ids.length, 'job')}? You can undo this right after.`)) return;
-    start(async () => {
-      move({ ids, status: 'deleted' });
-      try {
-        const { deleted } = await bulkDeleteJobsAction(ids);
-        picks.clear();
-        if (deleted.length) show(`${plural(deleted.length, 'job')} deleted.`, () => restoreDeleted(deleted));
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function restoreDeleted(ids: string[]) {
-    start(async () => {
-      try {
-        const { restored } = await bulkRestoreJobsAction(ids);
-        show(restored.length ? `Brought back ${plural(restored.length, 'job')}.` : 'Those jobs were added again, so nothing came back.');
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
+  const bulk = useJobBulk(picks, move);
   const pickedMail = fromMail.filter((r) => mailPicks.has(r.key));
   const namedMail = pickedMail.filter((r) => r.company);
-
-  function addSelectedMail() {
-    start(async () => {
-      try {
-        const { added } = await bulkAddFoundAction(namedMail.map((r) => ({ ids: r.ids, company: r.company, role: r.role })));
-        mailPicks.clear();
-        show(`${plural(added.length, 'application')} added to Rejected.`, added.length ? () => undoAdded(added) : undefined);
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function undoAdded(added: AddedFound[]) {
-    start(async () => {
-      try {
-        const { restored } = await bulkUndoAddedFoundAction(added);
-        show(`Took ${plural(restored, 'application')} off the board again.`);
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function ignoreSelectedMail() {
-    const ids = pickedMail.flatMap((r) => r.ids);
-    start(async () => {
-      try {
-        const { ignored } = await bulkIgnoreEmailsAction(ids, 'found');
-        mailPicks.clear();
-        show(`${plural(pickedMail.length, 'application')} ignored.`, ignored.length ? () => unignore(ignored) : undefined);
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function unignore(ids: string[]) {
-    start(async () => {
-      try {
-        await bulkRestoreIgnoredAction(ids, 'found');
-        show('Brought them back.');
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
+  const addMail = useAddFound(mailPicks.clear);
+  const ignoreMail = useIgnore('found', (n) => plural(n, 'application'), mailPicks.clear);
 
   const folded = (label: string) => !folds.isOpen(label);
   const foldedAll = STAGES.every((s) => folded(s.label));
@@ -244,7 +136,7 @@ export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRej
                   const job = shown.find((j) => j.id === e.dataTransfer.getData('text/plain'));
                   if (!job || s.statuses.includes(job.status)) return;
                   // Dragging one of several picked cards takes them all.
-                  if (picks.has(job.id) && picks.count > 1) moveSelected(s.drop);
+                  if (picks.has(job.id) && picks.count > 1) bulk.moveSelected(s.drop);
                   else change(job, s.drop);
                 }}
               >
@@ -292,12 +184,12 @@ export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRej
 
       {picks.count > 0 && (
         <SelectionBar label="Selected jobs" count={picks.count} total={jobOrder.length} onSelectAll={picks.selectAll} onClear={picks.clear}>
-          <select aria-label="Move selected jobs to" value="" onChange={(e) => moveSelected(e.target.value as Status)}>
+          <select aria-label="Move selected jobs to" value="" disabled={bulk.busy} onChange={(e) => bulk.moveSelected(e.target.value as Status)}>
             <option value="" disabled>Move to…</option>
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
-          <button type="button" className="btn" onClick={() => moveSelected('rejected')}>Mark rejected</button>
-          <button type="button" className="btn danger" onClick={deleteSelected}>Delete {picks.count}</button>
+          <button type="button" className="btn" disabled={bulk.busy} onClick={() => bulk.moveSelected('rejected')}>Mark rejected</button>
+          <button type="button" className="btn danger" disabled={bulk.busy} onClick={bulk.deleteSelected}>Delete {picks.count}</button>
         </SelectionBar>
       )}
       {mailPicks.count > 0 && (
@@ -309,8 +201,8 @@ export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRej
           onSelectAll={mailPicks.selectAll}
           onClear={mailPicks.clear}
         >
-          <button type="button" className="btn" onClick={ignoreSelectedMail}>Ignore {mailPicks.count}</button>
-          <button type="button" className="btn primary" disabled={!namedMail.length} onClick={addSelectedMail}>Add {namedMail.length}</button>
+          <button type="button" className="btn" disabled={ignoreMail.busy} onClick={() => ignoreMail.ignore(pickedMail.flatMap((r) => r.ids), pickedMail.length)}>Ignore {mailPicks.count}</button>
+          <button type="button" className="btn primary" disabled={addMail.busy || !namedMail.length} onClick={() => addMail.add(namedMail.map((r) => ({ ids: r.ids, company: r.company, role: r.role })), 'Rejected')}>Add {namedMail.length}</button>
         </SelectionBar>
       )}
     </>

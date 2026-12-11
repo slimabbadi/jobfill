@@ -1,19 +1,16 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState } from 'react';
 import { Fold, SelectionBar } from '@/components/bulk';
-import { useNotice } from '@/components/notice';
 import { ReviewEmail, SUGGESTED } from '@/components/review-email';
 import type { Choice } from '@/components/review-email';
 import type { AcceptedReply } from '@/lib/bulk';
-import { bulkAcceptRepliesAction, bulkIgnoreEmailsAction, bulkRestoreIgnoredAction, bulkUndoAcceptedRepliesAction } from '@/lib/bulk-actions';
+import { plural, useBulkTask, useIgnore } from '@/components/use-bulk';
+import { bulkAcceptRepliesAction, bulkUndoAcceptedRepliesAction } from '@/lib/bulk-actions';
 import { useSelection } from '@shared-ui/useSelection';
 
 type Reply = Parameters<typeof ReviewEmail>[0]['email'];
 type Jobs = Parameters<typeof ReviewEmail>[0]['jobs'];
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const FAILED = 'That didn’t save. Check your connection and try again.';
 
 /**
  * Replies to check, with the bulk actions. Accepting several at once files each under the job and
@@ -24,65 +21,30 @@ export function ReplyList({ emails, jobs }: { emails: Reply[]; jobs: Jobs }) {
   const order = useMemo(() => emails.map((e) => e.id), [emails]);
   const picks = useSelection('replies', order);
   const [chosen, setChosen] = useState<Record<string, Choice>>({});
-  const [busy, start] = useTransition();
-  const show = useNotice();
-
   const choiceOf = (e: Reply): Choice => chosen[e.id] ?? { jobId: e.jobId ?? '', status: SUGGESTED[e.kind] ?? '' };
   const picked = emails.filter((e) => picks.has(e.id));
   const ready = picked.filter((e) => choiceOf(e).jobId && !e.contradicts);
   const left = picked.length - ready.length;
 
-  function accept() {
+  const ignoring = useIgnore('pending', (n) => plural(n, 'reply', 'replies'), picks.clear);
+  const { busy: accepting, run, show } = useBulkTask();
+  const busy = accepting || ignoring.busy;
+
+  const undoAccept = (accepted: AcceptedReply[]) => run(async () => {
+    const { restored } = await bulkUndoAcceptedRepliesAction(accepted);
+    show(`${plural(restored, 'reply', 'replies')} back in Replies to check.`);
+  });
+
+  const accept = () => run(async () => {
     const items = ready.map((e) => ({ emailId: e.id, jobId: choiceOf(e).jobId, status: choiceOf(e).status || null }));
-    start(async () => {
-      try {
-        const { accepted } = await bulkAcceptRepliesAction(items);
-        picks.clear();
-        const moved = accepted.filter((a) => a.moved).length;
-        show(
-          `${plural(accepted.length, 'reply', 'replies')} accepted${moved ? `, ${plural(moved, 'status', 'statuses')} changed` : ''}.`,
-          accepted.length ? () => undoAccept(accepted) : undefined,
-        );
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function undoAccept(accepted: AcceptedReply[]) {
-    start(async () => {
-      try {
-        const { restored } = await bulkUndoAcceptedRepliesAction(accepted);
-        show(`${plural(restored, 'reply', 'replies')} back in Replies to check.`);
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function ignore() {
-    const ids = picks.ids;
-    start(async () => {
-      try {
-        const { ignored } = await bulkIgnoreEmailsAction(ids, 'pending');
-        picks.clear();
-        show(`${plural(ignored.length, 'reply', 'replies')} ignored.`, ignored.length ? () => unignore(ignored) : undefined);
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
-
-  function unignore(ids: string[]) {
-    start(async () => {
-      try {
-        await bulkRestoreIgnoredAction(ids, 'pending');
-        show(`${plural(ids.length, 'reply', 'replies')} back in Replies to check.`);
-      } catch {
-        show(FAILED);
-      }
-    });
-  }
+    const { accepted } = await bulkAcceptRepliesAction(items);
+    picks.clear();
+    const moved = accepted.filter((a) => a.moved).length;
+    show(
+      `${plural(accepted.length, 'reply', 'replies')} accepted${moved ? `, ${plural(moved, 'status', 'statuses')} changed` : ''}.`,
+      accepted.length ? () => undoAccept(accepted) : undefined,
+    );
+  });
 
   const everyone = picks.count === emails.length;
   return (
@@ -122,7 +84,7 @@ export function ReplyList({ emails, jobs }: { emails: Reply[]; jobs: Jobs }) {
           onSelectAll={picks.selectAll}
           onClear={picks.clear}
         >
-          <button type="button" className="btn" disabled={busy} onClick={ignore}>Ignore {picks.count}</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => ignoring.ignore(picks.ids, picks.count)}>Ignore {picks.count}</button>
           <button type="button" className="btn primary" disabled={busy || !ready.length} onClick={accept}>Accept {ready.length}</button>
         </SelectionBar>
       )}
