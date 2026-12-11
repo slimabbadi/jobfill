@@ -28,14 +28,18 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
 - Extension: popup on the current tab (fill, mark applied, save for later), an injected side panel
   on job sites, and a dashboard page (Applications, Profile, Saved answers, Backup and settings).
 - Web app: Today (replies to check, waiting to hear with a 14-day follow-up threshold, in
-  conversation, not sent yet), Jobs board (To send, Applied, Interviewing, Offer, Rejected, and a
+  conversation, not sent yet, and Found in your email: past applications discovered in the last
+  12 months of mail, added to the board when the owner confirms), Jobs board (To send, Applied, Interviewing, Offer, Rejected, and a
   collapsible Withdrawn section),
   job page (status, timeline of status changes and emails, editable details), Add job, Settings
   (browser device tokens, import extension backup, Gmail state, sign out), Google sign-in limited to the owner.
 - The worker watches Gmail, receives notifications over a Pub/Sub streaming connection and
-  reads Gmail history to catch up.
+  reads Gmail history to catch up. Replies are sorted by word matching or, if chosen in Settings,
+  by Jev (TypeSafe’s decision model) or another model. Rejections found in mail appear in the
+  Rejected column.
 - The web app and worker can run on a VPS or a 64-bit Raspberry Pi. The browser uses the server’s
-  HTTPS address to sync.
+  HTTPS address to sync. Setup and releases (Docker Compose, Cloudflare Tunnel, tag-driven
+  images on GHCR) are in [web/DEPLOY.md](web/DEPLOY.md).
 
 ## Capabilities and Constraints
 
