@@ -1,0 +1,5 @@
+packages:
+  - web
+# esbuild's binary arrives as a package; its install script isn't needed.
+allowBuilds:
+  esbuild: false

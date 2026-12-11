@@ -1,0 +1,43 @@
+'use client';
+
+import { useState } from 'react';
+import { importAction } from '@/lib/actions';
+
+export function ImportBackup() {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function read(file: File) {
+    setBusy(true);
+    setMessage('');
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup?.format !== 'jobfill-backup') setMessage('This isn’t a Jobfill backup. Choose a file from Downloads, in jobfill-backups.');
+      // Only the job list leaves this device; the backup also holds your profile and resume.
+      else setMessage(await importAction(backup.applications ?? []));
+    } catch {
+      setMessage('The file couldn’t be imported. Check your connection, or export a new backup from the extension.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <label className="btn primary file">
+        {busy ? 'Importing…' : 'Choose backup file'}
+        <input
+          type="file"
+          accept="application/json,.json"
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void read(file);
+          }}
+        />
+      </label>
+      <p role="status">{message}</p>
+    </>
+  );
+}

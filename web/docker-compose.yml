@@ -1,0 +1,16 @@
+name: jobfill
+services:
+  db:
+    image: postgres:17-alpine
+    ports: ['127.0.0.1:5434:5432']
+    environment:
+      POSTGRES_USER: jobfill
+      POSTGRES_PASSWORD: jobfill
+      POSTGRES_DB: jobfill
+    volumes: [jobfill-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U jobfill']
+      interval: 2s
+      retries: 20
+volumes:
+  jobfill-data:

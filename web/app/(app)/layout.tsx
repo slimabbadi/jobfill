@@ -1,0 +1,14 @@
+import { Nav } from '@/components/nav';
+import { requireOwner } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { pendingEmails } from '@/lib/emails';
+
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  await requireOwner();
+  return (
+    <>
+      <Nav waiting={(await pendingEmails(db)).length} />
+      <main className="page">{children}</main>
+    </>
+  );
+}

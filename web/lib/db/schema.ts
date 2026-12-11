@@ -1,0 +1,56 @@
+import { index, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
+import { STATUSES } from '@shared/types';
+
+export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'other', 'unsorted'] as const;
+export type EmailKind = (typeof EMAIL_KINDS)[number];
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+
+export const jobs = pgTable('jobs', {
+  /** Same id as in the extension, so both sides agree on which job is which. */
+  id: text('id').primaryKey(),
+  company: text('company').notNull(),
+  title: text('title').notNull(),
+  location: text('location').notNull(),
+  url: text('url').notNull(),
+  urlKey: text('url_key').notNull(),
+  source: text('source').notNull(),
+  status: text('status', { enum: STATUSES }).notNull(),
+  notes: text('notes').notNull(),
+  appliedAt: at('applied_at'),
+  createdAt: at('created_at').notNull(),
+  updatedAt: at('updated_at').notNull(),
+  /** Deleted jobs stay as markers so a later sync can't bring them back. */
+  deletedAt: at('deleted_at'),
+});
+
+export const statusEvents = pgTable(
+  'status_events',
+  {
+    id: text('id').primaryKey(),
+    jobId: text('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+    status: text('status', { enum: STATUSES }).notNull(),
+    at: at('at').notNull(),
+  },
+  (t) => [index('status_events_job').on(t.jobId)],
+);
+
+export const emails = pgTable(
+  'emails',
+  {
+    /** Gmail's message id, which makes delivering the same email twice harmless. */
+    id: text('id').primaryKey(),
+    from: text('from').notNull(),
+    subject: text('subject').notNull(),
+    excerpt: text('excerpt').notNull(),
+    receivedAt: at('received_at').notNull(),
+    kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
+    confidence: real('confidence').notNull(),
+    jobId: text('job_id').references(() => jobs.id, { onDelete: 'set null' }),
+    state: text('state', { enum: ['pending', 'accepted', 'ignored'] }).notNull(),
+  },
+  (t) => [index('emails_state').on(t.state), index('emails_job').on(t.jobId)],
+);
+
+export type Job = typeof jobs.$inferSelect;
+export type Email = typeof emails.$inferSelect;

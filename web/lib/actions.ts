@@ -1,0 +1,101 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { z } from 'zod';
+import type { Status } from '@shared/types';
+import { STATUSES } from '@shared/types';
+import { auth, requireOwner } from './auth';
+import { db } from './db';
+import { acceptEmail, ignoreEmail } from './emails';
+import * as store from './jobs';
+
+// Actions are public endpoints: check who is calling, and what they sent, in each one.
+const id = z.string().min(1).max(200);
+const status = z.enum(STATUSES);
+const refresh = () => revalidatePath('/', 'layout');
+
+export interface FormResult {
+  message: string;
+  jobId?: string;
+}
+
+function readJob(form: FormData) {
+  const day = String(form.get('appliedOn') ?? '');
+  return store.jobInput.safeParse({
+    company: form.get('company') ?? '',
+    title: form.get('title') ?? '',
+    location: form.get('location') ?? '',
+    url: String(form.get('url') ?? '').trim(),
+    notes: form.get('notes') ?? '',
+    // Noon UTC, so the date doesn't slip a day across time zones.
+    appliedAt: day ? new Date(`${day}T12:00:00Z`) : null,
+  });
+}
+
+const BAD_FIELDS = 'Check the link. It should start with https://';
+
+export async function addJobAction(_: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readJob(form);
+  if (!input.success) return { message: BAD_FIELDS };
+  if (!input.data.company && !input.data.title) return { message: 'Add a company or a role.' };
+  const result = await store.addJob(db, input.data, status.parse(form.get('status')));
+  if (result.existed) return { message: 'You already track this job.', jobId: result.id };
+  refresh();
+  redirect(`/jobs/${result.id}`);
+}
+
+export async function saveJobAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readJob(form);
+  if (!input.success) return { message: BAD_FIELDS };
+  await store.updateJob(db, id.parse(jobId), input.data);
+  refresh();
+  return { message: 'Saved.' };
+}
+
+export async function setStatusAction(jobId: string, next: Status): Promise<void> {
+  await requireOwner();
+  await store.setStatus(db, id.parse(jobId), status.parse(next));
+  refresh();
+}
+
+export async function deleteJobAction(jobId: string): Promise<void> {
+  await requireOwner();
+  await store.deleteJob(db, id.parse(jobId));
+  refresh();
+  redirect('/board');
+}
+
+export async function acceptEmailAction(emailId: string, jobId: string, next: Status | null): Promise<void> {
+  await requireOwner();
+  await acceptEmail(db, id.parse(emailId), id.parse(jobId), status.nullable().parse(next));
+  refresh();
+}
+
+export async function ignoreEmailAction(emailId: string): Promise<void> {
+  await requireOwner();
+  await ignoreEmail(db, id.parse(emailId));
+  refresh();
+}
+
+export async function importAction(jobs: unknown): Promise<string> {
+  await requireOwner();
+  const parsed = store.backupJobs.safeParse(jobs);
+  if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
+  const { added, skipped } = await store.importJobs(db, parsed.data);
+  refresh();
+  return `Added ${added} ${added === 1 ? 'job' : 'jobs'}.${skipped ? ` ${skipped} already here.` : ''}`;
+}
+
+export async function signInAction(): Promise<void> {
+  const { url } = await auth.api.signInSocial({ body: { provider: 'google', callbackURL: '/' } });
+  if (url) redirect(url);
+}
+
+export async function signOutAction(): Promise<void> {
+  await auth.api.signOut({ headers: await headers() });
+  redirect('/sign-in');
+}

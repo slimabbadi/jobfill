@@ -49,6 +49,10 @@ available, and scheduled backups continue. Turn it on again to resume without re
 Uninstalling the extension deletes its data. Jobfill saves a backup file every week to
 `Downloads/jobfill-backups/`, and **Backup and settings** has export, restore and CSV.
 
+## Web app
+
+There is also a private web app for your job list, with Gmail replies. See [web/README.md](web/README.md).
+
 ## Development
 
 ```
