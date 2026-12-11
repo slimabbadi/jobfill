@@ -175,3 +175,14 @@ export function findMeaning(text: string): { meaning: Meaning; phrase: string } 
   const words = norm(text);
   return RULES.find((r) => r.pattern.test(words));
 }
+
+export const JOB_WORDS =
+  'bewerbung bewerbungsprozess bewerbungsunterlagen vorstellungsgespräch kandidat kandidaten application applying ' +
+  'applied interview candidate candidates candidacy hiring recruiting recruiter';
+const JOB_WORD_LIST = JOB_WORDS.split(' ').map(norm);
+
+/** Whether an email is about applying for jobs, judged on this machine. */
+export function mentionsJob(email: { subject: string; text: string }): boolean {
+  const words = ` ${norm(`${email.subject} ${email.text}`)} `;
+  return JOB_WORD_LIST.some((word) => words.includes(` ${word} `)) || !!findMeaning(`${email.subject}\n${email.text}`);
+}

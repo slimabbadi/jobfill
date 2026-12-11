@@ -8,7 +8,7 @@ import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { auth, requireOwner } from './auth';
 import { db } from './db';
-import { acceptEmail, ignoreEmail, rematchCached } from './emails';
+import { acceptEmail, addFound, ignoreFound, ignoreEmail, rematchCached } from './emails';
 import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-account';
 import { JUDGES } from './db/schema';
 import { availableJudges, chooseJudge, currentJudge } from './judge';
@@ -101,6 +101,23 @@ export async function importAction(jobs: unknown): Promise<string> {
 export async function syncGmailAction(): Promise<void> {
   await requireOwner();
   await notify(db, CHANNEL.sync);
+}
+
+const foundIds = (form: FormData) => z.array(id).min(1).max(500).parse(form.getAll('id'));
+
+/** Adds an application found in the mail to the board. */
+export async function addFoundAction(form: FormData): Promise<void> {
+  await requireOwner();
+  const company = z.string().trim().min(1).max(200).parse(form.get('company'));
+  const role = z.string().trim().max(300).parse(form.get('role') ?? '');
+  await addFound(db, foundIds(form), company, role);
+  refresh();
+}
+
+export async function ignoreFoundAction(form: FormData): Promise<void> {
+  await requireOwner();
+  await ignoreFound(db, foundIds(form));
+  refresh();
 }
 
 export async function chooseJudgeAction(form: FormData): Promise<void> {

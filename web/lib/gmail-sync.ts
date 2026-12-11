@@ -1,13 +1,11 @@
 import { desc, eq, isNull, lt } from 'drizzle-orm';
-import { norm } from '@shared/text';
 import type { Db } from './db';
 import { gmailAccount, gmailMessages } from './db/schema';
-import type { IncomingEmail } from './emails';
 import { fileEmail } from './emails';
 import { gmailMessage, readGmail } from './gmail';
 import type { Judge } from './judge';
 import { byWords } from './judge';
-import { findMeaning } from './keywords';
+import { JOB_WORDS, mentionsJob } from './keywords';
 
 /** What the sync needs from Gmail. Tests pass a fake. */
 export interface GmailClient {
@@ -35,23 +33,15 @@ export class GmailProblem extends Error {
   }
 }
 
-const JOB_WORDS =
-  'bewerbung bewerbungsprozess bewerbungsunterlagen vorstellungsgespräch kandidat kandidaten application applying ' +
-  'applied interview candidate candidates candidacy hiring recruiting recruiter';
 export const JOB_QUERY = `-in:sent -in:chats -category:promotions -category:social {${JOB_WORDS}}`;
 /** New mail with these labels is never downloaded. The same mail the search leaves out. */
 const SKIPPED_LABELS = new Set(['SENT', 'DRAFT', 'CHAT', 'SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL']);
-const JOB_WORD_LIST = JOB_WORDS.split(' ').map(norm);
 
-/** Whether an email is about applying for jobs, judged on this machine. */
-export function mentionsJob(email: Pick<IncomingEmail, 'subject' | 'text'>): boolean {
-  const words = ` ${norm(`${email.subject} ${email.text}`)} `;
-  return JOB_WORD_LIST.some((word) => words.includes(` ${word} `)) || !!findMeaning(`${email.subject}\n${email.text}`);
-}
 
 const DAY = 86_400_000;
-export const KEEP_DAYS = 90;
-/** Downloads per run. With a run every 2 minutes while mail waits, a 90-day backlog clears within hours. */
+/** How far back job emails are looked for, and how long they're kept. */
+export const KEEP_DAYS = 365;
+/** Downloads per run. With a run every 2 minutes while mail waits, a year of job email clears within a day. */
 export const DOWNLOADS_PER_RUN = 20;
 /** Lists again a little before the last run, for mail Gmail indexes late. */
 const OVERLAP = 60 * 60 * 1000;
@@ -101,6 +91,7 @@ export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {
             .then((added) => (result.listed += added.length))
         : null;
 
+    let searchedFrom = account.searchedFrom;
     let caughtUp = false;
     if (account.historyId) {
       // Exactly what arrived since the last run. Only fails when the last run is over a week ago.
@@ -123,6 +114,7 @@ export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {
       // Read first, so mail arriving during the search is in the history next time.
       const historyId = await gmail.historyId();
       const from = account.listedUntil ? account.listedUntil.getTime() - OVERLAP : now.getTime() - KEEP_DAYS * DAY;
+      if (!account.listedUntil) searchedFrom = new Date(from);
       const query = `${JOB_QUERY} after:${Math.floor(from / 1000)}`;
       let pageToken: string | undefined;
       do {
@@ -130,7 +122,21 @@ export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {
         await queue(page.ids);
         pageToken = page.nextPageToken;
       } while (pageToken);
-      await save({ historyId, listedUntil: now });
+      await save({ historyId, listedUntil: now, searchedFrom });
+    }
+
+    // Once: search back a year, for job emails from before the first search went that far.
+    const yearAgo = new Date(now.getTime() - KEEP_DAYS * DAY);
+    if (!searchedFrom || searchedFrom > yearAgo) {
+      const before = Math.floor((searchedFrom ?? now).getTime() / 1000);
+      const query = `${JOB_QUERY} after:${Math.floor(yearAgo.getTime() / 1000)} before:${before}`;
+      let pageToken: string | undefined;
+      do {
+        const page = await gmail.list(query, pageToken);
+        await queue(page.ids);
+        pageToken = page.nextPageToken;
+      } while (pageToken);
+      await save({ searchedFrom: yearAgo });
     }
 
     const waiting = await db
@@ -151,15 +157,15 @@ export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {
       const email = readGmail(parsed.data);
       const cached = { from: email.from, subject: email.subject, text: email.text.slice(0, TEXT_CHARS) };
       // Filed first: if the run stops in between, the email is read again and filing it twice is harmless.
-      const outcome = await fileEmail(db, { ...email, ...cached }, judge);
+      const outcome = await fileEmail(db, { ...email, ...cached }, judge, { discover: true });
       // Other mail is remembered by id only, so it's never downloaded twice and never kept.
       const keep = outcome !== 'no_match' || mentionsJob(cached);
       await db
         .update(gmailMessages)
-        .set({ ...(keep ? cached : {}), receivedAt: email.receivedAt, fetchedAt: now })
+        .set({ ...(keep ? cached : {}), receivedAt: email.receivedAt, fetchedAt: now, judgedAt: now })
         .where(eq(gmailMessages.id, id));
       result.downloaded++;
-      if (outcome === 'linked' || outcome === 'needs_review') result.filed++;
+      if (outcome === 'linked' || outcome === 'needs_review' || outcome === 'found') result.filed++;
     }
     await save({ lastRunAt: now, pausedUntil: null, problem: '' });
   } catch (error) {

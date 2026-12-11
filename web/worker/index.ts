@@ -10,6 +10,7 @@ import { db } from '../lib/db';
 import { gmailAccount } from '../lib/db/schema';
 import type { LiveGmailClient } from '../lib/gmail-account';
 import { getAccount, gmailClient, unseal } from '../lib/gmail-account';
+import { discoverCached } from '../lib/emails';
 import { syncGmail } from '../lib/gmail-sync';
 import { currentJudge } from '../lib/judge';
 import { CHANNEL, notify } from '../lib/live';
@@ -57,15 +58,19 @@ async function checkOnce(reason: string): Promise<void> {
     console.error('Could not watch the inbox:', error instanceof Error ? error.message : error),
   );
   // Read each time, so a change in Settings applies to the next email.
-  const result = await syncGmail(db, gmail, { judge: await currentJudge(db) });
+  const judge = await currentJudge(db);
+  const result = await syncGmail(db, gmail, { judge });
+  // Emails downloaded before discovery existed: checked once each, a few per check.
+  const past = result.state === 'done' ? await discoverCached(db, judge) : { checked: 0, found: 0, left: 0 };
   console.log(
     `${new Date().toISOString()} ${reason}: ${result.state}, ${result.listed} new, ` +
-      `${result.downloaded} read, ${result.filed} filed, ${result.waiting} waiting`,
+      `${result.downloaded} read, ${result.filed} filed, ${result.waiting} waiting; ` +
+      `${past.checked} older checked, ${past.found} applications found, ${past.left} left`,
   );
   await notify(db, CHANNEL.changed);
   clearTimeout(backlog);
   // Older mail is read a few at a time, so Gmail sees a trickle.
-  if (result.waiting > 0 && (result.state === 'done' || result.state === 'paused')) {
+  if ((result.waiting > 0 || past.left > 0) && (result.state === 'done' || result.state === 'paused')) {
     backlog = setTimeout(() => check('backlog'), 2 * MINUTE);
   }
 }

@@ -16,8 +16,10 @@ If you connect Gmail to your own copy of the web app:
 - It asks Google only for read access (`gmail.readonly`). It never sends, changes or deletes mail.
 - It reads new messages to find replies about jobs on your list: receipts, interview invitations,
   offers and rejections.
-- Job-related emails are kept in your own database for 90 days, then deleted. For other mail it
+- Job-related emails are kept in your own database for 12 months, then deleted. For other mail it
   keeps only the message id, so it doesn't download the same message twice.
+- It looks for applications in replies you received in the last 12 months, such as receipts and
+  rejections, and suggests adding them to your board. Nothing is added until you confirm.
 - The Google refresh token is stored encrypted. Disconnecting Gmail in Settings revokes it and
   deletes the kept emails. Emails you filed under a job stay with that job until you delete it.
 - If you choose a model to sort replies in Settings, emails that name a company on your list are

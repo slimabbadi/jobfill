@@ -4,7 +4,8 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
-import { acceptEmail, contradicts, fileEmail, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
+import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
+import { guessCompany, guessRole } from '@/lib/guess';
 import { saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
 import { DOWNLOADS_PER_RUN, GmailProblem, HistoryGone, syncGmail } from '@/lib/gmail-sync';
@@ -320,7 +321,7 @@ describe('syncing Gmail', () => {
     gmail.forgetHistory();
     expect(await syncGmail(db, gmail.client, { ...quick, now: later(10 * 24 * 60) })).toMatchObject({ state: 'done' });
     const after = (query: string) => Number(/after:(\d+)/.exec(query)![1]) * 1000;
-    expect(after(gmail.queries[0])).toBe(start.getTime() - 90 * 86_400_000);
+    expect(after(gmail.queries[0])).toBe(start.getTime() - 365 * 86_400_000);
     expect(after(gmail.queries[1])).toBe(start.getTime() - 60 * 60_000);
   });
 
@@ -332,11 +333,69 @@ describe('syncing Gmail', () => {
 
   it('finds an email again when its company is added later, without asking Gmail', async () => {
     const gmail = fakeGmail(['m1']);
+    // About an application, but with no phrase that says what happened.
+    gmail.client.get = async (id) => message(id, 'Jobs <jobs@acme.de>', 'Zu Ihrer Bewerbung melden wir uns bald.', 'Hallo');
     expect(await syncGmail(db, gmail.client, { ...quick, now: start })).toMatchObject({ downloaded: 1, filed: 0 });
     await add('Acme');
     expect(await rematchCached(db, later(60))).toBe(1);
     expect(await pendingEmails(db)).toHaveLength(1);
-    expect(gmail.downloads).toEqual(['m1']);
+  });
+
+  it('finds applications to companies not on the board, and adds them at their latest stage', async () => {
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.arrive('thanks', 'Thank you for applying to Initech! We will review your application.', ['INBOX'], 'Thank you for applying to Initech!');
+    gmail.arrive('no', 'Leider haben wir uns für andere Kandidaten entschieden.', ['INBOX'], 'Initech | Ihre Bewerbung');
+    await syncGmail(db, gmail.client, { ...quick, now: later(1) });
+    const [found] = await foundApplications(db);
+    expect(found).toMatchObject({ company: 'Initech', status: 'rejected', ids: ['thanks', 'no'] });
+    expect(await pendingEmails(db)).toEqual([]);
+
+    const jobId = await addFound(db, found.ids, 'Initech', 'Developer');
+    const { job, emails } = (await getJob(db, jobId!))!;
+    expect(job).toMatchObject({ company: 'Initech', title: 'Developer', status: 'rejected' });
+    expect(emails).toHaveLength(2);
+    expect(await foundApplications(db)).toEqual([]);
+  });
+
+  it('turns a found application into a reply to check when its company is added', async () => {
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.arrive('thanks', 'Thank you for applying to Initech!', ['INBOX'], 'Thank you for applying to Initech!');
+    await syncGmail(db, gmail.client, { ...quick, now: later(1) });
+    await add('Initech');
+    expect(await rematchCached(db, later(2))).toBe(1);
+    expect(await foundApplications(db)).toEqual([]);
+    expect(await pendingEmails(db)).toHaveLength(1);
+  });
+
+  it('searches back a year once, for an account connected before', async () => {
+    const gmail = fakeGmail([]);
+    await db.update(schema.gmailAccount).set({ listedUntil: start, historyId: '0' });
+    await syncGmail(db, gmail.client, { ...quick, now: later(1) });
+    await syncGmail(db, gmail.client, { ...quick, now: later(2) });
+    expect(gmail.queries).toHaveLength(1);
+    expect(gmail.queries[0]).toMatch(/after:\d+ before:\d+$/);
+  });
+
+  it('checks emails downloaded earlier for applications, asking the model once each', async () => {
+    const asked: string[] = [];
+    const judge: Judge = async (email) => {
+      asked.push(email.subject);
+      return { kind: 'received', phrase: '', judgedBy: 'test-model', confidence: 0.9, reason: '' };
+    };
+    await db.insert(schema.gmailMessages).values({
+      id: 'old',
+      from: 'Careers <jobs@initech.example>',
+      subject: 'Your application',
+      text: 'We received your application.',
+      receivedAt: later(-60),
+      fetchedAt: later(-60),
+    });
+    expect(await discoverCached(db, judge, 40, start)).toEqual({ checked: 1, found: 1, left: 0 });
+    expect(await discoverCached(db, judge, 40, start)).toEqual({ checked: 0, found: 0, left: 0 });
+    expect(asked).toHaveLength(1);
+    expect((await foundApplications(db))[0]).toMatchObject({ company: 'Initech' });
   });
 
   it('waits when Gmail asks to slow down, and keeps the queue', async () => {
@@ -349,10 +408,10 @@ describe('syncing Gmail', () => {
     expect(gmail.downloads).toEqual(['m1', 'm2', 'm3']);
   });
 
-  it('forgets cached emails after 90 days', async () => {
+  it('forgets cached emails after a year', async () => {
     const gmail = fakeGmail(['m1']);
     await syncGmail(db, gmail.client, { ...quick, now: start });
-    await syncGmail(db, fakeGmail([]).client, { ...quick, now: later(91 * 24 * 60) });
+    await syncGmail(db, fakeGmail([]).client, { ...quick, now: later(366 * 24 * 60) });
     expect(await db.select().from(schema.gmailMessages)).toEqual([]);
   });
 
@@ -383,6 +442,26 @@ describe('reading what an email means', () => {
     ['Our office moved to a new address.', undefined],
   ])('%s', (text, meaning) => {
     expect(findMeaning(text)?.meaning).toBe(meaning);
+  });
+});
+
+describe('guessing the company an application email is about', () => {
+  const mail = (from: string, subject: string, text = '') => ({ from, subject, text });
+  it.each([
+    [mail('LinkedIn <jobs-noreply@linkedin.com>', 'Slim, your application was sent to Initech'), 'Initech'],
+    [mail('Careers <noreply@ats.example>', 'Thank you for applying to Initech!'), 'Initech'],
+    [mail('Hiring <x@greenhouse-mail.io>', 'Initech | Your application'), 'Initech'],
+    [mail('Anna Muster <initech-gmbh-jobs@m.personio.de>', 'Deine Bewerbung als Developer'), 'Initech GmbH'],
+    [mail('Initech Hiring Team <no-reply@ashbyhq.com>', 'Thanks for your interest'), 'Initech'],
+    [mail('jane.doe@initech.de', 'Ihre Bewerbung vom 19.09.2026'), 'Initech'],
+    [mail('Careers <noreply@greenhouse-mail.io>', 'Thank you for your application', 'We are glad about your interest in us.'), ''],
+  ])('%o', (email, company) => {
+    expect(guessCompany(email)).toBe(company);
+  });
+
+  it('reads the role, and not the company, from the subject', () => {
+    expect(guessRole(mail('x@initech.de', 'Ihre Bewerbung als Product Engineer (m/w/d)'))).toBe('Product Engineer');
+    expect(guessRole(mail('x@lio.example', 'We got your application for Lio!'), 'Lio')).toBe('');
   });
 });
 

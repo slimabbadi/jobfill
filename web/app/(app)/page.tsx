@@ -2,11 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { STATUS_LABEL } from '@shared/types';
 import { Icon } from '@shared-ui/icons';
+import { FoundApplications } from '@/components/found-applications';
 import { ReviewEmail } from '@/components/review-email';
 import { requireOwner } from '@/lib/auth';
 import { ago, daysSince, isThisWeek, longDate } from '@/lib/dates';
 import { db } from '@/lib/db';
-import { contradicts, pendingEmails } from '@/lib/emails';
+import { contradicts, foundApplications, pendingEmails } from '@/lib/emails';
 import { listJobs } from '@/lib/jobs';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 
@@ -16,7 +17,7 @@ const SHOWN = 12;
 
 export default async function Today() {
   await requireOwner();
-  const [jobs, emails] = await Promise.all([listJobs(db), pendingEmails(db)]);
+  const [jobs, emails, found] = await Promise.all([listJobs(db), pendingEmails(db), foundApplications(db)]);
   const sent = jobs.flatMap((j) => (j.appliedAt ? [j.appliedAt] : []));
   const thisWeek = sent.filter((d) => isThisWeek(d)).length;
   const today = sent.filter((d) => daysSince(d) === 0).length;
@@ -112,6 +113,8 @@ export default async function Today() {
             </div>
           </section>
         )}
+
+        {found.length > 0 && <FoundApplications found={found} />}
 
         {waiting.length > 0 && (
           <section id="waiting" aria-labelledby="waiting-h">

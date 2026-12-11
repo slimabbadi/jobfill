@@ -26,11 +26,16 @@ A worker runs next to the web app and keeps it up to date with Gmail:
   once, and files job emails. Open pages refresh by themselves.
 - It checks hourly in case a note was missed. After more than a week offline, when Gmail no
   longer has the history, it searches for job emails since the last check instead.
-- On first connect it reads the last 90 days, 20 emails at a time, newest mail first.
+- On first connect it reads the last 12 months, 20 emails at a time, newest mail first.
 
-Job emails are kept for 90 days, so adding or renaming a job matches its older replies without
+Job emails are kept for 12 months, so adding or renaming a job matches its older replies without
 asking Gmail again. Other mail is remembered by id only. Matches appear on Today, and no status
 changes until you confirm.
+
+Replies about companies that aren't on the board yet, such as a receipt or a rejection, appear on
+Today under **Found in your email**, grouped by company with a guessed name and role
+([lib/guess.ts](lib/guess.ts)). Check the name and click **Add to board**: the job is added at the
+stage its latest email shows, dated from the first one.
 
 Run it with `pnpm worker` in `web/`, next to `pnpm dev`. Settings says when it isn't running.
 

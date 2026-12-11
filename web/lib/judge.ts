@@ -91,7 +91,8 @@ export function byJev(key: string, model = 'jev-latest', url = JEV_URL.typesafe)
         questions: {
           kind: {
             type: 'choice',
-            instructions: 'This email arrived after someone applied for the job named at the top. What is it?',
+            instructions:
+              'Someone is applying for jobs and received this email. The job at the top is the one it seems to be about. What is it?',
             criteria: KINDS,
           },
         },
@@ -108,7 +109,7 @@ const chatAnswer = z.object({
 });
 const chatVerdict = z.object({ kind: z.enum(ANSWERS), confidence: z.number().min(0).max(1), reason: z.string() });
 
-const INSTRUCTIONS = `You sort emails a job seeker received after applying for a job.
+const INSTRUCTIONS = `You sort emails a job seeker received. The job at the top is the one the email seems to be about.
 Answer with one JSON object and nothing else: {"kind": ..., "confidence": ..., "reason": ...}
 "kind" is one of:
 ${ANSWERS.map((a) => `- "${a}": ${KINDS[a]}`).join('\n')}

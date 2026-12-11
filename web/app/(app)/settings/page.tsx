@@ -11,7 +11,7 @@ import { availableJudges, chosenJudge } from '@/lib/judge';
 export const metadata: Metadata = { title: 'Settings' };
 
 const RETURNED: Record<string, string> = {
-  connected: 'Gmail is connected. Jobfill is reading the last 90 days, a few emails at a time.',
+  connected: 'Gmail is connected. Jobfill is reading the last 12 months, a few emails at a time.',
   cancelled: 'Gmail wasn’t connected.',
   'wrong-account': 'Connect the Gmail account you sign in to Jobfill with.',
   failed: 'Google didn’t finish connecting Gmail. Try again.',
@@ -70,7 +70,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             ) : (
               <p>
                 Connect Gmail so replies to your applications show up on Today. Jobfill can only read mail, and keeps job
-                emails for 90 days.
+                emails for 12 months.
               </p>
             )}
           </div>

@@ -64,6 +64,13 @@
       "when": 1796981506700,
       "tag": "0008_clear_elektra",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796982178883,
+      "tag": "0009_robust_fenris",
+      "breakpoints": true
     }
   ]
 }

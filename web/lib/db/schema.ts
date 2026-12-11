@@ -56,13 +56,17 @@ export const emails = pgTable(
     /** The model's one-line reason, when it gives one. */
     reason: text('reason').notNull().default(''),
     jobId: text('job_id').references(() => jobs.id, { onDelete: 'set null' }),
-    state: text('state', { enum: ['pending', 'accepted', 'ignored'] }).notNull(),
+    /** For an application found in the mail that isn't on the board yet: the company and role it seems to be for. */
+    company: text('company').notNull().default(''),
+    role: text('role').notNull().default(''),
+    /** found: an application not on the board yet, waiting to be added. */
+    state: text('state', { enum: ['pending', 'found', 'accepted', 'ignored'] }).notNull(),
   },
   (t) => [index('emails_state').on(t.state), index('emails_job').on(t.jobId)],
 );
 
 /**
- * Job emails read from Gmail, kept 90 days so a job added later still finds its emails.
+ * Job emails read from Gmail, kept a year so a job added later still finds its emails.
  * A row without fetchedAt is waiting to be downloaded.
  */
 export const gmailMessages = pgTable(
@@ -75,6 +79,8 @@ export const gmailMessages = pgTable(
     receivedAt: at('received_at'),
     queuedAt: at('queued_at').notNull().defaultNow(),
     fetchedAt: at('fetched_at'),
+    /** When it was checked for an application not on the board, so the model is asked once. */
+    judgedAt: at('judged_at'),
   },
   (t) => [index('gmail_messages_queue').on(t.fetchedAt, t.queuedAt)],
 );
@@ -87,6 +93,8 @@ export const gmailAccount = pgTable('gmail_account', {
   refreshToken: text('refresh_token').notNull(),
   /** Every job email received before this has been listed. */
   listedUntil: at('listed_until'),
+  /** Every job email received after this has been listed. */
+  searchedFrom: at('searched_from'),
   lastRunAt: at('last_run_at'),
   /** Set when Gmail asks us to slow down. */
   pausedUntil: at('paused_until'),

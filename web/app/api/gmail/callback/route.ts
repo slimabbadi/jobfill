@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     problem = 'failed';
   }
   if (problem) redirect(`/settings?gmail=${problem}`);
-  // The worker's first check lists 90 days and starts watching the inbox.
+  // The worker's first check lists the last 12 months and starts watching the inbox.
   await notify(db, CHANNEL.sync);
   redirect('/settings?gmail=connected');
 }
