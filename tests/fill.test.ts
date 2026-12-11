@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { captureAnswers, fillPage, looksLikeApplication } from '../src/lib/fill';
+import { captureAnswers, collectTargets, documentFor, fillPage, looksLikeApplication } from '../src/lib/fill';
 import { classify } from '../src/lib/fields';
 import type { FillData } from '../src/lib/types';
 
@@ -20,10 +20,14 @@ const data: FillData = {
     lastName: 'Lovelace',
     email: 'ada@example.com',
     phone: '+44 20 7946 0000',
+    location: 'London, United Kingdom',
     linkedin: 'https://linkedin.com/in/ada',
     github: 'https://github.com/ada',
     portfolio: 'https://ada.dev',
     currentCompany: 'Analytical Engines Ltd',
+    currentTitle: 'Principal Engineer',
+    salary: '75000',
+    noticePeriod: '3 months',
     workAuthorized: 'yes',
     needsSponsorship: 'no',
     willingToRelocate: 'yes',
@@ -31,7 +35,11 @@ const data: FillData = {
     veteran: 'no',
     disability: 'decline',
   },
-  answers: [{ id: '1', question: 'How did you hear about this job?', answer: 'LinkedIn', updatedAt: 0 }],
+  answers: [
+    { id: '1', question: 'How did you hear about this job?', answer: 'LinkedIn', updatedAt: 0 },
+    { id: '2', question: 'How did you hear about this opportunity? (select all that apply)', answer: 'LinkedIn', updatedAt: 0 },
+    { id: '3', question: 'How did you hear about us?', answer: 'LinkedIn', updatedAt: 0 },
+  ],
   overwrite: false,
 };
 
@@ -108,6 +116,76 @@ describe('Lever-style form', () => {
   });
 });
 
+describe('Ashby-style form', () => {
+  beforeEach(() => load('ashby.html'));
+
+  it('is recognised as an application', () => {
+    expect(looksLikeApplication(document, opts)).toBe(true);
+  });
+
+  it('fills profile fields, location, radios and a saved checkbox answer', async () => {
+    const report = await fillPage(document, data, opts);
+
+    expect($<HTMLInputElement>('#full-name').value).toBe('Ada Lovelace');
+    expect($<HTMLInputElement>('#preferred-name').value).toBe('Ada');
+    expect($<HTMLInputElement>('#email').value).toBe('ada@example.com');
+    expect($<HTMLInputElement>('#phone').value).toBe('+44 20 7946 0000');
+    expect($<HTMLInputElement>('#linkedin').value).toBe('https://linkedin.com/in/ada');
+    expect($<HTMLInputElement>('#company').value).toBe('Analytical Engines Ltd');
+    expect($<HTMLInputElement>('#job-title').value).toBe('Principal Engineer');
+    expect($<HTMLInputElement>('#salary').value).toBe('75000');
+    expect($<HTMLInputElement>('#location').value).toBe('London, United Kingdom');
+    expect($<HTMLInputElement>('input[name="work-authorization"][value="yes"]').checked).toBe(true);
+    expect($<HTMLInputElement>('input[name="hear-about"][value="linkedin"]').checked).toBe(true);
+    expect(report.filled).toBe(11);
+  });
+
+  it('detects the resume upload field and flags the required open question', async () => {
+    const targets = collectTargets(document, opts);
+    const resume = targets.find((t) => t.el.id === 'resume')!;
+    expect(documentFor(resume, targets)).toBe('resume');
+
+    const report = await fillPage(document, data, opts);
+    expect($<HTMLTextAreaElement>('#open-question').value).toBe('');
+    expect(report.needsYou).toBe(1);
+  });
+});
+
+describe('SmartRecruiters-style form', () => {
+  beforeEach(() => load('smartrecruiters.html'));
+
+  it('is recognised as an application', () => {
+    expect(looksLikeApplication(document, opts)).toBe(true);
+  });
+
+  it('fills the standard candidate fields and saved answer', async () => {
+    const report = await fillPage(document, data, opts);
+
+    expect($<HTMLInputElement>('#first-name').value).toBe('Ada');
+    expect($<HTMLInputElement>('#last-name').value).toBe('Lovelace');
+    expect($<HTMLInputElement>('#email').value).toBe('ada@example.com');
+    expect($<HTMLInputElement>('#phone').value).toBe('+44 20 7946 0000');
+    expect($<HTMLInputElement>('#location').value).toBe('London, United Kingdom');
+    expect($<HTMLInputElement>('#linkedin').value).toBe('https://linkedin.com/in/ada');
+    expect($<HTMLInputElement>('#website').value).toBe('https://ada.dev');
+    expect($<HTMLInputElement>('#salary').value).toBe('75000');
+    expect($<HTMLInputElement>('#notice-period').value).toBe('3 months');
+    expect($<HTMLInputElement>('input[name="work-authorization"][value="yes"]').checked).toBe(true);
+    expect(selectedText('#hear-about')).toBe('LinkedIn');
+    expect(report.filled).toBe(11);
+  });
+
+  it('distinguishes resume and cover letter uploads and flags the required open question', async () => {
+    const targets = collectTargets(document, opts);
+    expect(documentFor(targets.find((t) => t.el.id === 'resume')!, targets)).toBe('resume');
+    expect(documentFor(targets.find((t) => t.el.id === 'cover-letter')!, targets)).toBe('coverLetter');
+
+    const report = await fillPage(document, data, opts);
+    expect($<HTMLTextAreaElement>('#open-question').value).toBe('');
+    expect(report.needsYou).toBe(1);
+  });
+});
+
 describe('classify', () => {
   const c = (question: string, hints = '') => classify({ question, hints, autocomplete: '', inputType: 'text' });
 
@@ -116,12 +194,19 @@ describe('classify', () => {
     ['Email address', 'email'],
     ['Street address', 'address1'],
     ['Will you require visa sponsorship?', 'needsSponsorship'],
+    // Sponsorship questions that mention a work permit must not be answered as work authorisation.
+    ['Do you require sponsorship for a work permit?', 'needsSponsorship'],
+    ['Benötigen Sie für die Arbeitserlaubnis ein Visum?', 'needsSponsorship'],
+    ['Do you have the legal right to work in the UK without sponsorship?', 'workAuthorized'],
     ['Are you authorized to work in Canada?', 'workAuthorized'],
     ['Desired salary', 'salary'],
     ['Graduation year', 'gradYear'],
     ['Field of study', 'major'],
     ['Please, provide us with your earliest starting date (including notice period, etc.)', 'startDate'],
     ['What is your notice period?', 'noticePeriod'],
+    ['Your full official name', 'fullName'],
+    ['Current/Most Recent Company Name', 'currentCompany'],
+    ['Current/Most Recent Job Title', 'currentTitle'],
     ['Kündigungsfrist', 'noticePeriod'],
     ['Frühestmöglicher Eintrittstermin', 'startDate'],
     ['Referrer email', null],
@@ -129,6 +214,16 @@ describe('classify', () => {
     ['Phone device type', null],
   ])('%s -> %s', (question, key) => {
     expect(c(question)).toBe(key);
+  });
+
+  it('recognises a long work-authorisation question when it is a choice field', () => {
+    expect(classify({
+      question: 'Do you currently have the legal right to work in the country where you are applying for this position, without requiring employer sponsorship?',
+      hints: '',
+      autocomplete: '',
+      inputType: 'text',
+      choice: true,
+    })).toBe('workAuthorized');
   });
 
   it('falls back to name/id only when there is no label', () => {
