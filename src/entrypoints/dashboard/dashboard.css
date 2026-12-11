@@ -395,6 +395,61 @@
   white-space: nowrap;
 }
 
+/* Picking jobs in the list */
+.table .pick-col {
+  width: 1%;
+  padding-inline: 8px 0;
+}
+
+.table tr[data-selected] {
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-raised));
+}
+
+.toast-area {
+  position: fixed;
+  left: 232px;
+  right: 0;
+  bottom: 24px;
+  display: grid;
+  justify-items: center;
+  padding: 0 16px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 10px 10px 16px;
+  background: var(--bg-active);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+}
+
+.toast button {
+  font: inherit;
+  font-weight: 600;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--accent-text);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.toast button:hover {
+  background: var(--bg-hover);
+}
+
+body:has(.bulk-bar) .toast-area {
+  bottom: 88px;
+}
+
 .linklike {
   font: inherit;
   font-weight: 500;
@@ -671,5 +726,18 @@ kbd {
   .notice {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .toast-area {
+    left: 0;
+  }
+
+  .bulk-bar {
+    left: 0;
+    max-width: calc(100vw - 32px);
+  }
+
+  body:has(.bulk-bar) .toast-area {
+    bottom: 150px;
   }
 }
