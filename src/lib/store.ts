@@ -27,9 +27,19 @@ const DEFAULTS: Shape = {
   settings: DEFAULT_SETTINGS,
 };
 
+/** Restored or older data can hold numbers or nulls; everything that reads a profile expects text. */
+function cleanProfile(value: unknown): Profile {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([key, v]) => {
+    if (typeof v === 'string') return [[key, v]];
+    return typeof v === 'number' && Number.isFinite(v) ? [[key, String(v)]] : [];
+  }));
+}
+
 async function get<K extends keyof Shape>(key: K): Promise<Shape[K]> {
   const result = await browser.storage.local.get(key);
   const value = result[key] as Shape[K] | undefined;
+  if (key === 'profile') return cleanProfile(value) as Shape[K];
   if (key === 'settings') return { ...DEFAULT_SETTINGS, ...(value as Settings | undefined) } as Shape[K];
   return value ?? structuredClone(DEFAULTS[key]);
 }
@@ -41,7 +51,8 @@ async function set<K extends keyof Shape>(key: K, value: Shape[K]): Promise<void
 export const id = () => crypto.randomUUID();
 
 export const getProfile = () => get('profile');
-export const saveProfile = (p: Profile) => set('profile', p);
+/** Write only the fields given, so edits made elsewhere meanwhile (the side panel, another tab) are kept. */
+export const updateProfile = async (fields: Profile) => set('profile', { ...(await getProfile()), ...fields });
 export const getResume = () => get('resume');
 export const saveResume = (r: Resume | null) => set('resume', r);
 export const getCoverLetter = () => get('coverLetter');

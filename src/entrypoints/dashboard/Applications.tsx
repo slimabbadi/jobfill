@@ -98,8 +98,10 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
         <div className="empty">
           <h2>No applications yet</h2>
           <p className="muted">
-            Open a job application and click <strong>Fill application</strong> at the bottom right of the page. When you
-            submit, Jobfill logs it here. You can also add a job by its link.
+            {!Object.values(data.profile).some((value) => value.trim()) && (
+              <><a href="#profile">Set up your profile</a> to fill forms faster. </>
+            )}
+            Click <strong>Fill application</strong> on a job site. When you submit, Jobfill logs the application here.
           </p>
           <button className="btn" type="button" onClick={() => setOpenId('new')}>
             Add a job by link

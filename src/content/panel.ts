@@ -1,7 +1,7 @@
 import { FIELD_BY_KEY } from '@/lib/fields';
 import type { FieldRow, RowStatus } from '@/lib/fill';
 import { revealTarget } from '@/lib/fill';
-import { getAll, getAnswers, getProfile, id, saveAnswers, saveCoverLetter, saveProfile, saveResume } from '@/lib/store';
+import { getAll, getAnswers, id, saveAnswers, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
 import type { FillReport, Resume } from '@/lib/types';
 import { PANEL_CSS } from './panel-css';
 
@@ -112,7 +112,7 @@ export function createPanel(deps: PanelDeps) {
   }
 
   async function saveProfileValue(key: string, value: string) {
-    await saveProfile({ ...(await getProfile()), [key]: value });
+    await updateProfile({ [key]: value });
     flash('Saved to your profile');
   }
 

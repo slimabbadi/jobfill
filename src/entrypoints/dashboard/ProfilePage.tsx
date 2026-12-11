@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PROFILE_FIELDS } from '@/lib/fields';
 import type { Profile, Resume } from '@/lib/types';
-import { saveCoverLetter, saveProfile, saveResume } from '@/lib/store';
+import { getProfile, onChange, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
 import type { StoreData } from '@/ui/useStore';
 
 const GROUPS = [...new Set(PROFILE_FIELDS.map((f) => f.group))];
@@ -19,20 +19,60 @@ function readAsDataUrl(file: File): Promise<string> {
 export function ProfilePage({ data }: { data: StoreData }) {
   // Local copy so typing isn't interrupted by the storage round trip.
   const [profile, setProfile] = useState<Profile>(data.profile);
+  const [fresh, setFresh] = useState(false);
   const [status, setStatus] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Fields edited here and not written yet. Saves send only these, so a field changed meanwhile in the
+  // side panel or another tab is kept, and a reload of the stored profile never hides a pending edit.
+  const pending = useRef<Profile>({});
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // `data` can still hold the profile from before an edit that was saved as this page unmounted, so read
+  // storage directly, and again after every write. The fields are inert until the first read.
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      getProfile().then(
+        (saved) => alive && setProfile({ ...saved, ...pending.current }),
+        () => undefined,
+      );
+    void load().finally(() => alive && setFresh(true));
+    const stop = onChange(() => void load());
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, []);
+
+  function flush() {
+    clearTimeout(timer.current);
+    const fields = pending.current;
+    if (!Object.keys(fields).length) return;
+    pending.current = {};
+    const idle = () => !Object.keys(pending.current).length;
+    void updateProfile(fields).then(
+      () => { if (idle()) setStatus('Saved'); },
+      () => {
+        // Newer edits to the same field win; the next save retries the rest.
+        pending.current = { ...fields, ...pending.current };
+        setStatus('Couldn’t save. Edit a field to try again.');
+      },
+    );
+  }
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
 
   function update(key: string, value: string) {
-    const next = { ...profile, [key]: value };
-    setProfile(next);
+    setProfile((current) => ({ ...current, [key]: value }));
     setStatus('Saving…');
     clearTimeout(timer.current);
-    timer.current = setTimeout(async () => {
-      await saveProfile(next);
-      setStatus('Saved');
-    }, 400);
+    pending.current = { ...pending.current, [key]: value };
+    timer.current = setTimeout(flush, 400);
   }
 
   return (
@@ -65,7 +105,7 @@ export function ProfilePage({ data }: { data: StoreData }) {
               case by case.
             </p>
           )}
-          <div className="grid">
+          <div className="grid" inert={!fresh}>
             {PROFILE_FIELDS.filter((f) => f.group === group).map((f) => (
               <label className="field" key={f.key}>
                 <span>{f.label}</span>
