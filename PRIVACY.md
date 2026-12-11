@@ -1,12 +1,17 @@
 # Privacy policy
 
-Jobfill is a personal tool. The browser extension and the web app are run by the person who
-installs them, for their own job search. Nobody else operates a server that receives your data.
+Jobfill is a personal tool. You run the extension and the web app for your own job search.
+If you publish the web app through a service such as Cloudflare Tunnel, that service handles
+HTTPS requests to your server.
 
 ## The browser extension
 
-Your profile, resume and job list stay in your browser's storage. The extension sends nothing
-anywhere. When you fill a form, it writes into that page, and the page's owner receives what you
+Your profile, resume, cover letter and saved answers stay in your browser. The job list stays
+there by default. If you turn on sync, the extension sends job details, notes and status history
+to the Jobfill server you set up. The extension keeps its device token in browser storage,
+and the server stores only its hash. Extension backups omit the token.
+
+When you fill a form, Jobfill writes into that page, and the page’s owner receives what you
 submit, as with any form.
 
 ## The web app and Gmail

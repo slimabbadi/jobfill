@@ -1,7 +1,8 @@
 # Jobfill
 
 Fills job applications from details you save once, and keeps a board of every job you
-applied to. No AI, no account, no server, no weekly limit. Everything stays in your browser.
+applied to. It works locally without AI, an account, a server or a weekly limit. You can also
+sync your job list to your own server.
 
 ## Install (Chrome, Edge, Brave)
 
@@ -14,6 +15,12 @@ After `pnpm build` again, click the reload icon on Jobfill's card in `chrome://e
 
 Firefox: `pnpm build:firefox`, then load `dist/firefox-mv2/manifest.json` from
 `about:debugging` → This Firefox → Load Temporary Add-on (it unloads when Firefox closes).
+
+## Sync your jobs
+
+Run your own Jobfill server using the [deployment guide](web/DEPLOY.md). In the web app’s Settings,
+create a token under **Browser extension**. In the extension’s **Backup and settings**, enter the
+server’s HTTPS address and device token, test the connection, and choose **Turn on sync**.
 
 ## On/off switch
 

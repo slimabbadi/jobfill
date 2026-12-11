@@ -3,6 +3,7 @@
  * worker then reads what arrived, files job emails, and tells open pages to refresh. Run it next
  * to the web app with `pnpm worker`.
  */
+import { createServer } from 'node:http';
 import { PubSub } from '@google-cloud/pubsub';
 import { eq } from 'drizzle-orm';
 import { Client } from 'pg';
@@ -116,7 +117,8 @@ async function listenToApp(): Promise<Client> {
   const listener = new Client({ connectionString: process.env.DATABASE_URL });
   listener.on('notification', () => check('asked'));
   listener.on('error', (error) => {
-    console.error('Lost the database connection, retrying:', error.message);
+    console.error('Lost the database connection:', error.message);
+    if (process.env.NODE_ENV === 'production') process.exit(1);
     void listener.end().catch(() => undefined);
     setTimeout(() => void listenToApp().catch((e) => console.error(e)), 5000);
   });
@@ -125,11 +127,22 @@ async function listenToApp(): Promise<Client> {
   return listener;
 }
 
-await listenToApp();
+const listener = await listenToApp();
 listenToGmail();
 check('start');
 // In case a push was missed. Reading the history costs one request when nothing changed.
 setInterval(() => check('hourly'), 60 * MINUTE);
 console.log('Jobfill worker is running.');
+
+if (process.env.NODE_ENV === 'production') {
+  createServer(async (_, response) => {
+    try {
+      await listener.query('SELECT 1');
+      response.writeHead(204).end();
+    } catch {
+      response.writeHead(503).end();
+    }
+  }).listen(3401, '127.0.0.1');
+}
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(0));

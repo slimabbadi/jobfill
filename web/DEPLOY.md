@@ -1,0 +1,167 @@
+# Self-host Jobfill
+
+Run the web app, Gmail worker and PostgreSQL on one VPS or Raspberry Pi. Cloudflare Tunnel gives
+the web app a public HTTPS address without forwarding router ports. Sign-in is limited to your
+Google account. PostgreSQL and the worker have no published ports. The worker connects outbound
+to Pub/Sub and Gmail.
+
+## 1. Prepare the host
+
+- **VPS:** Use an amd64 Linux VM. On Debian, follow the Docker Engine installation steps and
+  install the Compose and Buildx plugins from the same apt repository. [Docker for Debian](https://docs.docker.com/engine/install/debian/)
+- **Raspberry Pi 4 or 5:** Install 64-bit Raspberry Pi OS and verify `uname -m` prints
+  `aarch64`. Follow Docker’s Debian apt instructions using arm64 packages. [Docker for Raspberry Pi OS](https://docs.docker.com/engine/install/raspberry-pi-os/)
+
+Start Docker and check that all three commands run:
+
+```sh
+sudo systemctl enable --now docker
+docker version
+docker compose version
+docker buildx version
+```
+
+Prefix Docker commands with `sudo` if your host requires it. Use the same Docker access for the
+backup cron job below. Install Git if needed, then clone and use a revision containing the
+production Compose file:
+
+```sh
+git clone https://github.com/slimabbadi/jobfill.git
+cd jobfill
+install -m 600 web/.env.example .env
+```
+
+## 2. Add the public address and Google credentials
+
+1. Add your domain to Cloudflare. Create a remotely managed tunnel and add a published
+   application hostname such as `jobs.example.com`. Set its service URL to `http://web:3400`,
+   using the Compose service name. Copy the connector token into `TUNNEL_TOKEN` in the root
+   `.env`. Leave `COMPOSE_PROFILES=tunnel` to start the connector with Jobfill.
+   [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/)
+2. Set `BETTER_AUTH_URL=https://jobs.example.com` and `OWNER_EMAIL` to the Google account you
+   will use. Generate separate values for `POSTGRES_PASSWORD` with `openssl rand -hex 32` and
+   `BETTER_AUTH_SECRET` with `openssl rand -base64 32`. The app uses secure session and
+   Gmail-connect cookies in production. Keep the same auth secret across updates and restores.
+3. In Google Cloud Console, use a **Web application** OAuth client and add both exact authorized
+   redirect URIs for your hostname:
+   - `https://jobs.example.com/api/auth/callback/google` for sign-in.
+   - `https://jobs.example.com/api/gmail/callback` for connecting Gmail.
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Enable the Gmail and Pub/Sub APIs and
+   follow the [Gmail setup](README.md#google-cloud-setup) to create the topic, pull subscription
+   and subscriber service account. Set `GMAIL_TOPIC` and `PUBSUB_SUBSCRIPTION` to the full names
+   under your Google Cloud project. Gmail access is read-only.
+5. Put the Pub/Sub subscriber key outside the repo and make it readable by the worker’s container
+   group, GID 1000 on a standard Docker install. For example, from a private copy named
+   `pubsub-key.json` in your home directory:
+
+   ```sh
+   sudo install -d -m 0700 /etc/jobfill
+   sudo install -o root -g 1000 -m 0640 ~/pubsub-key.json /etc/jobfill/pubsub-key.json
+   ```
+
+   Set `PUBSUB_KEY_FILE=/etc/jobfill/pubsub-key.json`. Compose mounts that file read-only.
+   If your Docker setup remaps container IDs, use the mapped worker group instead. Remove the
+   temporary key copy from your home directory once the worker is up.
+
+## 3. Start and connect
+
+Run these commands from the repo root:
+
+```sh
+docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml ps -a
+docker compose -f docker-compose.prod.yml logs --tail=80 migrate web worker cloudflared
+```
+
+The migration service should exit with code 0. The database, web app and worker should become
+healthy. A healthy worker can query PostgreSQL. Settings → Gmail shows whether Gmail is connected
+and whether the Gmail watch is active. The tunnel health check indicates whether it has connected
+to Cloudflare.
+
+Open your public HTTPS address, sign in, and click **Connect Gmail** in Settings. In the web
+app’s **Browser extension** section, create a device token and copy it while it is visible.
+In the extension, open **Backup and settings** → **Sync with your Jobfill server**. Paste the
+same HTTPS address and the token, click **Test connection**, then **Turn on sync**. Repeat with
+a separate token on each browser. Revoke a device’s token from the web app when you stop using it.
+
+Enabling sync merges your existing extension jobs with the server. Newer edits win by
+`updatedAt`, and the server keeps its version on ties. The extension stays usable offline and
+sends queued changes when it reconnects. Your profile, files and saved answers stay local.
+
+### Other HTTPS options
+
+For either option, clear `COMPOSE_PROFILES` in `.env`. Add a local Compose override named
+`compose.loopback.yml` to give the host proxy access to the web app:
+
+```yaml
+services:
+  web:
+    ports:
+      - "127.0.0.1:3400:3400"
+```
+
+Include `-f compose.loopback.yml` after the production Compose file in commands that start or
+update Jobfill.
+
+- **VPS with a public IP:** Point your domain at that IP and open ports 80 and 443 for Caddy.
+  Configure Caddy with your domain and `reverse_proxy 127.0.0.1:3400`. Use the resulting HTTPS
+  URL for the auth base URL, Google redirect URIs and extension. [Caddy reverse proxy](https://caddyserver.com/docs/quick-starts/reverse-proxy)
+- **Private access:** Install Tailscale on the host and your devices. Use
+  `tailscale serve --bg 3400` and use the resulting HTTPS hostname for auth, redirects and
+  extension sync. Access requires a device on your tailnet. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+## Update and check logs
+
+Back up PostgreSQL before updates. Pull a trusted revision and rebuild the app images:
+
+```sh
+git pull --ff-only
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml ps -a
+docker compose -f docker-compose.prod.yml logs --tail=80 migrate web worker cloudflared
+```
+
+Compose applies migrations before starting the updated app and worker. Use
+`docker compose -f docker-compose.prod.yml logs -f web worker` to follow logs. For the tunnel,
+check that its route still targets `http://web:3400` and that the connector is healthy.
+
+## Back up and restore
+
+Set up a nightly cron job. Save the following as an executable script outside the repo and
+replace `/srv/jobfill` with the checkout path. This creates a private compressed PostgreSQL
+dump and keeps 14 days of successful dumps.
+
+```sh
+#!/bin/sh
+set -eu
+umask 077
+cd /srv/jobfill
+backup_dir="$HOME/.local/state/jobfill/backups"
+mkdir -p "$backup_dir"
+pending_dump=$(mktemp "$backup_dir/.pending.XXXXXX")
+trap 'rm -f -- "$pending_dump"' EXIT
+docker compose -f docker-compose.prod.yml exec -T db pg_dump -U jobfill -Fc jobfill > "$pending_dump"
+mv "$pending_dump" "$backup_dir/jobfill-$(date -u +%F).dump"
+find "$backup_dir" -type f -name 'jobfill-*.dump' -mtime +13 -delete
+```
+
+Add `0 2 * * * /absolute/path/to/jobfill-backup.sh` to the crontab of an account that can
+run Docker. Keep a protected copy of the dumps and the auth secret off the host.
+
+To restore, use the same `BETTER_AUTH_SECRET` and pause extension sync on each browser
+before replacing the data. Take a dump of the current database first if it is reachable.
+Start the database, stop its writers and load the chosen dump:
+
+```sh
+docker compose -f docker-compose.prod.yml up -d --wait db
+docker compose -f docker-compose.prod.yml stop web worker
+docker compose -f docker-compose.prod.yml exec -T db \
+  pg_restore -U jobfill -d jobfill --clean --if-exists --single-transaction --exit-on-error \
+  < /path/to/jobfill-YYYY-MM-DD.dump
+docker compose -f docker-compose.prod.yml up -d
+```
+
+For a rollback to an older dump, start sync from a fresh browser profile so it reads the
+restored job list from the beginning. Keep the old browser’s extension backup if you need to
+recover newer jobs. Tokens created after the dump must be created again. If the auth secret
+changed, reconnect Gmail.

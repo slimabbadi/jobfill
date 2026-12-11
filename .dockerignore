@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/.wxt
+**/.next
+**/dist
+**/.output
+**/.env*
+**/.secrets
+**/*.pem
+**/*.key
+**/jobfill-backup*
+**/*.tsbuildinfo

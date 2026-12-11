@@ -1,0 +1,107 @@
+name: jobfill-prod
+
+x-database-url: &database-url "postgres://jobfill:${POSTGRES_PASSWORD:?Set a hex POSTGRES_PASSWORD in .env}@db:5432/jobfill"
+x-worker-build: &worker-build
+  context: .
+  target: worker
+x-app-env: &app-env
+  DATABASE_URL: *database-url
+  BETTER_AUTH_URL: ${BETTER_AUTH_URL:?Set your public HTTPS URL in .env}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in .env}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in .env}
+  TIME_ZONE: ${TIME_ZONE:-Europe/Berlin}
+  TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+  JEV_MODEL: ${JEV_MODEL:-}
+  OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL: ${AI_MODEL:-}
+  AI_BASE_URL: ${AI_BASE_URL:-}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jobfill
+      POSTGRES_USER: jobfill
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "jobfill", "-d", "jobfill"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: *worker-build
+    command: ["pnpm", "db:migrate"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3400/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  worker:
+    build: *worker-build
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      GMAIL_TOPIC: ${GMAIL_TOPIC:?Set GMAIL_TOPIC in .env}
+      PUBSUB_SUBSCRIPTION: ${PUBSUB_SUBSCRIPTION:?Set PUBSUB_SUBSCRIPTION in .env}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/pubsub-key.json
+    volumes:
+      - type: bind
+        source: ${PUBSUB_KEY_FILE:?Set the absolute key file path in .env}
+        target: /run/secrets/pubsub-key.json
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3401').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  postgres:

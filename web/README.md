@@ -2,7 +2,9 @@
 
 The home for your job list: what needs you today, the board, and one page per job.
 
-## Run it
+For a VPS or Raspberry Pi, follow the [production deployment guide](DEPLOY.md).
+
+## Run it locally
 
 ```
 cp web/.env.example web/.env.local   # then fill it in; DEV_SKIP_SIGN_IN=1 skips sign-in locally

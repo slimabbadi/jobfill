@@ -14,29 +14,33 @@ English postings side by side, and need to know at a glance what needs them toda
 ## Product Purpose
 
 Jobfill has two parts. The browser extension fills application forms from details saved once and
-tracks every job applied to, with all data kept in the browser. The private web app is the home for
-the job list: what needs attention today, a board of every job, and one page per job. Success is
+tracks every job applied to. It keeps data in the browser by default and can sync jobs to the
+owner’s server. The private web app is the home for the job list: what needs attention today, a board of every job, and one page per job. Success is
 never losing track of an application or missing a reply.
 
 ## Positioning
 
-Local-first and private: no AI in the extension, no account, no limits. The web app is single-owner
-and reads Gmail only to suggest status changes; a job's status changes only when the owner confirms.
+Local-first and private: the extension works without a server or an account. When sync is on,
+the web app’s PostgreSQL database holds the shared job list. The web app is single-owner and reads Gmail only to suggest status changes; a job's status changes only when the owner confirms.
 
 ## Operating Context
 
 - Extension: popup on the current tab (fill, mark applied, save for later), an injected side panel
   on job sites, and a dashboard page (Applications, Profile, Saved answers, Backup and settings).
 - Web app: Today (replies to check, waiting to hear with a 14-day follow-up threshold, in
-  conversation, not sent yet), Jobs board (To send, Applied, Interviewing, Offer, plus Closed),
+  conversation, not sent yet), Jobs board (To send, Applied, Interviewing, Offer, Rejected, and a
+  collapsible Withdrawn section),
   job page (status, timeline of status changes and emails, editable details), Add job, Settings
-  (import extension backup, Gmail state, sign out), Google sign-in limited to the owner.
-- n8n reads Gmail every 10 minutes and posts job emails to the web app.
+  (browser device tokens, import extension backup, Gmail state, sign out), Google sign-in limited to the owner.
+- The worker watches Gmail, receives notifications over a Pub/Sub streaming connection and
+  reads Gmail history to catch up.
+- The web app and worker can run on a VPS or a 64-bit Raspberry Pi. The browser uses the server’s
+  HTTPS address to sync.
 
 ## Capabilities and Constraints
 
 - Statuses: saved, filled (form filled, not sent), applied, interviewing, offer, rejected, withdrawn.
-- The extension backup carries profile and resume; only the job list is uploaded to the web app.
+- Extension backups include the profile and resume. Sync and web imports send only the job list.
 - Web app: Next.js, Postgres via Drizzle. Extension: WXT, React. Shared types and UI live in `src/`.
 
 ## Brand Commitments
