@@ -330,6 +330,11 @@ export async function foundApplications(db: Db): Promise<FoundApplication[]> {
 
 /** Puts a found application on the board, at the stage its latest email shows, and files its emails there. */
 export async function addFound(db: Db, ids: string[], company: string, role: string): Promise<string | null> {
+  return (await addFoundJob(db, ids, company, role))?.id ?? null;
+}
+
+/** Like addFound, and says whether the job is new or was already on the board. */
+export async function addFoundJob(db: Db, ids: string[], company: string, role: string): Promise<{ id: string; created: boolean } | null> {
   const rows = await db
     .select()
     .from(emails)
@@ -338,7 +343,7 @@ export async function addFound(db: Db, ids: string[], company: string, role: str
   if (!rows.length) return null;
   const first = rows[0];
   const last = rows[rows.length - 1];
-  const { id } = await addJob(
+  const { id, existed } = await addJob(
     db,
     { company, title: role, location: '', url: '', notes: '', appliedAt: first.receivedAt },
     'applied',
@@ -349,7 +354,7 @@ export async function addFound(db: Db, ids: string[], company: string, role: str
     .update(emails)
     .set({ state: 'accepted', jobId: id })
     .where(and(inArray(emails.id, rows.map((r) => r.id)), eq(emails.state, 'found')));
-  return id;
+  return { id, created: !existed };
 }
 
 export async function ignoreFound(db: Db, ids: string[]): Promise<void> {
