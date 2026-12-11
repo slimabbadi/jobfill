@@ -31,9 +31,9 @@ jobs:
 
   e2e:
     # The real extension in a real browser against the real web app, so a change to the sync
-    # protocol can't pass on either side alone. Same routing as above.
+    # protocol can't pass on either side alone.
     needs: test
-    runs-on: ${{ (github.event_name == 'pull_request' || inputs.hosted) && 'ubuntu-24.04' || fromJSON('["self-hosted","linux","x64","jobfill"]') }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -44,14 +44,11 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The laptop has Chromium installed; GitHub's runners get Playwright's build, which still honors --load-extension.
+      # Playwright's Chromium, because branded Chrome 137+ ignores --load-extension.
       - name: Install Chromium
-        if: runner.environment == 'github-hosted'
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build
       - name: Extension and web app end to end
-        env:
-          E2E_CHROMIUM: ${{ runner.environment == 'self-hosted' && '/usr/bin/chromium' || '' }}
         run: pnpm e2e
       - name: Upload traces and screenshots
         if: failure()
