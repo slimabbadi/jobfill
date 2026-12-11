@@ -2,15 +2,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SyncMutation } from '../src/lib/sync-protocol';
 import type { Application } from '../src/lib/types';
 
-const { storage, alarm, fetchServer } = vi.hoisted(() => ({
-  storage: new Map<string, unknown>(),
-  alarm: vi.fn(),
-  fetchServer: vi.fn(),
-}));
+const { storage, read, alarm, fetchServer } = vi.hoisted(() => {
+  const storage = new Map<string, unknown>();
+  return {
+    storage,
+    read: vi.fn(async (key: string) => ({ [key]: structuredClone(storage.get(key)) })),
+    alarm: vi.fn(),
+    fetchServer: vi.fn(),
+  };
+});
 vi.mock('wxt/browser', () => ({
   browser: {
     storage: { local: {
-      get: async (key: string) => ({ [key]: structuredClone(storage.get(key)) }),
+      get: read,
       set: async (items: Record<string, unknown>) => {
         for (const [key, value] of Object.entries(items)) storage.set(key, structuredClone(value));
       },
@@ -28,6 +32,7 @@ let now: number;
 
 beforeEach(() => {
   storage.clear();
+  read.mockClear();
   alarm.mockReset();
   fetchServer.mockReset();
   now = 100_000;
@@ -47,6 +52,24 @@ it('keeps working locally with sync off', async () => {
   expect(saved).toMatchObject({ status: 'saved' });
   expect(await getSyncStatus()).toMatchObject({ enabled: false, pending: 0 });
   expect(fetchServer).not.toHaveBeenCalled();
+});
+
+it('records a successful idle poll without reading the local application list', async () => {
+  const engine = await import('../src/lib/sync-client');
+  fetchServer.mockImplementation(async (url: URL) => Response.json({
+    changes: [], cursor: Number(url.searchParams.get('cursor')), more: false, epoch: originalEpoch,
+  }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  read.mockClear();
+  fetchServer.mockClear();
+  now += 300_000;
+
+  await engine.kickSync();
+
+  expect(fetchServer).toHaveBeenCalledTimes(1);
+  expect(read).not.toHaveBeenCalledWith('applications');
+  expect(await engine.getSyncStatus()).toMatchObject({ lastSync: now, pending: 0 });
 });
 
 it('persists offline saves, statuses and deletes across worker restarts and retries with backoff', async () => {

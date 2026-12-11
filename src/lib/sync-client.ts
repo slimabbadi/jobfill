@@ -301,9 +301,12 @@ async function syncOnce() {
         const current = await readState();
         if (current?.generation !== generation) return undefined;
         const pending = new Set(current.queue.map(jobId));
-        const apps = new Map((await getApplications()).map((job) => [job.id, job]));
-        for (const change of changes) {
-          if (!pending.has(jobId(change))) applyChange(apps, change);
+        const applicable = changes.filter((change) => !pending.has(jobId(change)));
+        let applications: Application[] | undefined;
+        if (applicable.length) {
+          const apps = new Map((await getApplications()).map((job) => [job.id, job]));
+          for (const change of applicable) applyChange(apps, change);
+          applications = [...apps.values()];
         }
         // Follow-up runs have an empty queue, so they'd wipe the notice before anyone sees it. It lasts until a
         // real error replaces it or sync is set up again.
@@ -312,7 +315,7 @@ async function syncOnce() {
         if (!more) current.lastSync = Date.now();
         await browser.storage.local.set({
           syncState: current,
-          ...(changes.some((change) => !pending.has(jobId(change))) ? { applications: [...apps.values()] } : {}),
+          ...(applications ? { applications } : {}),
         });
         return current;
       });

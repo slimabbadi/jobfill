@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { sql } from 'drizzle-orm';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
-import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
+import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
 import { guessCompany, guessRole } from '@/lib/guess';
 import { saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
@@ -18,10 +19,15 @@ import { mutateJob, pullChanges } from '@/lib/sync-jobs';
 import type { Application } from '@shared/types';
 
 let db: Db;
+const queries: string[] = [];
 beforeEach(async () => {
-  const memory = drizzle(new PGlite(), { schema });
+  const memory = drizzle(new PGlite(), {
+    schema,
+    logger: { logQuery: (query) => queries.push(query) },
+  });
   await migrate(memory, { migrationsFolder: 'drizzle' });
   db = memory;
+  queries.length = 0;
 });
 
 const blank = { company: '', title: '', location: '', url: '', notes: '', appliedAt: null };
@@ -135,6 +141,17 @@ describe('job sync', () => {
 });
 
 describe('incoming email', () => {
+  it('counts replies without selecting their contents', async () => {
+    const id = await add('Acme');
+    await fileEmail(db, rejection);
+    await fileEmail(db, { ...rejection, id: 'm2' });
+    await acceptEmail(db, 'm2', id, null);
+    queries.length = 0;
+
+    expect(await pendingEmailCount(db)).toBe(1);
+    expect(queries).toEqual([expect.stringMatching(/^select count\(\*\)/i)]);
+  });
+
   it('waits for the user before changing a status', async () => {
     const id = await add('Acme GmbH');
     expect(await fileEmail(db, rejection)).toBe('needs_review');
@@ -439,6 +456,34 @@ describe('syncing Gmail', () => {
     expect(await pendingEmails(db)).toHaveLength(1);
   });
 
+  it('rolls back the job and status history when a found email cannot be filed', async () => {
+    await db.insert(schema.emails).values({
+      id: 'found-rejection', from: 'jobs@example.com', subject: 'Your application',
+      excerpt: '', receivedAt: start, kind: 'rejected', phrase: '', company: 'Example', state: 'found',
+    });
+    await db.execute(sql`alter table emails add constraint file_failure check (state <> 'accepted')`);
+
+    await expect(addFound(db, ['found-rejection'], 'Example', 'Developer')).rejects.toThrow();
+    expect(await listJobs(db)).toEqual([]);
+    expect(await db.$count(schema.statusEvents)).toBe(0);
+    expect(await foundApplications(db)).toMatchObject([{ ids: ['found-rejection'] }]);
+  });
+
+  it('reuses the company list while rematching cached messages', async () => {
+    await add('Example');
+    await db.insert(schema.gmailMessages).values([
+      { id: 'id-only', receivedAt: start, fetchedAt: start },
+      ...['first', 'second', 'third'].map((id) => ({
+        id, subject: 'Your application at Example', text: 'Thank you for applying.',
+        receivedAt: start, fetchedAt: start,
+      })),
+    ]);
+    queries.length = 0;
+
+    expect(await rematchCached(db, start)).toBe(3);
+    expect(queries.filter((query) => query.includes('from "jobs"'))).toHaveLength(2);
+  });
+
   it('searches back a year once, for an account connected before', async () => {
     const gmail = fakeGmail([]);
     await db.update(schema.gmailAccount).set({ listedUntil: start, historyId: '0' });
@@ -466,6 +511,37 @@ describe('syncing Gmail', () => {
     expect(await discoverCached(db, judge, 40, start)).toEqual({ checked: 0, found: 0, left: 0 });
     expect(asked).toHaveLength(1);
     expect((await foundApplications(db))[0]).toMatchObject({ company: 'Initech' });
+  });
+
+  it('migrates indexes for Gmail discovery order and expiry', async () => {
+    const indexes = await db.select({ definition: sql<string>`indexdef` })
+      .from(sql`pg_indexes`)
+      .where(sql`tablename = 'gmail_messages'`);
+
+    expect(indexes.map(({ definition }) => definition)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/gmail_messages_received.*\(received_at\)$/),
+      expect.stringMatching(/gmail_messages_discovery.*\(received_at DESC\).*WHERE.*fetched_at IS NOT NULL.*judged_at IS NULL/),
+    ]));
+  });
+
+  it('loads found applications without their email excerpts or model reasons', async () => {
+    await db.insert(schema.emails).values({
+      id: 'found-example',
+      from: 'jobs@example.com',
+      subject: 'Your application',
+      excerpt: 'Thanks for applying.',
+      receivedAt: start,
+      kind: 'received',
+      phrase: '',
+      reason: 'Receipt',
+      company: 'Example',
+      state: 'found',
+    });
+    queries.length = 0;
+
+    expect(await foundApplications(db)).toMatchObject([{ company: 'Example', ids: ['found-example'] }]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toMatch(/\b(excerpt|reason|judged_by)\b/);
   });
 
   it('waits when Gmail asks to slow down, and keeps the queue', async () => {

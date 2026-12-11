@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { bigint, index, pgSequence, pgTable, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 
@@ -98,7 +99,12 @@ export const gmailMessages = pgTable(
     /** When it was checked for an application not on the board, so the model is asked once. */
     judgedAt: at('judged_at'),
   },
-  (t) => [index('gmail_messages_queue').on(t.fetchedAt, t.queuedAt)],
+  (t) => [
+    index('gmail_messages_queue').on(t.fetchedAt, t.queuedAt),
+    index('gmail_messages_received').on(t.receivedAt),
+    index('gmail_messages_discovery').on(t.receivedAt.desc().nullsFirst())
+      .where(sql`${t.fetchedAt} IS NOT NULL AND ${t.judgedAt} IS NULL`),
+  ],
 );
 
 /** The connected Gmail account and how far the sync got. At most one row. */

@@ -2,7 +2,7 @@ import type { Application } from './types';
 import { STATUS_LABEL } from './types';
 import { getAll, getSettings, replaceAll, saveSettings } from './store';
 import { syncApplication } from './sync-protocol';
-import { z } from 'zod';
+import { z } from 'zod/mini';
 
 const FORMAT = 'jobfill-backup';
 

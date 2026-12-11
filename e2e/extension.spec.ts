@@ -1,5 +1,5 @@
 import { expect, showLocalJobs, test, turnOnSync } from './fixtures';
-import { seedJob } from './seed';
+import { seedJob, seedMutation } from './seed';
 
 test('with sync off, the dashboard has no links to a server', async ({ context, extensionId }) => {
   const dashboard = await context.newPage();
@@ -66,4 +66,28 @@ test('a job added in the extension reaches the server', async ({ context, extens
     const { changes } = (await response.json()) as { changes: { kind: string; job?: { company: string; title: string } }[] };
     return changes.find((change) => change.job?.company === 'Extension Company')?.job?.title;
   }).toBe('Extension Engineer');
+});
+
+test('a committed sync write reaches an open event stream', async ({ server, token }) => {
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]);
+  try {
+    const response = await fetch(`${server}/api/events`, { signal });
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Expected an event stream');
+    const decoder = new TextDecoder();
+    expect(decoder.decode((await reader.read()).value)).toBe(': connected\n\n');
+
+    const write = await fetch(`${server}/api/sync`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(seedMutation()),
+      signal,
+    });
+    expect(write.status).toBe(200);
+    expect(decoder.decode((await reader.read()).value)).toBe('data: changed\n\n');
+  } finally {
+    abort.abort();
+  }
 });
