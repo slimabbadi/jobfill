@@ -16,3 +16,11 @@ export function gmailSearchUrl({ subject, from }: { subject: string; from: strin
 
   return `${gmailMailbox(mailbox)}#search/${encodeURIComponent(['in:anywhere', ...terms].join(' '))}`;
 }
+
+/** Searches the whole mailbox for a job's company. Null when the job has no company to search by. */
+export function gmailJobSearchUrl({ company }: { company: string }, mailbox?: string): string | null {
+  const name = company.replace(/["\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+
+  return `${gmailMailbox(mailbox)}#search/${encodeURIComponent(`in:anywhere "${name}"`)}`;
+}

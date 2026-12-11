@@ -83,7 +83,7 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
     const mail = s.drop === 'rejected' ? fromMail : [];
     const limit = expansion.limit(s.drop);
     return {
-      ...s, total: cards.length + mail.length,
+      ...s, total: cards.length + mail.length, jobIds: cards.map((j) => j.id),
       cards: cards.slice(0, limit), mail: mail.slice(0, Math.max(0, limit - cards.length)),
     };
   });
@@ -137,8 +137,10 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
           {stageLists.map((s, i) => {
             const { cards, mail } = s;
             const listId = `board-${s.drop}`;
-            const inColumn = cards.map((j) => j.id);
+            // Every job in the column, including the ones a preview hides.
+            const inColumn = s.jobIds;
             const picked = inColumn.filter(picks.has).length;
+            const all = picked === inColumn.length;
             return (
               <section
                 key={s.label}
@@ -162,12 +164,17 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
                 }}
               >
                 <div className="column-tools">
-                  {cards.length > 1 && (
+                  {inColumn.length > 1 && (
                     <PickBox
-                      checked={picked === cards.length}
+                      checked={all}
                       partly={picked > 0}
                       label={`Select all in ${s.label}`}
-                      onPick={() => picks.set(picked === cards.length ? picks.ids.filter((id) => !inColumn.includes(id)) : [...new Set([...picks.ids, ...inColumn])])}
+                      onPick={() => {
+                        if (all) return picks.set(picks.ids.filter((id) => !inColumn.includes(id)));
+                        // Only drawn cards stay picked, so show the whole column before picking it.
+                        if (cards.length < inColumn.length) expansion.toggle(s.drop);
+                        picks.set([...new Set([...picks.ids, ...inColumn])]);
+                      }}
                     />
                   )}
                   <button type="button" className="col-fold" aria-expanded={!folded(s.label)} aria-label={`${s.label} column`} onClick={() => folds.setOpen(s.label, folded(s.label))}>

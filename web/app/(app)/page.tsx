@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Icon } from '@shared-ui/icons';
 import { FoldAll } from '@/components/bulk';
+import { GmailPrompt } from '@/components/gmail-prompt';
 import { FoundApplications } from '@/components/found-applications';
 import { TodayJobs } from '@/components/today-jobs';
 import { ReplyList } from '@/components/reply-list';
@@ -46,13 +47,16 @@ export default async function Today() {
     toSend.length && 'unsent',
   ].filter((id): id is string => !!id);
 
+  const allClosed = jobs.length > 0 && jobs.every((j) => isClosed(j.status));
   const headline = emails.length
     ? `${emails.length} ${emails.length === 1 ? 'reply' : 'replies'} to check`
     : quiet
       ? `${quiet} ${quiet === 1 ? 'application has' : 'applications have'} gone quiet`
-      : jobs.some((j) => !isClosed(j.status))
-        ? 'You’re all caught up'
-        : 'Start your job list';
+      : found.length
+        ? `${found.length} ${found.length === 1 ? 'application' : 'applications'} found in your email to review`
+        : jobs.length
+          ? 'You’re all caught up'
+          : 'Start your job list';
 
   const stats = [
     { label: 'In conversation', value: interviewing.length, href: '#talking' },
@@ -96,12 +100,22 @@ export default async function Today() {
           )}
         </header>
 
-        {jobs.length === 0 && (
+        {jobs.length === 0 && !found.length && (
           <section className="empty">
             <p>Bring over the jobs you track in the extension, or add your first one.</p>
             <div className="row">
               <Link href="/settings" className="btn primary"><Icon name="upload" />Import a backup</Link>
               <Link href="/jobs/new" className="btn"><Icon name="plus" />Add job</Link>
+            </div>
+          </section>
+        )}
+
+        {allClosed && !emails.length && !found.length && (
+          <section className="empty">
+            <p>Every job on your list is closed. Add the next one, or look back at the board.</p>
+            <div className="row">
+              <Link href="/jobs/new" className="btn primary"><Icon name="plus" />Add job</Link>
+              <Link href="/board" className="btn">Open the board</Link>
             </div>
           </section>
         )}
@@ -148,6 +162,8 @@ export default async function Today() {
         {(waiting.length > 0 || interviewing.length > 0 || toSend.length > 0) && (
           <TodayJobs jobs={cards} timeZone={timeZone} />
         )}
+
+        {jobs.length > 0 && !mailbox && <GmailPrompt>Connect Gmail so replies to your applications show up here.</GmailPrompt>}
       </div>
     </>
   );

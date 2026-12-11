@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { Icon } from '@shared-ui/icons';
+import { GmailPrompt } from '@/components/gmail-prompt';
 import { JobTimeline } from '@/components/job-timeline';
 import { JobForm } from '@/components/job-form';
 import { DeleteJob, StatusPicker } from '@/components/job-status';
@@ -10,7 +11,7 @@ import { requireOwner } from '@/lib/auth';
 import { dayOf, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
-import { gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
+import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 import { getJob } from '@/lib/jobs';
 
 // The title and the page both need the job; read it once per request.
@@ -32,6 +33,16 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
     ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
     ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) }, subject: e.subject, source: 'Email' })),
   ];
+
+  const search = mailbox && !emails.length ? gmailJobSearchUrl(job, mailbox) : null;
+  const footer = !mailbox
+    ? <GmailPrompt>Connect Gmail to see this job’s replies here.</GmailPrompt>
+    : search && (
+        <p className="prompt">
+          <span>No emails are filed under this job yet.</span>
+          <a className="btn" href={search} target="_blank" rel="noopener noreferrer">Search Gmail<Icon name="external" /></a>
+        </p>
+      );
 
   return (
     <>
@@ -55,7 +66,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
         </header>
         <StatusPicker jobId={job.id} status={job.status} />
         <div className="job">
-          <JobTimeline timeline={timeline} added={shortDate(job.createdAt)} timeZone={timeZone} />
+          <JobTimeline timeline={timeline} added={shortDate(job.createdAt)} timeZone={timeZone} footer={footer} />
           <section className="panel" aria-labelledby="details-h">
             <h2 id="details-h" className="panel-title">Details</h2>
             <JobForm job={{ id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, notes: job.notes, appliedOn: job.appliedAt ? dayOf(job.appliedAt) : '' }} />

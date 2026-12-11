@@ -114,6 +114,8 @@ a.stat:hover { background: var(--bg-hover); }
 .empty { padding: 28px; border: 1px dashed var(--line-strong); border-radius: var(--radius-l); gap: 14px; justify-items: start; }
 .empty h1 { font-size: 18px; }
 .empty p { color: var(--text-2); }
+.prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--bg-raised); color: var(--text-2); font-size: 13px; }
+.panel > .prompt { padding: 0; border: 0; background: none; }
 
 .replies { display: grid; gap: 10px; }
 .reply { display: grid; gap: 4px; padding: 16px 18px 18px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); min-width: 0; }

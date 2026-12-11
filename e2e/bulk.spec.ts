@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { seedJob, seedMutation } from './seed';
 
 const run = promisify(execFile);
 const root = new URL('..', import.meta.url).pathname;
@@ -14,14 +15,14 @@ async function push(mutation: unknown) {
   expect(response.ok).toBe(true);
 }
 
-/** Puts applied jobs on the server, as a device would. Returns their ids. */
-async function seedJobs(prefix: string, companies: string[]) {
+/** Puts jobs on the server, as a device would, applied unless told otherwise. Returns their ids. */
+async function seedJobs(prefix: string, companies: string[], status = 'applied') {
   const now = Date.now();
   const ids = companies.map((_, i) => `${prefix}-${i}`);
   for (const [i, company] of companies.entries()) {
     const job = {
-      id: ids[i], company, title: 'Engineer', location: '', url: '', urlKey: '', source: '', status: 'applied', notes: '',
-      appliedAt: now, createdAt: now, updatedAt: now, history: [{ status: 'applied', at: now }],
+      id: ids[i], company, title: 'Engineer', location: '', url: '', urlKey: '', source: '', status, notes: '',
+      appliedAt: now, createdAt: now, updatedAt: now, history: [{ status, at: now }],
     };
     await push({ kind: 'upsert', job });
   }
@@ -41,6 +42,27 @@ const forget = async (ids: string[]) => {
 
 const stageCount = (page: Page, name: string) => page.locator('.board > section', { has: page.getByRole('heading', { name }) }).locator('.column-head .count');
 
+test('Today offers next steps after the last open job closes', async ({ page }) => {
+  const seed = seedMutation();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${server()}/jobs/${seedJob.id}`);
+    const connect = page.getByRole('link', { name: 'Connect Gmail' });
+    await expect(connect).toHaveAttribute('href', '/api/gmail/connect');
+    await page.getByRole('button', { name: 'Rejected' }).click();
+    await expect.poll(() => statuses([seedJob.id])).toEqual({ [seedJob.id]: 'rejected' });
+
+    await page.goto(server());
+    await expect(connect).toHaveAttribute('href', '/api/gmail/connect');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('link', { name: 'Add job' })).toHaveAttribute('href', '/jobs/new');
+    await main.getByRole('link', { name: 'Open the board' }).click();
+    await expect(page).toHaveURL(`${server()}/board`);
+  } finally {
+    await push({ ...seed, job: { ...seed.job, updatedAt: Date.now() } });
+  }
+});
+
 test('long job lists show a preview and bulk selection follows the shown cards', async ({ page }) => {
   const ids = await seedJobs('preview-board', Array.from({ length: 10 }, (_, i) => `Previewco ${i + 1}`));
   try {
@@ -51,17 +73,21 @@ test('long job lists show a preview and bulk selection follows the shown cards',
     await expect(applied.getByRole('link', { name: /Previewco/ })).toHaveCount(8);
     await expect(expand).toHaveAttribute('aria-expanded', 'false');
 
+    // Selecting the whole column shows the whole column, so nothing picked is hidden.
     const selectAll = applied.getByLabel('Select all in Applied');
     await selectAll.check();
-    await expect(page.getByText('8 selected')).toBeVisible();
-    await expand.press('Enter');
-    await expect(applied.getByRole('link', { name: /Previewco/ })).toHaveCount(10);
-    await selectAll.click();
     await expect(page.getByText('10 selected')).toBeVisible();
+    await expect(applied.getByRole('link', { name: /Previewco/ })).toHaveCount(10);
+    await expect(expand).toHaveCount(0);
 
+    // Folding the preview back lets go of the cards it hides, and the column reads as partly picked.
     await applied.getByRole('button', { name: 'Show fewer' }).click();
     await expect(page.getByText('8 selected')).toBeVisible();
     await expect(applied.getByRole('link', { name: /Previewco 10/ })).toHaveCount(0);
+    await expect(selectAll).not.toBeChecked();
+    await selectAll.click();
+    await expect(page.getByText('10 selected')).toBeVisible();
+    await applied.getByRole('button', { name: 'Show fewer' }).click();
     await page.getByLabel('Search jobs').fill('Previewco 10');
     await expect(applied.getByRole('link', { name: /Previewco 10/ })).toBeVisible();
     await expect(expand).toHaveCount(0);
@@ -110,6 +136,25 @@ test('picks jobs on the board, moves them together, and undoes the move', async 
   }
 });
 
+test('marking a long column rejected moves every job in it, not just the preview', async ({ page }) => {
+  const ids = await seedJobs('reject-column', Array.from({ length: 10 }, (_, i) => `Rejectco ${i + 1}`), 'interviewing');
+  try {
+    await page.goto(`${server()}/board?q=Rejectco`);
+    const interviewing = page.getByRole('region', { name: 'Interviewing' });
+    await expect(stageCount(page, 'Interviewing')).toHaveText('10');
+    await interviewing.getByLabel('Select all in Interviewing').check();
+    await expect(page.getByText('10 selected')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Mark rejected' }).click();
+    await expect(page.getByText('10 jobs moved to Rejected.')).toBeVisible();
+    await expect.poll(() => statuses(ids)).toEqual(Object.fromEntries(ids.map((id) => [id, 'rejected'])));
+    await expect(stageCount(page, 'Interviewing')).toHaveText('0');
+    await expect(stageCount(page, 'Rejected')).toHaveText('10');
+  } finally {
+    await forget(ids);
+  }
+});
+
 test('accepts every reply that has a job, together, and undoes it', async ({ page }) => {
   const ids = await seedJobs('bulk-reply', ['Replyco One', 'Replyco Two', 'Replyco Three']);
   try {
@@ -143,6 +188,10 @@ test('accepts every reply that has a job, together, and undoes it', async ({ pag
     await page.reload();
     await expect(page.getByRole('button', { name: /Replies to check/ })).toHaveAttribute('aria-expanded', 'false');
   } finally {
+    // The emails are not tied to the jobs' lifetime, so later tests would still see them as replies.
+    await run('pnpm', ['--dir', 'web', 'exec', 'tsx', 'scripts/e2e-emails.ts', '--delete', JSON.stringify([0, 1, 2].map((i) => `bulk-mail-${i}`))], {
+      cwd: root, env: { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL },
+    });
     await forget(ids);
   }
 });
@@ -315,6 +364,13 @@ test('reviews a found application’s emails in place, without adding it', async
   const release = Promise.withResolvers<void>();
   try {
     await page.goto(server());
+    // Found applications set the headline, and the optional Gmail prompt comes after them.
+    await expect(page.getByRole('heading', { name: '2 applications found in your email to review' })).toBeVisible();
+    await expect(page.getByText('You’re all caught up')).toHaveCount(0);
+    const lastFound = page.locator('form.reply').last();
+    const prompt = page.locator('.prompt').filter({ has: page.getByRole('link', { name: 'Connect Gmail' }) });
+    await expect(prompt).toBeVisible();
+    expect(await prompt.evaluate((el, ref) => !!(ref.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING), await lastFound.elementHandle())).toBe(true);
     const card = page.locator('form.reply').filter({ has: page.getByText('Initech | Your application') });
     const blank = page.locator('form.reply').filter({ has: page.getByText('Interview at Hooli') });
     await expect(card.getByText('Word matching reads one of these emails differently.')).toBeVisible();

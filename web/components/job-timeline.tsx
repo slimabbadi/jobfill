@@ -20,7 +20,7 @@ interface Event {
   source: string;
 }
 
-export function JobTimeline({ timeline, added, timeZone }: { timeline: Event[]; added: string; timeZone: string }) {
+export function JobTimeline({ timeline, added, timeZone, footer }: { timeline: Event[]; added: string; timeZone: string; footer?: React.ReactNode }) {
   const { view, update, busy: viewBusy } = useListView('history-');
   const rows = timeline.map((event) => ({
     ...event,
@@ -63,6 +63,7 @@ export function JobTimeline({ timeline, added, timeZone }: { timeline: Event[]; 
         ))}
         {timeline.length === 0 && <li><strong>Added</strong><time>{added}</time></li>}
       </ol>
+      {footer}
     </section>
   );
 }

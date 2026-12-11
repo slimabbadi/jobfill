@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
+import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 
 describe('Gmail message links', () => {
   it('opens the connected mailbox and the message by id', () => {
@@ -27,5 +27,15 @@ describe('Gmail message links', () => {
 
   it('omits the search link when no subject or sender was saved', () => {
     expect(gmailSearchUrl({ subject: '', from: '' })).toBeNull();
+  });
+
+  it('searches the connected mailbox for a job company', () => {
+    const url = new URL(gmailJobSearchUrl({ company: 'Acme "GmbH"\n' }, 'owner@example.com')!);
+    expect(url.searchParams.get('authuser')).toBe('owner@example.com');
+    expect(decodeURIComponent(url.hash)).toBe('#search/in:anywhere "Acme GmbH"');
+  });
+
+  it('omits the company search when the job has no company', () => {
+    expect(gmailJobSearchUrl({ company: '  ' })).toBeNull();
   });
 });
