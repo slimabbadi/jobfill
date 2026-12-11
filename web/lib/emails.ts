@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { cleanTitle } from '@shared/job';
@@ -7,7 +7,7 @@ import type { Db } from './db';
 import type { EmailKind, Job } from './db/schema';
 import { emails, gmailMessages, jobs } from './db/schema';
 import { guessCompany, guessRole } from './guess';
-import { addJob, listJobs, setStatus } from './jobs';
+import { addJob, setStatus } from './jobs';
 import { mentionsJob } from './keywords';
 import type { Judge, JudgedEmail, Verdict } from './judge';
 import { byWords } from './judge';
@@ -33,15 +33,23 @@ const LEGAL_FORM = /\b(gmbh|mbh|ag|se|kg|co|ug|ev|inc|ltd|llc|corp|group|holding
 const companyKey = (name: string) => norm(name).replace(LEGAL_FORM, '').replace(/\s+/g, ' ').trim();
 const containsWords = (text: string, words: string) => ` ${text} `.includes(` ${words} `);
 
+type MatchableJob = Pick<Job, 'id' | 'company' | 'title' | 'status'>;
+type Company = { job: MatchableJob; key: string };
+
 /** Empty when the name is too vague to search for, such as a job title saved as the company. */
-function searchableCompany(job: Job): string {
+function searchableCompany(job: MatchableJob): string {
   const key = companyKey(job.company);
   return key.length > 2 && !containsWords(norm(job.title), key) ? key : '';
 }
 
+async function loadCompanies(db: Db): Promise<Company[]> {
+  const active = await db.select({ id: jobs.id, company: jobs.company, title: jobs.title, status: jobs.status })
+    .from(jobs).where(isNull(jobs.deletedAt)).orderBy(desc(jobs.updatedAt));
+  return active.map((job) => ({ job, key: searchableCompany(job) })).filter((company) => company.key);
+}
+
 /** Jobs at the company an email is from or about. The sender counts most, then the subject. */
-function jobsMentioned(jobs: Job[], email: IncomingEmail): { found: Job[]; isSender: boolean } {
-  const companies = jobs.map((job) => ({ job, key: searchableCompany(job) })).filter((c) => c.key);
+function jobsMentioned(companies: Company[], email: IncomingEmail): { found: MatchableJob[]; isSender: boolean } {
   for (const place of [email.from, email.subject, email.text]) {
     const text = norm(place);
     const found = companies.filter((c) => containsWords(text, c.key)).map((c) => c.job);
@@ -51,7 +59,7 @@ function jobsMentioned(jobs: Job[], email: IncomingEmail): { found: Job[]; isSen
 }
 
 /** The one job an email is about, or null when several fit equally. */
-function pickJob(found: Job[], email: IncomingEmail): Job | null {
+function pickJob(found: MatchableJob[], email: IncomingEmail): MatchableJob | null {
   if (found.length === 1) return found[0];
   const text = norm(`${email.subject} ${email.text}`);
   const named = found.filter((j) => j.title && containsWords(text, norm(cleanTitle(j.title))));
@@ -91,8 +99,14 @@ export async function fileEmail(
   judge: Judge = byWords,
   options: { discover?: boolean } = {},
 ): Promise<Outcome> {
-  const { found, isSender } = jobsMentioned(await listJobs(db), email);
-  if (!found.length) return options.discover ? discoverApplication(db, email, judge) : 'no_match';
+  return fileAgainstCompanies(db, email, await loadCompanies(db), judge, options.discover ?? false);
+}
+
+async function fileAgainstCompanies(
+  db: Db, email: IncomingEmail, companies: Company[], judge: Judge, discover: boolean,
+): Promise<Outcome> {
+  const { found, isSender } = jobsMentioned(companies, email);
+  if (!found.length) return discover ? discoverApplication(db, email, judge) : 'no_match';
   if (await db.$count(emails, eq(emails.id, email.id))) return 'duplicate';
 
   const job = pickJob(found, email);
@@ -191,14 +205,21 @@ export async function rematchCached(db: Db, now = new Date(), judge: Judge = byW
     .select({ message: gmailMessages })
     .from(gmailMessages)
     .leftJoin(emails, eq(emails.id, gmailMessages.id))
-    .where(and(isNull(emails.id), isNotNull(gmailMessages.fetchedAt), gte(gmailMessages.receivedAt, since)));
+    .where(and(
+      isNull(emails.id),
+      isNotNull(gmailMessages.fetchedAt),
+      gte(gmailMessages.receivedAt, since),
+      or(ne(gmailMessages.from, ''), ne(gmailMessages.subject, ''), ne(gmailMessages.text, '')),
+    ));
+  const companies = unclaimed.length ? await loadCompanies(db) : [];
   let filed = 0;
-  for (const { message } of unclaimed) {
-    const outcome = await fileEmail(db, { ...message, receivedAt: message.receivedAt! }, judge);
+  for (const { message: { receivedAt, ...message } } of unclaimed) {
+    if (!receivedAt) continue;
+    const outcome = await fileAgainstCompanies(db, { ...message, receivedAt }, companies, judge, false);
     if (outcome === 'linked' || outcome === 'needs_review') filed++;
   }
   // Applications found earlier whose company is on the board now become replies to check.
-  const jobsNow = await listJobs(db);
+  const jobsNow = await loadCompanies(db);
   for (const email of await db.select().from(emails).where(eq(emails.state, 'found'))) {
     const mail = { ...email, text: `${email.company}\n${email.excerpt}` };
     const { found } = jobsMentioned(jobsNow, mail);
@@ -271,9 +292,11 @@ export async function discoverCached(db: Db, judge: Judge, limit = 40, now = new
     .where(unchecked)
     .orderBy(desc(gmailMessages.receivedAt))
     .limit(limit);
+  const companies = batch.length ? await loadCompanies(db) : [];
   let found = 0;
-  for (const { message } of batch) {
-    const outcome = await fileEmail(db, { ...message, receivedAt: message.receivedAt! }, judge, { discover: true });
+  for (const { message: { receivedAt, ...message } } of batch) {
+    if (!receivedAt) continue;
+    const outcome = await fileAgainstCompanies(db, { ...message, receivedAt }, companies, judge, true);
     if (outcome === 'found') found++;
     await db.update(gmailMessages).set({ judgedAt: now }).where(eq(gmailMessages.id, message.id));
   }
@@ -300,7 +323,15 @@ export interface FoundApplication {
 
 /** Applications found in the mail that aren't on the board, one per company, newest first. */
 export async function foundApplications(db: Db): Promise<FoundApplication[]> {
-  const rows = await db.select().from(emails).where(eq(emails.state, 'found')).orderBy(asc(emails.receivedAt));
+  const rows = await db.select({
+    id: emails.id,
+    company: emails.company,
+    role: emails.role,
+    kind: emails.kind,
+    wordsKind: emails.wordsKind,
+    receivedAt: emails.receivedAt,
+    subject: emails.subject,
+  }).from(emails).where(eq(emails.state, 'found')).orderBy(asc(emails.receivedAt));
   const groups = new Map<string, FoundApplication>();
   for (const email of rows) {
     const key = companyKey(email.company) || `email:${email.id}`;
@@ -358,6 +389,10 @@ export async function ignoreFound(db: Db, ids: string[]): Promise<void> {
 
 export function pendingEmails(db: Db) {
   return db.select().from(emails).where(eq(emails.state, 'pending')).orderBy(desc(emails.receivedAt));
+}
+
+export function pendingEmailCount(db: Db): Promise<number> {
+  return db.$count(emails, eq(emails.state, 'pending'));
 }
 
 /** Files an email under a job and applies the status the user confirmed. Null keeps the status. */
