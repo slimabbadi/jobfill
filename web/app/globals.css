@@ -244,7 +244,7 @@ a.stat:hover { background: var(--bg-hover); }
 
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .sidebar { position: sticky; top: 0; z-index: 4; height: auto; flex-direction: row; align-items: center; padding: 10px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .sidebar { position: sticky; top: 0; z-index: 4; height: 52px; flex-direction: row; align-items: center; padding: 0 16px; border-right: 0; border-bottom: 1px solid var(--line); }
   .add-job { display: none; }
   .phone-only { display: flex !important; }
   .sidebar nav { position: fixed; inset: auto 0 0; z-index: 4; flex-direction: row; gap: 0; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: rgb(8 9 10 / 0.92); backdrop-filter: blur(12px); border-top: 1px solid var(--line); }
@@ -252,7 +252,7 @@ a.stat:hover { background: var(--bg-hover); }
   .sidebar nav a[aria-current] { background: none; color: var(--text); }
   .sidebar nav a .icon { width: 20px; height: 20px; }
   .badge { position: absolute; top: 4px; left: calc(50% + 6px); margin: 0; }
-  .topbar { top: 57px; padding: 8px 16px; }
+  .topbar { top: 52px; padding: 8px 16px; }
   .content { padding: 24px 16px 120px; gap: 32px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat:nth-child(3) { border-left: 0; }
