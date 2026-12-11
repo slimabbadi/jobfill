@@ -7,7 +7,7 @@ import { ReviewEmail, SUGGESTED } from '@/components/review-email';
 import type { Choice } from '@/components/review-email';
 import type { AcceptedReply } from '@/lib/bulk';
 import { bulkAcceptRepliesAction, bulkIgnoreEmailsAction, bulkRestoreIgnoredAction, bulkUndoAcceptedRepliesAction } from '@/lib/bulk-actions';
-import { useSelection } from '@/lib/use-selection';
+import { useSelection } from '@shared-ui/useSelection';
 
 type Reply = Parameters<typeof ReviewEmail>[0]['email'];
 type Jobs = Parameters<typeof ReviewEmail>[0]['jobs'];

@@ -8,7 +8,7 @@ import { useNotice } from '@/components/notice';
 import { addFoundAction, ignoreFoundAction } from '@/lib/actions';
 import type { AddedFound } from '@/lib/bulk';
 import { bulkAddFoundAction, bulkIgnoreEmailsAction, bulkRestoreIgnoredAction, bulkUndoAddedFoundAction } from '@/lib/bulk-actions';
-import { useSelection } from '@/lib/use-selection';
+import { useSelection } from '@shared-ui/useSelection';
 
 const STAGE: Partial<Record<Status, string>> = {
   applied: 'Applied',

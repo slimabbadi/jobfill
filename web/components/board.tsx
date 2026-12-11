@@ -17,7 +17,7 @@ import {
 import { STAGES } from '@/lib/stages';
 import { useDisclosure } from '@/lib/use-disclosure';
 import { useMediaQuery } from '@/lib/use-media-query';
-import { useSelection } from '@/lib/use-selection';
+import { useSelection } from '@shared-ui/useSelection';
 
 interface Card {
   id: string;
