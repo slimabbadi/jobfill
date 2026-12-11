@@ -13,23 +13,27 @@ const shared = globalThis as { jobfillListeners?: Set<Listener>; jobfillListenin
 const listeners = (shared.jobfillListeners ??= new Set());
 
 function listen(): Promise<void> {
-  shared.jobfillListening ??= (async () => {
-    const client = new Client({ connectionString: process.env.DATABASE_URL });
-    client.on('notification', () => listeners.forEach((l) => l.tell()));
-    client.on('error', (error) => {
-      console.error('Live updates lost the database connection:', error.message);
-      shared.jobfillListening = undefined;
-      void client.end().catch(() => undefined);
-      // Open pages reconnect by themselves, which listens again.
-      listeners.forEach((l) => l.end());
-    });
+  if (shared.jobfillListening) return shared.jobfillListening;
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  const ready = (async () => {
     await client.connect();
     await client.query(`LISTEN ${CHANNEL.changed}`);
-  })().catch((error) => {
+  })();
+  shared.jobfillListening = ready;
+  const disconnect = () => {
+    if (shared.jobfillListening !== ready) return;
     shared.jobfillListening = undefined;
-    throw error;
+    void client.end().catch((error) => console.error('Could not close the live updates connection:', error));
+    // Open pages reconnect by themselves, which listens again.
+    listeners.forEach((l) => l.end());
+  };
+  client.on('notification', () => listeners.forEach((l) => l.tell()));
+  client.on('error', (error) => {
+    console.error('Live updates lost the database connection:', error.message);
+    disconnect();
   });
-  return shared.jobfillListening;
+  void ready.catch(disconnect);
+  return ready;
 }
 
 /** Tells open pages when the worker changed something, so they refresh. */
@@ -38,13 +42,24 @@ export async function GET(request: Request) {
   await listen();
   const encoder = new TextEncoder();
   let stop = () => {};
+  let pendingChange = false;
+  const sendChange = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (pendingChange && (controller.desiredSize ?? 0) > 0) {
+      pendingChange = false;
+      controller.enqueue(encoder.encode('data: changed\n\n'));
+    }
+  };
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (text: string) => controller.enqueue(encoder.encode(text));
       // Keeps proxies from closing a quiet connection.
-      const ping = setInterval(() => send(': ping\n\n'), 25_000);
+      const ping = setInterval(() => {
+        if ((controller.desiredSize ?? 0) > 0) controller.enqueue(encoder.encode(': ping\n\n'));
+      }, 25_000);
       const listener: Listener = {
-        tell: () => send('data: changed\n\n'),
+        tell() {
+          pendingChange = true;
+          sendChange(controller);
+        },
         end: () => {
           stop();
           controller.close();
@@ -54,9 +69,16 @@ export async function GET(request: Request) {
       stop = () => {
         clearInterval(ping);
         listeners.delete(listener);
+        request.signal.removeEventListener('abort', listener.end);
       };
-      request.signal.addEventListener('abort', listener.end);
+      if (request.signal.aborted) {
+        listener.end();
+      } else {
+        request.signal.addEventListener('abort', listener.end);
+        controller.enqueue(encoder.encode(': connected\n\n'));
+      }
     },
+    pull: sendChange,
     cancel: () => stop(),
   });
   return new Response(stream, {
