@@ -13,6 +13,7 @@ import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
 import { addJob, backupJobs, deleteJob, getJob, importJobs, jobCard, jobInput, listJobCards, listJobs, setStatus } from '@/lib/jobs';
+import { exportJobs, exportJson } from '@/lib/export';
 import { mutateJob, pullChanges } from '@/lib/sync-jobs';
 import type { Application } from '@shared/types';
 
@@ -77,6 +78,34 @@ describe('jobs', () => {
     await deleteJob(db, 'b1');
     expect(await importJobs(db, backup)).toEqual({ added: 0, skipped: 1 });
     expect(await listJobs(db)).toEqual([]);
+  });
+
+  it('exports live jobs with notes and history but no email, in a file the import takes back', async () => {
+    const kept = (await addJob(db, { ...blank, company: 'Acme', title: 'Dev', url: 'https://acme.io/jobs/1', notes: 'Ask about visa' }, 'saved')).id;
+    await setStatus(db, kept, 'applied', new Date('2030-01-02T09:00:00Z'));
+    await deleteJob(db, await add('Gone'));
+    await db.insert(schema.emails).values({
+      id: 'mail', jobId: kept, subject: 'Private subject', excerpt: 'private excerpt', state: 'accepted', kind: 'received',
+      receivedAt: new Date('2026-12-03'), from: 'hr@acme.io', phrase: '',
+    });
+    queries.length = 0;
+
+    const exported = await exportJobs(db);
+    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(2);
+    expect(queries.join('\n')).not.toMatch(/"(emails|gmail_messages)"/);
+    expect(exported).toEqual([expect.objectContaining({
+      id: kept, company: 'Acme', notes: 'Ask about visa', status: 'applied', appliedAt: Date.parse('2030-01-02T09:00:00Z'),
+      history: [expect.objectContaining({ status: 'saved' }), { status: 'applied', at: Date.parse('2030-01-02T09:00:00Z') }],
+    })]);
+    expect(JSON.stringify(exported)).not.toMatch(/Gone|Private subject|private excerpt|hr@acme/);
+
+    const file = JSON.parse(exportJson(exported, new Date('2026-12-12T10:00:00Z')));
+    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 1, exportedAt: '2026-12-12T10:00:00.000Z' });
+    await db.delete(schema.emails);
+    await db.delete(schema.statusEvents);
+    await db.delete(schema.jobs);
+    expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0 });
+    expect(await exportJobs(db)).toEqual(exported);
   });
 });
 

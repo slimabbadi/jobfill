@@ -51,9 +51,10 @@ section { display: grid; gap: 12px; align-content: start; min-width: 0; scroll-m
 .btn:hover { background: var(--bg-hover); border-color: var(--line-focus); }
 .btn:active { background: var(--bg-active); }
 .btn .icon { color: var(--text-2); }
-.btn.primary { background: var(--accent); border-color: transparent; color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14); }
-.btn.primary .icon { color: #fff; }
-.btn.primary:hover { background: var(--accent-hover); }
+.btn.primary { background: var(--accent-fill); border-color: transparent; color: var(--on-accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14); }
+.btn.primary .icon { color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-fill-hover); }
+.btn.primary:active { background: var(--accent-fill-active); }
 .btn.danger { background: none; border-color: transparent; color: var(--danger); padding-inline: 8px; }
 .btn.danger:hover { background: var(--danger-soft); }
 .btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
@@ -104,9 +105,14 @@ option { background: var(--bg-raised); color: var(--text); }
 .lede { display: grid; gap: 20px; }
 .headline { font-size: 24px; letter-spacing: -0.02em; }
 .stats { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--bg-raised); overflow: hidden; }
-.stat { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; padding: 14px 16px; color: inherit; text-decoration: none; }
+.stat { position: relative; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; padding: 14px 16px; }
 .stat + .stat { border-left: 1px solid var(--line); }
-a.stat:hover { background: var(--bg-hover); }
+/* The label is the link; its box stretches over the whole cell. */
+.stat-link { color: inherit; text-decoration: none; }
+.stat-link::after { content: ''; position: absolute; inset: 0; }
+.stat-link:focus-visible { outline: 0; }
+.stat:has(.stat-link):hover { background: var(--bg-hover); }
+.stat:has(.stat-link:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .stat dt { font-size: 12.5px; color: var(--text-3); }
 .stat dd { margin: 0; display: flex; align-items: baseline; gap: 8px; font: 500 22px/1.2 var(--mono); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .stat dd[data-loud] { color: var(--attention); }
@@ -149,8 +155,10 @@ a.stat:hover { background: var(--bg-hover); }
 .decide-actions { display: flex; gap: 8px; margin-left: auto; }
 
 .wait { display: grid !important; grid-template-columns: minmax(0, 280px) 1fr 72px; }
-.track { position: relative; align-self: stretch; display: flex; align-items: center; background: linear-gradient(var(--line-strong), var(--line-strong)) var(--due) 50% / 1px 20px no-repeat; }
-.track > span { height: 4px; border-radius: 4px; background: linear-gradient(90deg, rgb(92 157 250 / 0.25), var(--s-applied)); }
+.track { position: relative; align-self: stretch; display: flex; align-items: center; }
+.track::before { content: ''; position: absolute; inset: calc(50% - 2px) 0 auto; height: 4px; border-radius: 4px; background: var(--line); }
+.waiting[data-tick] .track::after { content: ''; position: absolute; left: var(--due); top: calc(50% - 10px); width: 1px; height: 20px; background: var(--line-focus); }
+.track > span { position: relative; height: 4px; border-radius: 4px; transition: width 240ms ease; background: linear-gradient(90deg, rgb(92 157 250 / 0.25), var(--s-applied)); }
 .wait[data-quiet] .track > span { background: linear-gradient(90deg, rgb(245 181 68 / 0.2), var(--attention)); }
 .days { justify-self: end; font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wait[data-quiet] .days { color: var(--attention); }
@@ -177,6 +185,7 @@ a.stat:hover { background: var(--bg-hover); }
 .card .card-place { color: var(--text-3); font-size: 12.5px; }
 .card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; padding: 2px 8px 8px 6px; }
 .card-foot .when { margin-left: auto; }
+.card-foot .when[data-quiet] { color: var(--attention); font-weight: 500; }
 .status-select { position: relative; display: inline-flex; flex: none; align-items: center; }
 .status-select::before { content: ''; position: absolute; left: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--s); pointer-events: none; }
 .status-select select { field-sizing: content; height: 26px; width: auto; padding: 0 22px 0 20px; font-size: 12.5px; color: var(--text-2); background-color: transparent; border-color: transparent; background-position: right 4px center; }
@@ -209,6 +218,8 @@ a.stat:hover { background: var(--bg-hover); }
 .job-head { display: grid; gap: 4px; }
 .job-head h1 { font-size: 24px; letter-spacing: -0.02em; }
 .job-head p { color: var(--text-2); }
+.job-head .job-wait { margin-top: 6px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.job-head .job-wait[data-quiet] { color: var(--attention); }
 .picker { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -16px; }
 .picker button { font: inherit; font-size: 13px; font-weight: 500; height: 30px; padding: 0 12px 0 10px; display: inline-flex; align-items: center; gap: 8px; border-radius: 99px; border: 1px solid var(--line-strong); background: none; color: var(--text-2); cursor: pointer; transition: background-color 120ms, border-color 120ms, color 120ms; }
 .picker button::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--s); opacity: 0.55; }
@@ -284,6 +295,7 @@ a.stat:hover { background: var(--bg-hover); }
   .stage-tabs { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); overflow-x: auto; }
   .stage-tabs button { flex: 1 1 0; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: inherit; font-size: 12.5px; font-weight: 500; min-height: 44px; padding: 0 4px; border: 0; border-radius: var(--radius-s); background: none; color: var(--text-2); white-space: nowrap; }
   .stage-tabs button[aria-pressed='true'] { background: var(--bg-active); color: var(--text); }
+  .stage-tabs button[aria-pressed='true'] .count { color: var(--text-2); }
   .board { grid-template-columns: minmax(0, 1fr); }
   .board > section { display: none; min-height: 0; padding: 0; background: none; }
   .board > section[data-current] { display: grid; }

@@ -6,6 +6,7 @@ import { GmailPrompt } from '@/components/gmail-prompt';
 import { FoundApplications } from '@/components/found-applications';
 import { TodayJobs } from '@/components/today-jobs';
 import { ReplyList } from '@/components/reply-list';
+import { WhatsNew } from '@/components/whats-new';
 import { requireOwner } from '@/lib/auth';
 import { ago, agoInline, daysSince, isThisWeek, longDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
@@ -37,6 +38,24 @@ export default async function Today() {
     id: j.id, label: [j.company, j.title].filter(Boolean).join(', '), status: j.status,
     company: j.company, title: j.title, location: j.location, notes: j.notes,
   }));
+
+  // What arrived, as the owner names it: the job a reply is for, else the subject. Mail bodies stay out.
+  const jobById = new Map(jobs.map((j) => [j.id, j]));
+  const news = {
+    replies: emails.map((e) => {
+      const job = e.jobId ? jobById.get(e.jobId) : undefined;
+      const company = job?.company || e.company;
+      const role = job ? job.title : e.role;
+      return {
+        id: e.id, kind: e.kind, when: ago(e.receivedAt),
+        label: [company, role].filter(Boolean).join(', ') || e.subject || 'No subject',
+      };
+    }),
+    found: found.map((f) => ({
+      key: f.key, ids: f.ids, status: f.status, when: ago(f.last),
+      label: [f.company, f.role].filter(Boolean).join(', ') || f.subject || 'No subject',
+    })),
+  };
 
   // The sections on the page, for folding them all at once.
   const sections = [
@@ -80,25 +99,20 @@ export default async function Today() {
           <h2 className="headline">{headline}</h2>
           {jobs.length > 0 && (
             <dl className="stats">
-              {stats.map((s) => {
-                const body = (
-                  <>
-                    <dt>{s.label}</dt>
-                    <dd data-loud={s.loud || undefined}>
-                      {s.value}
-                      {s.note && <span>{s.note}</span>}
-                    </dd>
-                  </>
-                );
-                return s.href && s.value ? (
-                  <a key={s.label} href={s.href} className="stat">{body}</a>
-                ) : (
-                  <div key={s.label} className="stat">{body}</div>
-                );
-              })}
+              {stats.map((s) => (
+                <div key={s.label} className="stat">
+                  <dt>{s.href && s.value ? <a href={s.href} className="stat-link">{s.label}</a> : s.label}</dt>
+                  <dd data-loud={s.loud || undefined}>
+                    {s.value}
+                    {s.note && <span>{s.note}</span>}
+                  </dd>
+                </div>
+              ))}
             </dl>
           )}
         </header>
+
+        <WhatsNew replies={news.replies} found={news.found} />
 
         {jobs.length === 0 && !found.length && (
           <section className="empty">

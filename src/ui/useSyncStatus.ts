@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { getSyncStatus } from '@/lib/sync-client';
-import type { SyncStatus } from '@/lib/sync-client';
+import { getSyncStatus } from '@/lib/sync-status';
+import type { SyncStatus } from '@/lib/sync-status';
 
 /** Live sync status, read from storage. Undefined until the first read. */
 export function useSyncStatus(): SyncStatus | undefined {

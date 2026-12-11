@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { importAction } from '@/lib/actions';
 
+const IMPORTABLE: unknown[] = ['jobfill-backup', 'jobfill-jobs'];
+
 export function ImportBackup() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -12,7 +14,9 @@ export function ImportBackup() {
     setMessage('');
     try {
       const backup = JSON.parse(await file.text());
-      if (backup?.format !== 'jobfill-backup') setMessage('This isn’t a Jobfill backup. Choose a file from Downloads, in jobfill-backups.');
+      if (!IMPORTABLE.includes(backup?.format)) {
+        setMessage('This isn’t a Jobfill backup or export. Choose a backup from Downloads, in jobfill-backups, or a jobfill-jobs file.');
+      }
       // Only the job list leaves this device; the backup also holds your profile and resume.
       else setMessage(await importAction(backup.applications ?? []));
     } catch {

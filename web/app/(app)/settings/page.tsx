@@ -59,12 +59,29 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           </div>
           <CreateDeviceToken />
         </section>
+        <section className="setting" aria-labelledby="export-h">
+          <div className="setting-body">
+            <h2 id="export-h">Export your jobs</h2>
+            <p>
+              Download every job on your board with its notes. The JSON file also keeps each job’s status history, and
+              you can import it here again, for example on a new server. The spreadsheet has one row per job.
+            </p>
+            <p className="hint">
+              Emails, Gmail details, device tokens, settings and deleted jobs aren’t included. Your profile and resume
+              stay in the extension’s own backup.
+            </p>
+          </div>
+          <div className="setting-foot">
+            <a className="btn" href="/api/export?format=json">Download JSON</a>
+            <a className="btn" href="/api/export?format=csv">Download spreadsheet (CSV)</a>
+          </div>
+        </section>
         <section className="setting" aria-labelledby="import-h">
           <div className="setting-body">
-            <h2 id="import-h">Import from the extension</h2>
+            <h2 id="import-h">Import jobs</h2>
             <p>
-              In the extension, open Backup and settings, then Export backup. Choose that file here. Only your job list is
-              uploaded. Your profile and resume stay on your device.
+              In the extension, open Backup and settings, then Export backup. Choose that file here, or a JSON file from
+              Export your jobs. Only your job list is uploaded. Your profile and resume stay on your device.
             </p>
           </div>
           <div className="setting-foot">

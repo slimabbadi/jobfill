@@ -1,7 +1,7 @@
 import { FIELD_BY_KEY } from '@/lib/fields';
 import type { FieldRow, RowStatus } from '@/lib/fill';
 import { revealTarget } from '@/lib/fill';
-import { getAll, getAnswers, id, saveAnswers, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
+import { editAnswer, getAll, id, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
 import type { FillReport, Resume } from '@/lib/types';
 import { PANEL_CSS } from './panel-css';
 
@@ -117,16 +117,10 @@ export function createPanel(deps: PanelDeps) {
   }
 
   async function saveAnswer(row: FieldRow, text: string) {
-    const answers = await getAnswers();
     const value = text.trim();
-    const existing = row.answer && answers.find((a) => a.id === row.answer!.id);
-    if (existing) {
-      if (!value) answers.splice(answers.indexOf(existing), 1);
-      else Object.assign(existing, { answer: value, updatedAt: Date.now() });
-    } else if (value) {
-      answers.push({ id: id(), question: row.question, answer: value, updatedAt: Date.now() });
-    }
-    await saveAnswers(answers);
+    const answerId = row.answer?.id ?? id();
+    if (value) await editAnswer({ kind: 'set', id: answerId, question: row.question, answer: value });
+    else if (row.answer) await editAnswer({ kind: 'delete', id: answerId });
     flash(value ? 'Answer saved' : 'Answer removed');
   }
 

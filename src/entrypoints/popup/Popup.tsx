@@ -5,8 +5,8 @@ import { STATUS_LABEL } from '@/lib/types';
 import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { useStore } from '@/ui/useStore';
 import { statusColor } from '@/ui/status';
-import { getSettings, saveSettings } from '@/lib/store';
-import { serverJobLink, serverLink } from '@/lib/sync-client';
+import { updateSettings } from '@/lib/store';
+import { serverJobLink, serverLink } from '@/lib/sync-status';
 import { useSyncStatus } from '@/ui/useSyncStatus';
 
 async function activeTabId(): Promise<number | undefined> {
@@ -91,7 +91,7 @@ export function Popup() {
             const enabled = e.target.checked;
             setBusy(true);
             try {
-              await saveSettings({ ...(await getSettings()), enabled });
+              await updateSettings({ enabled });
               setMessage(enabled ? 'Jobfill is on.' : 'Jobfill is off. Your saved data is kept.');
             } catch {
               setMessage('Could not save the switch. Try again.');

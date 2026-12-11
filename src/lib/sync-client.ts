@@ -1,13 +1,14 @@
 import { browser } from 'wxt/browser';
-import { syncChange, syncPull } from './sync-protocol';
+import { z } from 'zod/mini';
+import { syncApplication, syncChange, syncPull } from './sync-protocol';
 import type { SyncChange, SyncMutation } from './sync-protocol';
-import { editApplications, getApplications } from './store';
-import type { ApplicationEdit, Shape } from './store';
-import type { Application } from './types';
-import { jobId, readState, serverOrigin } from './sync-status';
-import type { SyncState, SyncStatus } from './sync-status';
+import { editAnswers, editApplications, getAnswers, getApplications, getSettings, mergeProfile, saveAnswers, saveSettings } from './store';
+import type { AnswerEdit, ApplicationEdit, Backup, Shape } from './store';
+import type { Application, Settings } from './types';
+import { DOWN, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
+import type { SyncState } from './sync-status';
 
-export { getSyncStatus, serverJobLink, serverLink } from './sync-status';
+export { getSyncStatus, isUnreachable, serverJobLink, serverLink } from './sync-status';
 export type { SyncStatus } from './sync-status';
 
 export const SYNC_ALARM = 'job-sync';
@@ -39,8 +40,32 @@ export async function editLocalApplication(edit: ApplicationEdit): Promise<Appli
   return job;
 }
 
-export async function restoreLocalBackup(data: Shape): Promise<void> {
+/** Profile saves from the dashboard and the side panel share this queue with restores, so neither drops a field. */
+export const updateLocalProfile = (fields: unknown) => write(() => mergeProfile(fields));
+
+/** Answer edits from the side panel, submitted forms and the dashboard change one answer each, in the same queue. */
+export const editLocalAnswer = (edit: AnswerEdit) => write(async () => {
+  const { answers, changed } = editAnswers(await getAnswers(), edit);
+  if (changed) await saveAnswers(answers);
+  return changed;
+});
+
+const fields = (value: unknown): object =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+
+/** A switch saved on the Settings page and a finished backup change different settings, so both are kept. */
+export const updateLocalSettings = (patch: Partial<Settings>) =>
+  write(async () => saveSettings({ ...(await getSettings()), ...fields(patch) }));
+
+/** Validated here rather than in the dashboard, so the pages don't load zod. */
+export async function restoreLocalBackup(backup: Backup): Promise<{ ok: boolean; error?: string }> {
+  const jobs = z.array(syncApplication).safeParse(backup.applications ?? []);
+  if (!jobs.success) return { ok: false, error: 'The backup’s application list is damaged, so nothing was changed.' };
   await write(async () => {
+    const { lastBackupAt, ...kept } = await getSettings();
+    // The backup's settings win, but when this browser last saved a backup stays this browser's.
+    const settings: Settings = { ...kept, ...fields(backup.settings), lastBackupAt };
+    const data: Shape = { ...backup, applications: jobs.data, settings };
     const state = await readState();
     if (!state) {
       await browser.storage.local.set(data);
@@ -55,6 +80,7 @@ export async function restoreLocalBackup(data: Shape): Promise<void> {
     await browser.storage.local.set({ ...data, applications: [...applications.values()], syncState: state });
   });
   kickSync();
+  return { ok: true };
 }
 
 function credentials(rawUrl: string, rawToken: string): Credentials {
@@ -65,8 +91,8 @@ function credentials(rawUrl: string, rawToken: string): Credentials {
   return { url, token };
 }
 
-const UNREACHABLE = 'Couldn’t reach the server. Check the address and your connection.';
-export const isUnreachable = (status: Pick<SyncStatus, 'enabled' | 'error'>) => status.enabled && status.error === UNREACHABLE;
+// Cloudflare Tunnel and other proxies answer these while the server behind them is down or restarting.
+const PROXY_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 
 /** The server refused a change as invalid; sending it again can never succeed. */
 class Refused extends Error {}
@@ -89,6 +115,7 @@ async function request(config: Credentials, cursor: number, mutation?: SyncMutat
   } catch {
     throw new Error(UNREACHABLE);
   }
+  if (PROXY_DOWN.has(response.status)) throw new Error(DOWN);
   if (response.status === 401) throw new Error('The server rejected this token. Create a new device token and update sync.');
   // Only for pushes: a 404 on a pull or connection test means a wrong address, not a bad change.
   if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused(SKIPPED);

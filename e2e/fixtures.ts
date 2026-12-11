@@ -61,3 +61,25 @@ export async function showLocalJobs(page: Page) {
   await page.getByRole('link', { name: /Applications/ }).click();
   await page.getByText('Jobs saved in this browser').click();
 }
+
+/** One change on the sync feed, with only the fields the tests read. */
+export interface FeedChange {
+  kind: string;
+  id?: string;
+  job?: { id: string; company: string; title: string; status: string };
+}
+
+/** Every change the server holds, following the feed's pages the way the extension does.
+ *  The feed pages at 100 changes, and one run seeds more than that, so a single page is not the server's state. */
+export async function pullAllChanges(server: string, token: string): Promise<FeedChange[]> {
+  const changes: FeedChange[] = [];
+  let cursor = 0;
+  for (;;) {
+    const response = await fetch(`${server}/api/sync?cursor=${cursor}`, { headers: { authorization: `Bearer ${token}` } });
+    const page = await response.json() as { changes: FeedChange[]; cursor: number; more: boolean };
+    changes.push(...page.changes);
+    if (!page.more) return changes;
+    if (page.cursor <= cursor) throw new Error('The sync feed did not advance between pages.');
+    cursor = page.cursor;
+  }
+}

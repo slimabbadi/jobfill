@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import type { SyncStatus } from '@/lib/sync-client';
+import type { SyncStatus } from '@/lib/sync-status';
 
 export function SyncSettings() {
   const [status, setStatus] = useState<SyncStatus>();

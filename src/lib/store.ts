@@ -51,17 +51,34 @@ async function set<K extends keyof Shape>(key: K, value: Shape[K]): Promise<void
 export const id = () => crypto.randomUUID();
 
 export const getProfile = () => get('profile');
-/** Write only the fields given, so edits made elsewhere meanwhile (the side panel, another tab) are kept. */
-export const updateProfile = async (fields: Profile) => set('profile', { ...(await getProfile()), ...fields });
+/**
+ * Write only the fields given, so edits made elsewhere meanwhile (the side panel, another tab) are kept. The
+ * background merges them in its write queue, so two pages saving at once or a backup restore can't drop a field.
+ */
+export async function updateProfile(fields: Profile): Promise<void> {
+  await browser.runtime.sendMessage({ type: 'update-profile', fields });
+}
+/** Background only: call it through the write queue (`updateLocalProfile`), never from a page. */
+export const mergeProfile = async (fields: unknown) => set('profile', { ...(await getProfile()), ...cleanProfile(fields) });
 export const getResume = () => get('resume');
 export const saveResume = (r: Resume | null) => set('resume', r);
 export const getCoverLetter = () => get('coverLetter');
 export const saveCoverLetter = (r: Resume | null) => set('coverLetter', r);
 export const getAnswers = () => get('answers');
+/** Background only: pages change answers with `editAnswer`, so the write queue can merge them. */
 export const saveAnswers = (a: SavedAnswer[]) => set('answers', a);
 export const getApplications = () => get('applications');
 export const getSettings = () => get('settings');
+/** Background only: pages change settings with `updateSettings`, so the write queue can merge them. */
 export const saveSettings = (s: Settings) => set('settings', s);
+
+/**
+ * Change only the settings given. The background merges them in its write queue, so a backup being marked done
+ * while the Settings page or the popup saves a switch keeps both.
+ */
+export async function updateSettings(patch: Partial<Settings>): Promise<void> {
+  await browser.runtime.sendMessage({ type: 'update-settings', patch });
+}
 
 export async function getAll(): Promise<Shape> {
   const [profile, resume, coverLetter, answers, applications, settings] = await Promise.all([
@@ -75,8 +92,15 @@ export async function getAll(): Promise<Shape> {
   return { profile, resume, coverLetter, answers, applications, settings };
 }
 
-export async function replaceAll(data: Shape): Promise<void> {
-  await browser.runtime.sendMessage({ type: 'restore-backup', data });
+/**
+ * A backup as read from a file. The background checks its job list before restoring anything, and lays its
+ * settings over the current ones without changing when the last backup was made.
+ */
+export type Backup = Omit<Shape, 'applications' | 'settings'> & { applications: unknown; settings: unknown };
+
+export async function replaceAll(data: Backup): Promise<void> {
+  const result: { ok: boolean; error?: string } | undefined = await browser.runtime.sendMessage({ type: 'restore-backup', data });
+  if (!result?.ok) throw new Error(result?.error ?? 'Your backup couldn’t be restored. Try again.');
 }
 
 /** Re-run `fn` whenever any stored key changes (from this page, the popup, or a tab). */
@@ -178,23 +202,52 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
   };
 }
 
-/** Add or update answers by question; the most recent answer to a question wins. */
+export type AnswerEdit =
+  /** Answers typed into a submitted form: add or update by question, the most recent answer wins. */
+  | { kind: 'learn'; found: { question: string; answer: string }[]; company: string }
+  /** Set one answer's text, adding it with this question if it isn't saved (any more). */
+  | { kind: 'set'; id: string; question: string; answer: string }
+  | { kind: 'update'; id: string; patch: Partial<Pick<SavedAnswer, 'question' | 'answer'>> }
+  | { kind: 'delete'; id: string };
+
+/**
+ * Change one answer, or learn several, without rewriting the others. The background applies it in its write
+ * queue, so the side panel, a submitted form and the dashboard can't undo each other's edits. Returns how many
+ * answers changed.
+ */
+export const editAnswer = (edit: AnswerEdit): Promise<number> =>
+  browser.runtime.sendMessage({ type: 'edit-answer', edit });
+
 export async function learnAnswers(found: { question: string; answer: string }[], company: string): Promise<number> {
-  if (!found.length) return 0;
-  const answers = await getAnswers();
+  return found.length ? editAnswer({ kind: 'learn', found, company }) : 0;
+}
+
+export function editAnswers(answers: SavedAnswer[], edit: AnswerEdit): { answers: SavedAnswer[]; changed: number } {
+  const now = Date.now();
+  if (edit.kind === 'delete') {
+    const next = answers.filter((a) => a.id !== edit.id);
+    return { answers: next, changed: answers.length - next.length };
+  }
+  if (edit.kind === 'update' || edit.kind === 'set') {
+    const existing = answers.find((a) => a.id === edit.id);
+    if (!existing) {
+      if (edit.kind === 'update') return { answers, changed: 0 };
+      return { answers: [{ id: edit.id, question: edit.question, answer: edit.answer, updatedAt: now }, ...answers], changed: 1 };
+    }
+    const patch = edit.kind === 'set' ? { answer: edit.answer } : edit.patch;
+    return { answers: answers.map((a) => (a === existing ? { ...a, ...patch, updatedAt: now } : a)), changed: 1 };
+  }
+  const next = [...answers];
   let changed = 0;
-  for (const f of found) {
-    const existing = answers.find((a) => norm(a.question) === norm(f.question));
-    if (existing) {
-      if (existing.answer === f.answer) continue;
-      existing.answer = f.answer;
-      existing.learnedFrom = company;
-      existing.updatedAt = Date.now();
+  for (const f of edit.found) {
+    const at = next.findIndex((a) => norm(a.question) === norm(f.question));
+    if (at >= 0) {
+      if (next[at]!.answer === f.answer) continue;
+      next[at] = { ...next[at]!, answer: f.answer, learnedFrom: edit.company, updatedAt: now };
     } else {
-      answers.push({ id: id(), question: f.question, answer: f.answer, learnedFrom: company, updatedAt: Date.now() });
+      next.push({ id: id(), question: f.question, answer: f.answer, learnedFrom: edit.company, updatedAt: now });
     }
     changed++;
   }
-  if (changed) await saveAnswers(answers);
-  return changed;
+  return { answers: next, changed };
 }

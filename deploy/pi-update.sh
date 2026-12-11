@@ -8,6 +8,8 @@ main() {
   local app=${JOBFILL_APP_DIR:-/opt/jobfill/app}
   local backups=${JOBFILL_BACKUP_DIR:-/opt/jobfill/backups}
   local repo=slimabbadi/jobfill
+  local keep_before=${JOBFILL_KEEP_BEFORE_DUMPS:-5}
+  [[ $keep_before =~ ^[1-9][0-9]*$ ]] || { echo "JOBFILL_KEEP_BEFORE_DUMPS must be a positive integer" >&2; exit 1; }
   cd "$app"
   exec 9>"$app/.update.lock"
   flock -n 9 || exit 0
@@ -50,6 +52,9 @@ main() {
   if "${compose[@]}" pull -q && "${compose[@]}" up -d --no-build --wait --wait-timeout 300; then
     echo "$(date -Is) running $want"
     docker image prune -f >/dev/null
+    # Only after a healthy update, so a failed one never costs a restore point.
+    prune_before_dumps "$backups" "$keep_before" "before-$want.dump" \
+      || echo "$(date -Is) WARNING: could not prune old before-*.dump files" >&2
     return
   fi
 
@@ -59,6 +64,18 @@ main() {
   if [[ -n "$current" ]]; then "${compose[@]}" up -d --no-build --wait; else "${compose[@]}" up -d --build --wait; fi
   echo "If a migration ran, restore $backups/before-$want.dump (see web/DEPLOY.md)." >&2
   exit 1
+}
+
+# Keeps the newest $2 before-*.dump files in $1 (by mtime), and always $3, this update's rollback
+# point. Candidates are only regular files directly in $1 with that name pattern.
+prune_before_dumps() {
+  local dir=$1 keep=$2 protect=$3 n=0 mtime name
+  while IFS=$'\t' read -r -d '' mtime name; do
+    n=$((n + 1))
+    if ((n > keep)) && [[ $name != "$protect" ]]; then
+      rm -f -- "$dir/$name" && echo "$(date -Is) pruned $name"
+    fi
+  done < <(find "$dir" -maxdepth 1 -type f -name 'before-*.dump' -printf '%T@\t%f\0' | sort -z -r)
 }
 
 set_tag() {

@@ -1,0 +1,95 @@
+/* New since your last visit, on Today. Scoped to the component; colours and shapes come from the shared tokens. */
+
+/* Holds the panel's place while it is empty, without taking a gap in the page grid. */
+.marker { position: absolute; width: 1px; height: 1px; pointer-events: none; }
+
+.panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+}
+
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.title h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.25; letter-spacing: -0.011em; }
+.dismiss { height: 28px; margin-right: -8px; }
+
+/* Amber: these wait for the owner. */
+.signal { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--attention); box-shadow: 0 0 0 3px var(--attention-soft); }
+.signal::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--attention); opacity: 0; }
+
+.summary { margin: -6px 0 0; color: var(--text-2); max-width: 70ch; text-wrap: pretty; }
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px 28px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.group { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.groupTitle { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; font-weight: 500; color: var(--text-3); }
+
+.rows { margin: 0; padding: 0; list-style: none; display: grid; }
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  font-size: 13px;
+}
+.what { min-width: 0; color: var(--text); }
+.what > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta, .when { font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+.when { font-variant-numeric: tabular-nums; min-width: 6ch; text-align: right; }
+/* Lines up under the labels, past the status dot. */
+.more { padding: 4px 0 0 16px; font-size: 12.5px; color: var(--text-3); }
+
+.link { justify-self: start; display: inline-flex; align-items: center; min-height: 28px; font-size: 13px; font-weight: 500; text-decoration: none; }
+.link:hover { text-decoration: underline; }
+
+@media (max-width: 760px) {
+  .panel { padding: 14px; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding-block: 6px; }
+  .meta { grid-column: 1; grid-row: 2; padding-left: 16px; }
+  .when { grid-row: 1 / span 2; }
+}
+
+@media (pointer: coarse) {
+  .dismiss { height: 44px; }
+  .link { min-height: 44px; }
+}
+
+/*
+ * One reveal: the panel rises in with an amber edge that settles to a hairline, the dot pings twice,
+ * and each new row follows in turn. Later arrivals replay only the row and the ping.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .panel[data-enter] {
+    animation:
+      whats-new-rise 280ms cubic-bezier(0.16, 1, 0.3, 1) both,
+      whats-new-edge 1600ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  .signal[data-ping]::after { animation: whats-new-ping 1100ms cubic-bezier(0, 0, 0.2, 1) 160ms 2; }
+  .row[data-enter] {
+    animation:
+      whats-new-row 320ms cubic-bezier(0.16, 1, 0.3, 1) calc(120ms + var(--i, 0) * 50ms) both,
+      whats-new-wash 1800ms ease-out calc(120ms + var(--i, 0) * 50ms) both;
+  }
+}
+
+@keyframes whats-new-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes whats-new-edge { from { border-color: rgb(245 181 68 / 0.55); } }
+@keyframes whats-new-ping {
+  from { transform: scale(1); opacity: 0.55; }
+  to { transform: scale(2.8); opacity: 0; }
+}
+@keyframes whats-new-row { from { opacity: 0; transform: translateY(4px); } }
+@keyframes whats-new-wash { from { background-color: var(--attention-soft); } }

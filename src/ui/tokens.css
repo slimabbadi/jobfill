@@ -20,9 +20,13 @@
 
   /* One accent for actions and selection; amber means "needs you" */
   --accent: #5c7cfa;
-  --accent-hover: #6f8bff;
   --accent-soft: rgb(92 124 250 / 0.14);
   --accent-text: #a5b6ff;
+  /* Filled primary buttons: white 13px text needs 4.5:1, which --accent (3.7:1) cannot give */
+  --accent-fill: #4560e0;
+  --accent-fill-hover: #4a69e8;
+  --accent-fill-active: #3f5bd9;
+  --on-accent: #fff;
   --attention: #f5b544;
   --attention-soft: rgb(245 181 68 / 0.12);
   --danger: #f2727f;

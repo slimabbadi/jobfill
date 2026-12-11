@@ -139,6 +139,11 @@ Set `JOBFILL_APP_DIR` and `JOBFILL_BACKUP_DIR` in the cron line if you don't use
 1. Dumps PostgreSQL to `before-<tag>.dump`.
 2. Checks out the tag, sets `JOBFILL_TAG` in `.env`, then pulls the images.
 3. Restarts the stack and waits for it to be healthy.
+4. Only once it is healthy, deletes older `before-*.dump` files in the backup folder. It keeps
+   the newest 5 (by modification time) and always this update's own; set
+   `JOBFILL_KEEP_BEFORE_DUMPS` (a positive integer) to change that. A failed update prunes
+   nothing. Pruning only removes regular files named `before-*.dump` directly in that folder,
+   never the nightly `jobfill-*.dump` files, R2 copies or the database.
 
 If the stack doesn't become healthy, it switches back to the previous version and exits with an
 error. Run `deploy/pi-update.sh v1.1.0` to move to a specific release, including going back to

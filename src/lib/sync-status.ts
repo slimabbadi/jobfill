@@ -42,6 +42,11 @@ export async function getSyncStatus(): Promise<SyncStatus> {
   };
 }
 
+export const UNREACHABLE = 'Couldn’t reach the server. Check the address and your connection.';
+export const DOWN = 'Your server isn’t responding. Jobfill will try again.';
+export const isUnreachable = (status: Pick<SyncStatus, 'enabled' | 'error'>) =>
+  status.enabled && (status.error === UNREACHABLE || status.error === DOWN);
+
 export const jobId = (change: SyncMutation | SyncChange) => change.kind === 'upsert' ? change.job.id : change.id;
 
 /** The server's origin when `raw` is an HTTPS (or localhost) address with no path, credentials, query or hash. */

@@ -111,14 +111,18 @@ a {
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
 }
 
 .btn.primary:hover {
-  background: var(--accent-hover);
+  background: var(--accent-fill-hover);
+}
+
+.btn.primary:active {
+  background: var(--accent-fill-active);
 }
 
 .btn.quiet {

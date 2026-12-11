@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, showLocalJobs, test, turnOnSync } from './fixtures';
+import { expect, pullAllChanges, showLocalJobs, test, turnOnSync } from './fixtures';
 
 async function addJob(dashboard: Page, company: string) {
   await dashboard.getByRole('button', { name: 'Add job' }).click();
@@ -12,8 +12,7 @@ async function addJob(dashboard: Page, company: string) {
 
 /** What the server holds for the jobs of these companies, so the test checks the sync, not the screen. */
 async function serverStatuses(server: string, token: string, companies: string[]) {
-  const response = await fetch(`${server}/api/sync?cursor=0`, { headers: { authorization: `Bearer ${token}` } });
-  const { changes } = (await response.json()) as { changes: { job?: { company: string; status: string } }[] };
+  const changes = await pullAllChanges(server, token);
   return Object.fromEntries(companies.map((name) => [name, changes.findLast((c) => c.job?.company === name)?.job?.status]));
 }
 

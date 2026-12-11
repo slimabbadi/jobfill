@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
+import { pullAllChanges } from './fixtures';
 import type { Page } from '@playwright/test';
 import { seedJob, seedMutation } from './seed';
 
@@ -15,14 +16,14 @@ async function push(mutation: unknown) {
   expect(response.ok).toBe(true);
 }
 
-/** Puts jobs on the server, as a device would, applied unless told otherwise. Returns their ids. */
-async function seedJobs(prefix: string, companies: string[], status = 'applied') {
+/** Puts jobs on the server, as a device would, applied unless told otherwise. `daysAgo` backdates the application. Returns their ids. */
+async function seedJobs(prefix: string, companies: string[], status = 'applied', daysAgo: number[] = []) {
   const now = Date.now();
   const ids = companies.map((_, i) => `${prefix}-${i}`);
   for (const [i, company] of companies.entries()) {
     const job = {
       id: ids[i], company, title: 'Engineer', location: '', url: '', urlKey: '', source: '', status, notes: '',
-      appliedAt: now, createdAt: now, updatedAt: now, history: [{ status, at: now }],
+      appliedAt: now - (daysAgo[i] ?? 0) * 86_400_000, createdAt: now, updatedAt: now, history: [{ status, at: now }],
     };
     await push({ kind: 'upsert', job });
   }
@@ -31,8 +32,7 @@ async function seedJobs(prefix: string, companies: string[], status = 'applied')
 
 /** The statuses the server holds, so a test checks what was saved, not just what is drawn. */
 async function statuses(ids: string[]) {
-  const response = await fetch(`${server()}/api/sync?cursor=0`, { headers: headers() });
-  const { changes } = (await response.json()) as { changes: { kind: string; job?: { id: string; status: string } }[] };
+  const changes = await pullAllChanges(server(), process.env.E2E_TOKEN!);
   return Object.fromEntries(ids.map((id) => [id, changes.find((c) => c.job?.id === id)?.job?.status]));
 }
 
@@ -98,6 +98,186 @@ test('long job lists show a preview and bulk selection follows the shown cards',
     await expect(waiting.getByRole('link', { name: /Previewco/ })).toHaveCount(8);
     await waiting.getByRole('button', { name: 'Show 2 more' }).click();
     await expect(waiting.getByRole('link', { name: /Previewco/ })).toHaveCount(10);
+  } finally {
+    await forget(ids);
+  }
+});
+
+/** What each line of Today's waiting list draws: the days it says, and how much of its track the bar fills. */
+async function waitLines(page: Page) {
+  return page.locator('#today-waiting-jobs > li').evaluateAll((items) => items.map((item) => {
+    const track = item.querySelector('.track')!.getBoundingClientRect();
+    const bar = item.querySelector('.track > span')!.getBoundingClientRect();
+    const label = item.querySelector('.days')!.textContent!;
+    return {
+      name: item.querySelector('strong')!.textContent!,
+      days: label === 'Today' ? 0 : Number.parseInt(label, 10),
+      fill: bar.width / track.width,
+    };
+  }));
+}
+
+test('the waiting tracks scale to the longest wait on screen, and the tick only shows where it means something', async ({ page }) => {
+  const ages = [0, 1, 2, 3, 4, 5, 6, 7, 40, 90];
+  const ids = await seedJobs('wait-track', ages.map((age) => `Waitco ${age}d`), 'applied', ages);
+  const waiting = page.getByRole('region', { name: /Waiting to hear/ });
+  const tick = page.locator('#today-waiting-jobs[data-tick]');
+  const near = (actual: number, expected: number) => expect(actual).toBeCloseTo(expected, 1);
+  try {
+    // Newest first, the eight-line preview hides the 40 and 90 day waits, so the 7-day wait fills its track.
+    await page.goto(`${server()}/?jobs-q=Waitco&jobs-sort=applied`);
+    await expect(waiting.getByRole('link', { name: /Waitco/ })).toHaveCount(8);
+    let lines = await waitLines(page);
+    expect(Math.max(...lines.map((l) => l.days))).toBe(7);
+    for (const line of lines) near(line.fill, line.days / 7);
+    // Nobody has waited past the follow-up threshold on screen, so there is nothing to mark.
+    await expect(tick).toHaveCount(0);
+    expect(lines.find((l) => l.days === 0)!.fill).toBe(0);
+
+    // Showing the rest rescales every line to the 90-day wait, and day 14 now falls inside the track.
+    await waiting.getByRole('button', { name: 'Show 2 more' }).click();
+    await expect(waiting.getByRole('link', { name: /Waitco/ })).toHaveCount(10);
+    await expect.poll(async () => (await waitLines(page)).find((l) => l.days === 7)!.fill).toBeCloseTo(7 / 90, 1);
+    lines = await waitLines(page);
+    for (const line of lines) near(line.fill, line.days / 90);
+    near(lines.find((l) => l.days === 90)!.fill, 1);
+    await expect(tick).toHaveCount(1);
+    const due = await tick.evaluate((list) => {
+      const track = list.querySelector('.track')!.getBoundingClientRect();
+      return (Number.parseFloat(getComputedStyle(list).getPropertyValue('--due')) / 100) * track.width;
+    });
+    expect(due).toBeGreaterThan(0);
+    await expect(waiting.getByText('marked by the tick')).toBeVisible();
+
+    // A search that leaves only short waits rescales again, and the tick goes with the long ones.
+    await page.getByLabel('Search today’s jobs').fill('Waitco 2d');
+    await expect(waiting.getByRole('link', { name: /Waitco 2d/ })).toHaveCount(1);
+    await expect(waiting.getByRole('link', { name: /Waitco/ })).toHaveCount(1);
+    await expect.poll(async () => (await waitLines(page))[0]!.fill).toBeCloseTo(1, 1);
+    lines = await waitLines(page);
+    expect(lines).toHaveLength(1);
+    near(lines[0]!.fill, 1);
+    await expect(tick).toHaveCount(0);
+
+    // A wait of zero days has nothing to draw, and a list of only those has nothing to divide by.
+    await page.getByLabel('Search today’s jobs').fill('Waitco 0d');
+    await expect(waiting.getByRole('link', { name: /Waitco 0d/ })).toHaveCount(1);
+    await expect(waiting.getByRole('link', { name: /Waitco/ })).toHaveCount(1);
+    lines = await waitLines(page);
+    expect(lines).toEqual([{ name: 'Waitco 0d', days: 0, fill: 0 }]);
+    await expect(tick).toHaveCount(0);
+  } finally {
+    await forget(ids);
+  }
+});
+
+test('waiting preview rescales smoothly when 47 older jobs are shown and hidden', async ({ page }, testInfo) => {
+  const ages = [...Array(4).fill(2), ...Array(4).fill(3), ...Array(47).fill(30)];
+  const ids = await seedJobs('wait-preview', ages.map((_, i) => `Preview wait ${String(i).padStart(2, '0')}`), 'applied', ages);
+  const waiting = page.getByRole('region', { name: /Waiting to hear/ });
+  const firstBar = waiting.locator('.track > span').first();
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${server()}/?jobs-q=Preview%20wait&jobs-sort=applied`);
+    await expect(waiting.getByRole('button', { name: 'Show 47 more' })).toBeVisible();
+    let lines = await waitLines(page);
+    expect(lines.map((line) => line.days)).toEqual(ages.slice(0, 8));
+    for (const line of lines) expect(line.fill).toBeCloseTo(line.days / 3, 2);
+    await waiting.screenshot({ path: testInfo.outputPath('waiting-preview.png') });
+
+    await waiting.getByRole('button', { name: 'Show 47 more' }).click();
+    await expect(waiting.locator('li')).toHaveCount(55);
+    const expandedAnimation = await firstBar.evaluate((bar) => {
+      const animation = bar.getAnimations()[0];
+      if (!animation) return null;
+      animation.pause();
+      animation.currentTime = 120;
+      return bar.getBoundingClientRect().width / bar.parentElement!.getBoundingClientRect().width;
+    });
+    expect(expandedAnimation).not.toBeNull();
+    expect(expandedAnimation!).toBeGreaterThan(2 / 30);
+    expect(expandedAnimation!).toBeLessThan(2 / 3);
+    await firstBar.evaluate((bar) => bar.getAnimations().forEach((animation) => animation.finish()));
+    await expect.poll(async () => (await waitLines(page))[0]!.fill).toBeCloseTo(2 / 30, 2);
+    await expect.poll(async () => (await waitLines(page)).every((line) => Math.abs(line.fill - line.days / 30) < 0.01)).toBe(true);
+    lines = await waitLines(page);
+    expect(lines.at(-1)!.fill).toBeCloseTo(1, 2);
+    await waiting.screenshot({ path: testInfo.outputPath('waiting-expanded.png') });
+
+    await waiting.getByRole('button', { name: 'Show fewer' }).click();
+    await expect(waiting.locator('li')).toHaveCount(8);
+    const collapsedAnimation = await firstBar.evaluate((bar) => {
+      const animation = bar.getAnimations()[0];
+      if (!animation) return null;
+      animation.pause();
+      animation.currentTime = 120;
+      return bar.getBoundingClientRect().width / bar.parentElement!.getBoundingClientRect().width;
+    });
+    expect(collapsedAnimation).not.toBeNull();
+    expect(collapsedAnimation!).toBeGreaterThan(2 / 30);
+    expect(collapsedAnimation!).toBeLessThan(2 / 3);
+    await firstBar.evaluate((bar) => bar.getAnimations().forEach((animation) => animation.finish()));
+    await expect.poll(async () => (await waitLines(page))[0]!.fill).toBeCloseTo(2 / 3, 2);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await waiting.getByRole('button', { name: 'Show 47 more' }).click();
+    await expect(waiting.locator('li')).toHaveCount(55);
+    expect(await firstBar.evaluate((bar) => bar.getAnimations().length)).toBe(0);
+    expect((await waitLines(page))[0]!.fill).toBeCloseTo(2 / 30, 2);
+  } finally {
+    await forget(ids);
+  }
+});
+
+test('a quiet application says so on the board and on its job page, and a short history has no controls', async ({ page }) => {
+  const ids = await seedJobs('quiet-job', ['Quietco Old', 'Quietco New'], 'applied', [20, 3]);
+  try {
+    await page.goto(`${server()}/board?q=Quietco`);
+    const old = page.locator('.card', { hasText: 'Quietco Old' });
+    const fresh = page.locator('.card', { hasText: 'Quietco New' });
+    await expect(old.locator('.when')).toHaveText(/^\d+ days waiting$/);
+    await expect(fresh.locator('.when')).not.toHaveText(/waiting/);
+    // Amber alone isn't a signal, so the words carry it too, and only for a card that is still applied.
+    await expect(old.locator('.when')).toHaveAttribute('data-quiet', 'true');
+    await expect(fresh.locator('.when[data-quiet]')).toHaveCount(0);
+    await old.getByLabel('Status of Quietco Old').selectOption('interviewing');
+    await expect(old.locator('.when[data-quiet]')).toHaveCount(0);
+
+    // Once the job is past applied there is no wait to report; setting it back brings the line back.
+    await expect.poll(() => statuses([ids[0]!])).toEqual({ [ids[0]!]: 'interviewing' });
+    await page.goto(`${server()}/jobs/${ids[0]}`);
+    await expect(page.getByRole('button', { name: 'Interviewing', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.job-wait')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Applied', exact: true }).click();
+    await expect.poll(() => statuses([ids[0]!])).toEqual({ [ids[0]!]: 'applied' });
+    await page.reload();
+    await expect(page.locator('.job-wait')).toHaveText(/^Applied \d+ \w+ \d{4}, \d+ days ago\. Worth a follow-up\.$/);
+    await page.goto(`${server()}/jobs/${ids[1]}`);
+    await expect(page.locator('.job-wait')).toHaveText(/days ago\.$/);
+    await expect(page.locator('.job-wait')).not.toContainText('follow-up');
+
+    // One status event is nothing to search, filter or sort.
+    await expect(page.getByRole('heading', { name: 'What’s happened' })).toBeVisible();
+    await expect(page.getByLabel('Search job history')).toHaveCount(0);
+  } finally {
+    await forget(ids);
+  }
+});
+
+test('Today’s stat strip links to its sections through valid list markup', async ({ page }) => {
+  const ids = await seedJobs('stat-links', ['Statco One'], 'applied', [2]);
+  try {
+    await page.goto(server());
+    const strip = page.locator('dl.stats');
+    // Only div groups of dt and dd may sit directly in a dl, so the link lives inside the term.
+    await expect(strip.locator(':scope > :not(div)')).toHaveCount(0);
+    await expect(strip.locator('.stat dt a')).not.toHaveCount(0);
+    const waiting = page.getByRole('link', { name: 'Waiting to hear', exact: true });
+    await expect(waiting).toHaveAttribute('href', '#waiting');
+    // The whole cell is the target, not just the words.
+    const cell = await waiting.locator('xpath=ancestor::div[contains(@class,"stat")]').boundingBox();
+    await page.mouse.click(cell!.x + cell!.width - 8, cell!.y + 8);
+    await expect(page).toHaveURL(/#waiting$/);
   } finally {
     await forget(ids);
   }

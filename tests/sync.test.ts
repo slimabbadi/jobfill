@@ -301,3 +301,28 @@ it('reports an unreachable server from the stored error, and clears it after a g
   expect(await engine.getSyncStatus()).toMatchObject({ error: expect.stringContaining('rejected') });
   expect(engine.isUnreachable(await engine.getSyncStatus())).toBe(false);
 });
+
+it('reports a server behind a proxy that is down as unreachable and pushes the queued change once it is back', async () => {
+  const engine = await import('../src/lib/sync-client');
+  // Cloudflare's reply while the tunnel to a restarting Pi is down.
+  fetchServer.mockImplementation(async () => new Response('<html>Error 1033</html>', { status: 530 }));
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied' });
+  await engine.kickSync();
+  const down = await engine.getSyncStatus();
+  expect(down).toMatchObject({ pending: 1, error: expect.stringContaining('isn’t responding') });
+  expect(engine.isUnreachable(down)).toBe(true);
+  expect(alarm).toHaveBeenLastCalledWith('job-sync-retry', { when: now + 30_000 });
+
+  now += 30_000;
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json(JSON.parse(String(init.body)))
+      : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.kickSync();
+  const pushes = fetchServer.mock.calls.filter(([, init]) => init.method === 'POST');
+  expect(pushes.map(([, init]) => JSON.parse(init.body))).toEqual([{ kind: 'upsert', job: saved }]);
+  const back = await engine.getSyncStatus();
+  expect(back).toMatchObject({ pending: 0, error: undefined });
+  expect(engine.isUnreachable(back)).toBe(false);
+});

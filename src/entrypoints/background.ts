@@ -1,12 +1,14 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
-import { backupFileName, backupJson, markBackedUp } from '@/lib/backup';
+import { backupFileName, backupJson } from '@/lib/backup';
 import { getApplications, getSettings } from '@/lib/store';
-import type { ApplicationEdit, Shape } from '@/lib/store';
+import type { AnswerEdit, ApplicationEdit, Backup } from '@/lib/store';
 import { isStale } from '@/lib/dates';
+import type { Settings } from '@/lib/types';
 import {
-  configureSync, editLocalApplication, getSyncStatus, kickSync, pauseSync, restoreLocalBackup,
-  serverLink, SYNC_ALARM, SYNC_RETRY, testConnection,
+  configureSync, editLocalAnswer, editLocalApplication, getSyncStatus, kickSync, pauseSync, restoreLocalBackup,
+  serverLink, SYNC_ALARM, SYNC_RETRY, testConnection, updateLocalProfile,
+  updateLocalSettings,
 } from '@/lib/sync-client';
 
 const BACKUP_ALARM = 'weekly-backup';
@@ -14,7 +16,10 @@ const BACKUP_ALARM = 'weekly-backup';
 type BackgroundMessage =
   | { type: 'open-dashboard'; tab?: string }
   | { type: 'edit-application'; edit: ApplicationEdit }
-  | { type: 'restore-backup'; data: Shape }
+  | { type: 'update-profile'; fields: unknown }
+  | { type: 'edit-answer'; edit: AnswerEdit }
+  | { type: 'update-settings'; patch: Partial<Settings> }
+  | { type: 'restore-backup'; data: Backup }
   | { type: 'sync-open' | 'sync-status' | 'sync-pause' }
   | { type: 'sync-test' | 'sync-enable'; url: string; token: string };
 
@@ -55,7 +60,7 @@ async function backupIfDue() {
     conflictAction: 'uniquify',
     saveAs: false,
   });
-  await markBackedUp();
+  await updateLocalSettings({ lastBackupAt: Date.now() });
 }
 
 /** With sync on, the web app's board is the dashboard. Profile and the other extension-only tabs stay here. */
@@ -89,6 +94,11 @@ export default defineBackground(() => {
     const msg = raw as BackgroundMessage;
     if (msg.type === 'open-dashboard') void openDashboard(msg.tab);
     if (msg.type === 'edit-application') return editLocalApplication(msg.edit);
+    if (msg.type === 'update-profile') return updateLocalProfile(msg.fields);
+    if (msg.type === 'edit-answer') return editLocalAnswer(msg.edit);
+    // Settings change only from the extension's own pages: the popup and the dashboard.
+    if (!sender.url?.startsWith(browser.runtime.getURL('/'))) return undefined;
+    if (msg.type === 'update-settings') return updateLocalSettings(msg.patch);
     if (sender.url?.split('#')[0] !== browser.runtime.getURL('/dashboard.html')) return undefined;
     switch (msg.type) {
       case 'restore-backup': return restoreLocalBackup(msg.data);

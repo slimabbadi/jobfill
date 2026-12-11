@@ -1,4 +1,4 @@
-import { expect, showLocalJobs, test, turnOnSync } from './fixtures';
+import { expect, pullAllChanges, showLocalJobs, test, turnOnSync } from './fixtures';
 import { seedJob, seedMutation } from './seed';
 
 test('with sync off, the dashboard has no links to a server', async ({ context, extensionId }) => {
@@ -62,8 +62,7 @@ test('a job added in the extension reaches the server', async ({ context, extens
   await expect(drawer).toBeHidden();
 
   await expect.poll(async () => {
-    const response = await fetch(`${server}/api/sync?cursor=0`, { headers: { authorization: `Bearer ${token}` } });
-    const { changes } = (await response.json()) as { changes: { kind: string; job?: { company: string; title: string } }[] };
+    const changes = await pullAllChanges(server, token);
     return changes.find((change) => change.job?.company === 'Extension Company')?.job?.title;
   }).toBe('Extension Engineer');
 });
@@ -144,4 +143,85 @@ test('a profile field saved elsewhere while Profile is open survives later edits
   await expect.poll(() => dashboard.evaluate(() => chrome.storage.local.get('profile'))).toEqual({
     profile: { firstName: 'Alex', lastName: 'Smith', city: 'Berlin' },
   });
+});
+
+test('restoring a backup file replaces answers and settings but keeps when this browser last backed up', async ({ context, extensionId }) => {
+  const dashboard = await context.newPage();
+  await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html#settings`);
+  await dashboard.evaluate(() => chrome.storage.local.set({
+    profile: { firstName: 'Old' },
+    answers: [{ id: 'old', question: 'Old question', answer: 'Old answer', updatedAt: 1 }],
+    settings: { dailyGoal: 5, lastBackupAt: 1_700_000_000_000 },
+  }));
+  const job = {
+    id: 'e2e-restored-job', company: 'Restore Company', title: 'Restored Engineer', location: '', url: '', urlKey: '',
+    source: 'e2e', status: 'applied', appliedAt: 5, createdAt: 1, updatedAt: 5, notes: '', history: [{ status: 'applied', at: 5 }],
+  };
+  const backup = {
+    format: 'jobfill-backup', version: 1, exportedAt: '2026-01-01T00:00:00.000Z',
+    profile: { firstName: 'Lena', city: 'Berlin' }, resume: null, coverLetter: null,
+    answers: [{ id: 'r1', question: 'Notice period', answer: '3 months', updatedAt: 2 }],
+    applications: [job],
+    settings: { dailyGoal: 9, lastBackupAt: 1 },
+  };
+
+  dashboard.once('dialog', (dialog) => void dialog.accept());
+  await dashboard.getByLabel('Restore from backup').setInputFiles({
+    name: 'jobfill-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await expect(dashboard.getByText('Restored 1 applications and 1 saved answers.')).toBeVisible();
+
+  const stored = await dashboard.evaluate(() => chrome.storage.local.get(['profile', 'answers', 'applications', 'settings']));
+  expect(stored).toMatchObject({
+    profile: { firstName: 'Lena', city: 'Berlin' },
+    answers: backup.answers,
+    applications: [job],
+    settings: { dailyGoal: 9, lastBackupAt: 1_700_000_000_000 },
+  });
+  await dashboard.getByRole('link', { name: /Saved answers/ }).click();
+  await expect(dashboard.getByRole('textbox', { name: 'Answer' })).toHaveValue('3 months');
+});
+
+test('answers and settings saved from different pages at once all keep their changes', async ({ context, extensionId }) => {
+  const dashboard = await context.newPage();
+  await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html#answers`);
+  await dashboard.evaluate(() => chrome.storage.local.set({
+    answers: [{ id: 'a', question: 'Notice period', answer: '1 month', updatedAt: 1 }],
+  }));
+  await expect(dashboard.getByRole('textbox', { name: 'Answer' })).toHaveValue('1 month');
+  // Held as an element: the answer saved meanwhile adds a second Answer box to the list.
+  const answer = (await dashboard.getByRole('textbox', { name: 'Answer' }).elementHandle())!;
+  await answer.fill('3 months');
+
+  // The side panel on a job site saves an answer with the same message, from another page.
+  const other = await context.newPage();
+  await other.goto(`chrome-extension://${extensionId}/popup.html`);
+  await Promise.all([
+    other.evaluate(() => chrome.runtime.sendMessage({
+      type: 'edit-answer', edit: { kind: 'set', id: 'b', question: 'Salary expectation', answer: '60k' },
+    })),
+    answer.evaluate((el: HTMLElement) => el.blur()),
+  ]);
+  await expect.poll(async () => {
+    const { answers } = await dashboard.evaluate(() => chrome.storage.local.get('answers'));
+    return (answers as { question: string; answer: string }[]).map(({ question, answer }) => `${question}: ${answer}`).sort();
+  }).toEqual(['Notice period: 3 months', 'Salary expectation: 60k']);
+
+  await dashboard.getByRole('link', { name: /Backup and settings/ }).click();
+  const weekly = dashboard.getByLabel(/Save a backup every week/);
+  const enabled = other.getByRole('switch');
+  // Clicked without the pointer: two pointer clicks on one page race to scroll and can miss. The boxes show the
+  // stored setting, so they flip once the save lands rather than on the click.
+  const click = (el: HTMLElement) => el.click();
+  await Promise.all([
+    dashboard.getByRole('button', { name: 'Export backup' }).evaluate(click),
+    weekly.evaluate(click),
+    enabled.evaluate(click),
+  ]);
+  await expect(weekly).not.toBeChecked();
+  await expect(enabled).not.toBeChecked();
+  await expect.poll(() => dashboard.evaluate(() => chrome.storage.local.get('settings'))).toMatchObject({
+    settings: { autoBackup: false, enabled: false, lastBackupAt: expect.any(Number) },
+  });
+  await expect(dashboard.getByText(/Last backup:/)).toBeVisible();
 });

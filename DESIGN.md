@@ -12,8 +12,11 @@ colors:
   text-muted: "#a0a3ad"
   text-faint: "#7d818c"
   accent: "#5c7cfa"
-  accent-hover: "#6f8bff"
   accent-text: "#a5b6ff"
+  accent-fill: "#4560e0"
+  accent-fill-hover: "#4a69e8"
+  accent-fill-active: "#3f5bd9"
+  on-accent: "#ffffff"
   attention: "#f5b544"
   danger: "#f2727f"
   success: "#4cc38a"
@@ -78,14 +81,16 @@ spacing:
   xxl: "36px"
 components:
   button-primary:
-    backgroundColor: "{colors.accent}"
-    textColor: "#ffffff"
+    backgroundColor: "{colors.accent-fill}"
+    textColor: "{colors.on-accent}"
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
     padding: "0 12px"
     height: "32px"
   button-primary-hover:
-    backgroundColor: "{colors.accent-hover}"
+    backgroundColor: "{colors.accent-fill-hover}"
+  button-primary-active:
+    backgroundColor: "{colors.accent-fill-active}"
   button-default:
     backgroundColor: "{colors.ground-raised}"
     textColor: "{colors.text}"
@@ -157,7 +162,8 @@ It refuses the marketing-dashboard template: no hero metrics, no gradient cards,
 A restrained graphite palette with a single cool accent and a single warm signal. Text sits on three ground steps; colour appears only as accent, attention, status, or error.
 
 ### Primary
-- **Signal Blue** (#5c7cfa): the only accent. Primary buttons, focus ring, selected and drag-over states, checkbox/range accent. Hover brightens to **Signal Blue Lifted** (#6f8bff). Links and the toast action use **Signal Blue Text** (#a5b6ff), a lighter tint chosen for legibility on dark grounds. The soft tint `rgb(92 124 250 / 0.14)` backs focus glows and drop targets.
+- **Signal Blue** (#5c7cfa): the only accent. Focus ring, selected and drag-over states, checkbox/range accent and switches. Links and the toast action use **Signal Blue Text** (#a5b6ff), a lighter tint chosen for legibility on dark grounds. The soft tint `rgb(92 124 250 / 0.14)` backs focus glows and drop targets.
+- **Signal Blue Fill** (#4560e0, `--accent-fill`): the fill behind white button text. White 13px text on Signal Blue itself is only 3.67:1, so primary buttons use this deeper step of the same hue (5.25:1 with `--on-accent`, white). Hover is **Fill Lifted** (#4a69e8, `--accent-fill-hover`, 4.69:1) and pressed is **Fill Pressed** (#3f5bd9, `--accent-fill-active`, 5.66:1). Hover must stay above 4.5:1, so it lifts only slightly; do not brighten it toward the old #6f8bff (3.08:1). Use these only behind button text; every non-text accent keeps Signal Blue.
 
 ### Secondary
 - **Attention Amber** (#f5b544): reserved for "needs you": the Today count badge, loud stat values, quiet (overdue) wait tracks and day counts. The soft tint `rgb(245 181 68 / 0.12)` backs the badge.
@@ -237,7 +243,7 @@ Small, even radii, no pills except for deliberate chips. Controls and nav items 
 ### Buttons
 - **Shape:** 6px radius, 32px high, 13px label at weight 500, 12px side padding, 7px icon gap (36px in the popup's primary action; 38px on sign-in).
 - **Default:** raised graphite with a strong hairline; hover steps to hover graphite and a focus-strength border; active to active graphite.
-- **Primary:** Signal Blue fill, white text, top inset highlight; hover Signal Blue Lifted. One primary per view.
+- **Primary:** Signal Blue Fill, white text (`--on-accent`), top inset highlight; hover Fill Lifted, pressed Fill Pressed, each at 4.5:1 or better against the text. One primary per view.
 - **Quiet / Danger:** quiet is transparent with muted text, 8px padding; danger text is Danger Coral and tints its background on hover. Disabled is 45% opacity.
 - **Motion:** 120ms background and border transitions.
 

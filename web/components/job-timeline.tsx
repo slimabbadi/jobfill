@@ -1,6 +1,6 @@
 'use client';
 
-import { filterItems, sortItems } from '@shared/list-view';
+import { filterItems, hasFilters, sortItems } from '@shared/list-view';
 import { STATUS_LABEL, STATUSES } from '@shared/types';
 import type { Status } from '@shared/types';
 import { Icon } from '@shared-ui/icons';
@@ -34,7 +34,8 @@ export function JobTimeline({ timeline, added, timeZone, footer }: { timeline: E
         <h2 id="history-h" className="panel-title">What’s happened</h2>
         {visible.filter((event) => event.email).length > 1 && <ExpandEmails target="timeline" />}
       </div>
-      {timeline.length > 0 && (
+      {/* Searching, filtering and sorting three events or fewer is noise, unless a saved view is still narrowing them. */}
+      {(timeline.length > 3 || hasFilters(view)) && (
         <ListControls label="Search job history" placeholder="Search email or status" view={view} update={update} busy={viewBusy}
           count={visible.length} total={timeline.length} noun="events" dates={['activity', 'received']}
           sources={['Email', 'Status change']} statuses={STATUSES.filter((s) => rows.some((event) => event.status === s))}

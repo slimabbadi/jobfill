@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { SavedAnswer } from '@/lib/types';
-import { id, saveAnswers } from '@/lib/store';
+import { editAnswer, id } from '@/lib/store';
 import { shortDate } from '@/lib/dates';
 import { filterItems, sortItems } from '@/lib/list-view';
 import { ListControls, listOptions } from '@/ui/ListControls';
@@ -12,10 +12,10 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
   const rows = answers.map((answer) => ({ ...answer, title: answer.question, notes: answer.answer, company: answer.learnedFrom }));
   const shown = sortItems(filterItems(rows, view, { dateField: 'activity' }), view.sort || 'activity');
 
-  const save = (next: SavedAnswer[]) => saveAnswers(next);
-  const edit = (answerId: string, patch: Partial<SavedAnswer>) =>
-    save(answers.map((a) => (a.id === answerId ? { ...a, ...patch, updatedAt: Date.now() } : a)));
-  const remove = (answerId: string) => save(answers.filter((a) => a.id !== answerId));
+  // One answer per edit, so an answer the side panel or a submitted form saved meanwhile is kept.
+  const edit = (answerId: string, patch: Partial<Pick<SavedAnswer, 'question' | 'answer'>>) =>
+    editAnswer({ kind: 'update', id: answerId, patch });
+  const remove = (answerId: string) => editAnswer({ kind: 'delete', id: answerId });
 
   return (
     <>
@@ -43,7 +43,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
         <AnswerEditor
           onCancel={() => setAdding(false)}
           onSave={async (question, answer) => {
-            await save([{ id: id(), question, answer, updatedAt: Date.now() }, ...answers]);
+            await editAnswer({ kind: 'set', id: id(), question, answer });
             setAdding(false);
           }}
         />

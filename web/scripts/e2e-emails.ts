@@ -3,11 +3,13 @@
 //   tsx scripts/e2e-emails.ts '[{"id":"mail-1","jobId":"job-1","subject":"Interview","kind":"interview"}]'
 // Emails already filed under a job take `state: "accepted"`. Found applications take `state: "found"` and may set company, role, from, excerpt, receivedAt,
 // wordsKind and phrase. Everything else keeps the pending-reply defaults.
+// Add --notify after the list to tell open pages, as the worker does after filing mail.
 // Remove the rows again with: tsx scripts/e2e-emails.ts --delete '["mail-1"]'
 import { inArray } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { emails } from '@/lib/db/schema';
 import type { EmailKind } from '@/lib/db/schema';
+import { CHANNEL, notify } from '@/lib/live';
 
 interface Mail {
   id: string;
@@ -44,4 +46,5 @@ await db.insert(emails).values(replies.map((reply) => ({
   company: reply.company ?? '',
   role: reply.role ?? '',
 })));
+if (process.argv[3] === '--notify') await notify(db, CHANNEL.changed);
 process.exit(0);

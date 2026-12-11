@@ -19,7 +19,7 @@ import { useDisclosure } from '@/lib/use-disclosure';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useSelection } from '@shared-ui/useSelection';
 
-type Card = ReturnType<typeof jobCard> & { when: string };
+type Card = ReturnType<typeof jobCard> & { when: string; quiet: boolean };
 
 /** A rejection found in the mail for a company with no job on the board yet. */
 interface FoundRejection {
@@ -260,7 +260,7 @@ function JobCard({ job, query, onChange, selected, onPick }: { job: Card; query:
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
         </span>
-        <span className="when">{job.when}</span>
+        <span className="when" data-quiet={(job.quiet && job.status === 'applied') || undefined}>{job.when}</span>
       </div>
       <PickBox checked={selected} label={`Select ${job.company || job.title || 'job'}`} onPick={(range) => onPick(job.id, range)} />
     </li>

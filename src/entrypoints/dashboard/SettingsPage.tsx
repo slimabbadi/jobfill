@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { Settings } from '@/lib/types';
-import { saveSettings } from '@/lib/store';
+import { updateSettings } from '@/lib/store';
 import { applicationsCsv, downloadText, restoreJson } from '@/lib/backup';
 import type { StoreData } from '@/ui/useStore';
 import { exportBackup } from './App';
@@ -10,7 +10,7 @@ import { SyncSettings } from './SyncSettings';
 export function SettingsPage({ data }: { data: StoreData }) {
   const { settings } = data;
   const [message, setMessage] = useState('');
-  const set = (patch: Partial<Settings>) => saveSettings({ ...settings, ...patch });
+  const set = (patch: Partial<Settings>) => updateSettings(patch);
 
   async function restore(file: File | undefined) {
     setMessage('');

@@ -8,11 +8,12 @@ import { JobTimeline } from '@/components/job-timeline';
 import { JobForm } from '@/components/job-form';
 import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
-import { dayOf, shortDate, timeZone } from '@/lib/dates';
+import { dayOf, daysSince, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 import { getJob } from '@/lib/jobs';
+import { QUIET_DAYS } from '@/lib/stages';
 
 // The title and the page both need the job; read it once per request.
 const loadJob = cache((id: string) => getJob(db, id));
@@ -33,6 +34,11 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
     ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
     ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) }, subject: e.subject, source: 'Email' })),
   ];
+
+  // How long an application has gone unanswered, so the page says whether it needs a nudge.
+  const waited = job.status === 'applied' && job.appliedAt ? daysSince(job.appliedAt) : null;
+  const quiet = waited !== null && waited >= QUIET_DAYS;
+  const sentOn = job.appliedAt ? shortDate(job.appliedAt) : '';
 
   const search = mailbox && !emails.length ? gmailJobSearchUrl(job, mailbox) : null;
   const footer = !mailbox
@@ -63,6 +69,12 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
         <header className="job-head">
           <h1>{job.title || 'Untitled role'}</h1>
           <p>{[job.company, job.location].filter(Boolean).join(', ')}</p>
+          {waited !== null && (
+            <p className="job-wait" data-quiet={quiet || undefined}>
+              {waited === 0 ? 'Applied today.' : `Applied ${sentOn}, ${waited === 1 ? 'yesterday' : `${waited} days ago`}.`}
+              {quiet && ' Worth a follow-up.'}
+            </p>
+          )}
         </header>
         <StatusPicker jobId={job.id} status={job.status} />
         <div className="job">

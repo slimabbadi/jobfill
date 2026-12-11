@@ -9,6 +9,7 @@ import { ShowMore, useListExpansion } from '@/components/list-expansion';
 import { useListView } from '@/components/use-list-view';
 import type { jobCard } from '@/lib/jobs';
 import { QUIET_DAYS } from '@/lib/stages';
+import { waitScale } from '@/lib/wait-track';
 
 type Job = ReturnType<typeof jobCard>;
 
@@ -31,14 +32,17 @@ export function TodayJobs({ jobs, timeZone }: { jobs: Job[]; timeZone: string })
     if (!relevant.some(includes)) return null;
     const rows = visible.filter(includes);
     if (id === 'waiting' && !view.sort) rows.sort((a, b) => daysWaiting(b) - daysWaiting(a));
-    const longest = Math.max(QUIET_DAYS * 2, ...rows.map(daysWaiting));
+    const shown = rows.slice(0, expansion.limit(id));
+    // Scale to the lines on screen, so the longest wait you can see fills the track.
+    const scale = waitScale(id === 'waiting' ? shown.map(daysWaiting) : [], QUIET_DAYS);
     const listId = `today-${id}-jobs`;
     return (
       <Fold key={id} scope="today" id={id} title={title} count={rows.length}
-        hint={id === 'waiting' ? `Each line grows with every day of silence. Past ${QUIET_DAYS} days, it’s worth a follow-up.` : undefined}>
+        hint={id === 'waiting' ? `Lines are scaled to the longest wait shown. Past ${QUIET_DAYS} days, it’s worth a follow-up${scale.tick === null ? '.' : ', marked by the tick.'}` : undefined}>
         {rows.length ? (
-          <ul id={listId} className={id === 'waiting' ? 'list waiting' : 'list'} style={id === 'waiting' ? { '--due': `${(QUIET_DAYS / longest) * 100}%` } as React.CSSProperties : undefined}>
-            {rows.slice(0, expansion.limit(id)).map((j) => {
+          <ul id={listId} className={id === 'waiting' ? 'list waiting' : 'list'}
+            data-tick={scale.tick === null ? undefined : ''} style={scale.tick === null ? undefined : { '--due': `${scale.tick}%` } as React.CSSProperties}>
+            {shown.map((j) => {
               const days = id === 'waiting' ? daysWaiting(j) : 0;
               return (
                 <li key={j.id}>
@@ -49,7 +53,7 @@ export function TodayJobs({ jobs, timeZone }: { jobs: Job[]; timeZone: string })
                     </span>
                     {id === 'waiting' ? (
                       <>
-                        <span className="track" aria-hidden="true"><span style={{ width: `${Math.max(1, (days / longest) * 100)}%` }} /></span>
+                        <span className="track" aria-hidden="true"><span style={{ width: `${scale.fill(days)}%` }} /></span>
                         <span className="days">{days === 0 ? 'Today' : `${days} ${days === 1 ? 'day' : 'days'}`}</span>
                       </>
                     ) : <span className={`status s-${j.status}`}>{STATUS_LABEL[j.status]}</span>}
