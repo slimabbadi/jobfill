@@ -18,6 +18,12 @@ pnpm worker        # in a second terminal, for Gmail
 
 `pnpm test` runs against an in-memory Postgres, so it needs no Docker.
 
+`pnpm e2e` in the repository root loads the built extension into Chromium and runs it against this app. It starts a
+throwaway Postgres (`postgres:17-alpine`) and `next dev` on free ports, so it needs Docker, leaves your dev database
+alone and removes what it started. It builds the extension if `dist/chrome-mv3` is missing, and needs Playwright's
+browser once (`pnpm exec playwright install chromium`) or `E2E_CHROMIUM=/usr/bin/chromium`. Stop `pnpm dev` in `web/`
+first, since Next allows one dev server per checkout. Failures leave traces and screenshots in `e2e/output`.
+
 ## Connect Gmail
 
 A worker runs next to the web app and keeps it up to date with Gmail:
