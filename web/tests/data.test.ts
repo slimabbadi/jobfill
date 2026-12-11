@@ -456,6 +456,19 @@ describe('syncing Gmail', () => {
     expect(await pendingEmails(db)).toHaveLength(1);
   });
 
+  it('rolls back the job and status history when a found email cannot be filed', async () => {
+    await db.insert(schema.emails).values({
+      id: 'found-rejection', from: 'jobs@example.com', subject: 'Your application',
+      excerpt: '', receivedAt: start, kind: 'rejected', phrase: '', company: 'Example', state: 'found',
+    });
+    await db.execute(sql`alter table emails add constraint file_failure check (state <> 'accepted')`);
+
+    await expect(addFound(db, ['found-rejection'], 'Example', 'Developer')).rejects.toThrow();
+    expect(await listJobs(db)).toEqual([]);
+    expect(await db.$count(schema.statusEvents)).toBe(0);
+    expect(await foundApplications(db)).toMatchObject([{ ids: ['found-rejection'] }]);
+  });
+
   it('reuses the company list while rematching cached messages', async () => {
     await add('Example');
     await db.insert(schema.gmailMessages).values([

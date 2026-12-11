@@ -7,7 +7,7 @@ import type { Db } from './db';
 import type { EmailKind, Job } from './db/schema';
 import { emails, gmailMessages, jobs } from './db/schema';
 import { guessCompany, guessRole } from './guess';
-import { addJob, setStatus } from './jobs';
+import { addJob, setStatus, writeJobs } from './jobs';
 import { mentionsJob } from './keywords';
 import type { Judge, JudgedEmail, Verdict } from './judge';
 import { byWords } from './judge';
@@ -360,27 +360,30 @@ export async function foundApplications(db: Db): Promise<FoundApplication[]> {
 }
 
 /** Puts a found application on the board, at the stage its latest email shows, and files its emails there. */
-export async function addFound(db: Db, ids: string[], company: string, role: string): Promise<string | null> {
-  const rows = await db
-    .select()
-    .from(emails)
-    .where(and(inArray(emails.id, ids), eq(emails.state, 'found')))
-    .orderBy(asc(emails.receivedAt));
-  if (!rows.length) return null;
-  const first = rows[0];
-  const last = rows[rows.length - 1];
-  const { id } = await addJob(
-    db,
-    { company, title: role, location: '', url: '', notes: '', appliedAt: first.receivedAt },
-    'applied',
-  );
-  const status = KIND_STATUS[last.kind];
-  if (status && isLater(status, 'applied')) await setStatus(db, id, status, last.receivedAt);
-  await db
-    .update(emails)
-    .set({ state: 'accepted', jobId: id })
-    .where(and(inArray(emails.id, rows.map((r) => r.id)), eq(emails.state, 'found')));
-  return id;
+export function addFound(db: Db, ids: string[], company: string, role: string): Promise<string | null> {
+  return writeJobs(db, async (tx) => {
+    const rows = await tx
+      .select({ id: emails.id, kind: emails.kind, receivedAt: emails.receivedAt })
+      .from(emails)
+      .where(and(inArray(emails.id, ids), eq(emails.state, 'found')))
+      .orderBy(asc(emails.receivedAt))
+      .for('update');
+    if (!rows.length) return null;
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    const { id } = await addJob(
+      tx,
+      { company, title: role, location: '', url: '', notes: '', appliedAt: first.receivedAt },
+      'applied',
+    );
+    const status = KIND_STATUS[last.kind];
+    if (status && isLater(status, 'applied')) await setStatus(tx, id, status, last.receivedAt);
+    await tx
+      .update(emails)
+      .set({ state: 'accepted', jobId: id })
+      .where(inArray(emails.id, rows.map((r) => r.id)));
+    return id;
+  });
 }
 
 export async function ignoreFound(db: Db, ids: string[]): Promise<void> {
@@ -397,7 +400,7 @@ export function pendingEmailCount(db: Db): Promise<number> {
 
 /** Files an email under a job and applies the status the user confirmed. Null keeps the status. */
 export async function acceptEmail(db: Db, emailId: string, jobId: string, status: Status | null): Promise<void> {
-  await db.transaction(async (tx) => {
+  await writeJobs(db, async (tx) => {
     const [email] = await tx
       .update(emails)
       .set({ state: 'accepted', jobId })
