@@ -70,6 +70,7 @@ export function WaitlistForm({ locale, copy }: { locale: WaitlistLocale; copy: C
                 id="waitlist-consent"
                 name="consent"
                 type="checkbox"
+                defaultChecked={state.status === 'error' && state.consent}
                 required
                 aria-invalid={error === 'consent' || undefined}
                 aria-describedby={error === 'consent' ? 'waitlist-consent-error waitlist-notice' : 'waitlist-notice'}

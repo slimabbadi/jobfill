@@ -76,7 +76,7 @@ export const COPY: Record<WaitlistLocale, Copy> = {
       suggestion: 'Move Frontend Developer at Example Ltd to Rejected?',
       accept: 'Accept',
       ignore: 'Ignore',
-      caption: 'A reply Jobfill found in Gmail. The job only moves when you accept.',
+      caption: 'An example of a reply Jobfill finds in Gmail. The job only moves when you accept.',
     },
     featuresTitle: 'What Jobfill does',
     features: [
@@ -143,7 +143,7 @@ export const COPY: Record<WaitlistLocale, Copy> = {
       suggestion: 'Frontend-Entwickler bei Beispiel GmbH auf „Absage“ setzen?',
       accept: 'Übernehmen',
       ignore: 'Ignorieren',
-      caption: 'Eine Antwort, die Jobfill in Gmail gefunden hat. Der Job wechselt erst, wenn du übernimmst.',
+      caption: 'Ein Beispiel für eine Antwort, die Jobfill in Gmail findet. Der Job wechselt erst, wenn du übernimmst.',
     },
     featuresTitle: 'Was Jobfill macht',
     features: [

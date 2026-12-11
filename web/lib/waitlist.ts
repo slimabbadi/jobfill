@@ -12,11 +12,14 @@ export const CONSENT_VERSION = '2026-12-11';
 export type WaitlistState =
   | { status: 'idle' }
   | { status: 'done' }
-  | { status: 'error'; code: 'email' | 'consent' | 'rate' | 'failed'; email: string };
+  | { status: 'error'; code: 'email' | 'consent' | 'rate' | 'failed'; email: string; consent: boolean };
 
 export const waitlistInput = z.object({
   // Unicode addresses (umlauts) are valid for German users, so the default ASCII pattern is too strict.
-  email: z.string().trim().toLowerCase().max(254).pipe(z.email({ pattern: z.regexes.unicodeEmail })),
+  // NFC makes composed and decomposed umlauts one address; control and invisible characters are refused,
+  // so they can't sneak a second entry past the unique index; the domain needs a dot.
+  email: z.string().trim().normalize('NFC').toLowerCase().max(254)
+    .pipe(z.email({ pattern: /^[^\s@"\p{C}]{1,64}@(?=[^@]{1,255}$)[^\s@\p{C}]+\.[^\s@\p{C}]*[^\s@\p{C}.]$/u })),
   locale: z.enum(WAITLIST_LOCALES),
   consent: z.literal(true),
 });
