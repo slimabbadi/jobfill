@@ -1,0 +1,21 @@
+name: jobfill-n8n
+services:
+  n8n:
+    image: n8nio/n8n:3.5.6
+    restart: unless-stopped
+    # Host networking lets n8n reach the web app on this machine's private address.
+    network_mode: host
+    environment:
+      N8N_LISTEN_ADDRESS: 127.0.0.1
+      N8N_PORT: 5678
+      JOBFILL_URL: ${JOBFILL_URL:-http://127.0.0.1:3400}
+      # The workflow reads JOBFILL_URL. Keep secrets in n8n credentials, not here.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: 'false'
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+      GENERIC_TIMEZONE: ${TIME_ZONE:-Europe/Berlin}
+      # Runs contain whole emails, so don't keep them.
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+    volumes: [data:/home/node/.n8n]
+volumes:
+  data:
