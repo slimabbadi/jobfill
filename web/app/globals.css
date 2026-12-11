@@ -96,7 +96,9 @@ option { background: var(--bg-raised); color: var(--text); }
 .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who strong { font-weight: 500; }
 .who span { color: var(--text-3); font-size: 13px; }
-.more { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; text-decoration: none; justify-self: start; }
+.list-more { justify-self: start; }
+.list-more .icon { transform: rotate(90deg); }
+.list-more[aria-expanded='true'] .icon { transform: rotate(-90deg); }
 
 /* Today */
 .lede { display: grid; gap: 20px; }

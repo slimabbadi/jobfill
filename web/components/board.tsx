@@ -10,6 +10,7 @@ import { useListView } from '@/components/use-list-view';
 import type { jobCard } from '@/lib/jobs';
 import { Icon } from '@shared-ui/icons';
 import { PickBox, SelectionBar } from '@/components/bulk';
+import { ShowMore, useListExpansion } from '@/components/list-expansion';
 import { useNotice } from '@/components/notice';
 import { plural, useAddFound, useIgnore, useJobBulk } from '@/components/use-bulk';
 import { addFoundAction, ignoreFoundAction, setStatusAction } from '@/lib/actions';
@@ -50,6 +51,7 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
   const [over, setOver] = useState<number | null>(null);
   const show = useNotice();
   const folds = useDisclosure('board');
+  const expansion = useListExpansion();
   const phone = useMediaQuery('(max-width: 760px)');
   const canFold = useMediaQuery('(min-width: 1101px)');
 
@@ -76,12 +78,22 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
   const folded = (label: string) => !folds.isOpen(label);
   const withdrawnOpen = filtered || folds.isOpen('withdrawn', false);
 
-  const visibleStages = (phone ? [STAGES[stage]] : STAGES).filter((s) => !canFold || !folded(s.label));
+  const stageLists = STAGES.map((s) => {
+    const cards = found.filter((j) => s.statuses.includes(j.status));
+    const mail = s.drop === 'rejected' ? fromMail : [];
+    const limit = expansion.limit(s.drop);
+    return {
+      ...s, total: cards.length + mail.length,
+      cards: cards.slice(0, limit), mail: mail.slice(0, Math.max(0, limit - cards.length)),
+    };
+  });
+  const shownWithdrawn = withdrawn.slice(0, expansion.limit('withdrawn'));
+  const visibleStages = (phone ? [stageLists[stage]] : stageLists).filter((s) => !canFold || !folded(s.label));
   const jobOrder = [
-    ...visibleStages.flatMap((s) => found.filter((j) => s.statuses.includes(j.status))),
-    ...(withdrawnOpen ? withdrawn : []),
+    ...visibleStages.flatMap((s) => s.cards),
+    ...(withdrawnOpen ? shownWithdrawn : []),
   ].map((j) => j.id);
-  const mailOrder = visibleStages.some((s) => s.drop === 'rejected') ? fromMail.map((r) => r.key) : [];
+  const mailOrder = visibleStages.flatMap((s) => s.mail.map((r) => r.key));
   const picks = useSelection('board-jobs', jobOrder);
   const mailPicks = useSelection('board-found', mailOrder);
 
@@ -114,17 +126,17 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
           companies={listOptions([...jobs, ...rejections].map((j) => j.company))}
           sorts={[...JOB_SORTS, 'received', 'received-oldest']} defaultSort="Recently updated" flags={['replies', 'disputed', 'unnamed']} />
         <div className="stage-tabs" role="group" aria-label="Stage">
-          {STAGES.map((s, i) => (
+          {stageLists.map((s, i) => (
             <button key={s.label} type="button" aria-pressed={stage === i} onClick={() => setStage(i)}>
-              {s.label} <span className="count">{found.filter((j) => s.statuses.includes(j.status)).length + (s.drop === 'rejected' ? fromMail.length : 0)}</span>
+              {s.label} <span className="count">{s.total}</span>
             </button>
           ))}
         </div>
 
         <div className="board" style={{ '--cols': columns } as React.CSSProperties}>
-          {STAGES.map((s, i) => {
-            const cards = found.filter((j) => s.statuses.includes(j.status));
-            const mail = s.drop === 'rejected' ? fromMail : [];
+          {stageLists.map((s, i) => {
+            const { cards, mail } = s;
+            const listId = `board-${s.drop}`;
             const inColumn = cards.map((j) => j.id);
             const picked = inColumn.filter(picks.has).length;
             return (
@@ -162,15 +174,18 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
                     <Icon name="chevron" />
                   </button>
                 </div>
-                <h2 className={`column-head s-${s.drop}`}>{s.label} <span className="count">{cards.length + mail.length}</span></h2>
-                {cards.length + mail.length === 0 && <p className="column-empty">{filtered ? 'No matches in this stage.' : s.empty}</p>}
-                <ul>{cards.map((j) => <JobCard key={j.id} query={view.query} job={j} onChange={change} selected={picks.has(j.id)} onPick={picks.toggle} />)}</ul>
-                {mail.length > 0 && (
-                  <>
-                    <p className="column-note">From your email, not on the board yet</p>
-                    <ul onKeyDown={mailPicks.onKeyDown}>{mail.map((r) => <FoundCard key={r.key} query={view.query} rejection={r} selected={mailPicks.has(r.key)} onPick={mailPicks.toggle} />)}</ul>
-                  </>
-                )}
+                <h2 className={`column-head s-${s.drop}`}>{s.label} <span className="count">{s.total}</span></h2>
+                {s.total === 0 && <p className="column-empty">{filtered ? 'No matches in this stage.' : s.empty}</p>}
+                <div id={listId}>
+                  <ul>{cards.map((j) => <JobCard key={j.id} query={view.query} job={j} onChange={change} selected={picks.has(j.id)} onPick={picks.toggle} />)}</ul>
+                  {mail.length > 0 && (
+                    <>
+                      <p className="column-note">From your email, not on the board yet</p>
+                      <ul onKeyDown={mailPicks.onKeyDown}>{mail.map((r) => <FoundCard key={r.key} query={view.query} rejection={r} selected={mailPicks.has(r.key)} onPick={mailPicks.toggle} />)}</ul>
+                    </>
+                  )}
+                </div>
+                <ShowMore listId={listId} total={s.total} expanded={expansion.isExpanded(s.drop)} onToggle={() => expansion.toggle(s.drop)} />
               </section>
             );
           })}
@@ -186,7 +201,8 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
             }}
           >
             <summary><Icon name="chevron" />Withdrawn <span className="count">{withdrawn.length}</span></summary>
-            <ul>{withdrawn.map((j) => <JobCard key={j.id} query={view.query} job={j} onChange={change} selected={picks.has(j.id)} onPick={picks.toggle} />)}</ul>
+            <ul id="board-withdrawn">{shownWithdrawn.map((j) => <JobCard key={j.id} query={view.query} job={j} onChange={change} selected={picks.has(j.id)} onPick={picks.toggle} />)}</ul>
+            <ShowMore listId="board-withdrawn" total={withdrawn.length} expanded={expansion.isExpanded('withdrawn')} onToggle={() => expansion.toggle('withdrawn')} />
           </details>
         )}
       </div>

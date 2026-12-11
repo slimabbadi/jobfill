@@ -41,6 +41,42 @@ const forget = async (ids: string[]) => {
 
 const stageCount = (page: Page, name: string) => page.locator('.board > section', { has: page.getByRole('heading', { name }) }).locator('.column-head .count');
 
+test('long job lists show a preview and bulk selection follows the shown cards', async ({ page }) => {
+  const ids = await seedJobs('preview-board', Array.from({ length: 10 }, (_, i) => `Previewco ${i + 1}`));
+  try {
+    await page.goto(`${server()}/board?q=Previewco&sort=company`);
+    const applied = page.getByRole('region', { name: 'Applied' });
+    const expand = applied.getByRole('button', { name: 'Show 2 more' });
+    await expect(stageCount(page, 'Applied')).toHaveText('10');
+    await expect(applied.getByRole('link', { name: /Previewco/ })).toHaveCount(8);
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+
+    const selectAll = applied.getByLabel('Select all in Applied');
+    await selectAll.check();
+    await expect(page.getByText('8 selected')).toBeVisible();
+    await expand.press('Enter');
+    await expect(applied.getByRole('link', { name: /Previewco/ })).toHaveCount(10);
+    await selectAll.click();
+    await expect(page.getByText('10 selected')).toBeVisible();
+
+    await applied.getByRole('button', { name: 'Show fewer' }).click();
+    await expect(page.getByText('8 selected')).toBeVisible();
+    await expect(applied.getByRole('link', { name: /Previewco 10/ })).toHaveCount(0);
+    await page.getByLabel('Search jobs').fill('Previewco 10');
+    await expect(applied.getByRole('link', { name: /Previewco 10/ })).toBeVisible();
+    await expect(expand).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${server()}/?jobs-q=Previewco`);
+    const waiting = page.getByRole('region', { name: /Waiting to hear/ });
+    await expect(waiting.getByRole('link', { name: /Previewco/ })).toHaveCount(8);
+    await waiting.getByRole('button', { name: 'Show 2 more' }).click();
+    await expect(waiting.getByRole('link', { name: /Previewco/ })).toHaveCount(10);
+  } finally {
+    await forget(ids);
+  }
+});
+
 test('picks jobs on the board, moves them together, and undoes the move', async ({ page }) => {
   const ids = await seedJobs('bulk-board', ['Bulkco Alpha', 'Bulkco Beta', 'Bulkco Gamma', 'Bulkco Delta']);
   try {

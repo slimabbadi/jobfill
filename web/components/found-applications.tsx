@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
 import { Fold, PickBox, SelectionBar } from '@/components/bulk';
+import { ShowMore, useListExpansion } from '@/components/list-expansion';
 import { plural, useAddFound, useIgnore } from '@/components/use-bulk';
 import { addFoundAction, ignoreFoundAction } from '@/lib/actions';
 import { MAIL_SORTS, MAIL_STATUSES, filterItems, sortItems } from '@shared/list-view';
@@ -39,6 +40,7 @@ export interface FoundItem {
  */
 export function FoundApplications({ found, timeZone }: { found: FoundItem[]; timeZone: string }) {
   const { view, update, busy: viewBusy } = useListView('found-');
+  const expansion = useListExpansion();
   // The company and role as they are in each card now, so a name the owner fixed is the name that is added.
   const [edits, setEdits] = useState<Record<string, { company?: string; role?: string }>>({});
   const nameOf = (f: FoundItem) => (edits[f.key]?.company ?? f.company).trim();
@@ -47,15 +49,16 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
 
   const rows = found.map((f) => ({ ...f, title: f.role }));
   const visible = sortItems(filterItems(rows, view, { timeZone, dateField: 'received' }), view.sort);
-  const picks = useSelection('found', visible.map((f) => f.key));
-  const picked = visible.filter((f) => picks.has(f.key));
+  const shown = visible.slice(0, expansion.limit('found'));
+  const picks = useSelection('found', shown.map((f) => f.key));
+  const picked = shown.filter((f) => picks.has(f.key));
   const ready = picked.filter((f) => nameOf(f) && !f.disputed);
   const left = picked.length - ready.length;
   const adding = useAddFound(picks.clear);
   const ignoring = useIgnore('found', (n) => plural(n, 'application'), picks.clear);
   const busy = adding.busy || ignoring.busy;
 
-  const everyone = picks.count === visible.length;
+  const everyone = picks.count === shown.length;
   return (
     <Fold
       scope="today"
@@ -63,7 +66,7 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
       title="Found in your email"
       count={visible.length}
       hint="Applications your inbox knows about that aren’t on the board yet. Check the company, then add them."
-      tools={visible.length > 1 && (
+      tools={shown.length > 1 && (
         <span className="group-tools">
           <button type="button" className="btn quiet" onClick={everyone ? picks.clear : picks.selectAll}>
             {everyone ? 'Select none' : 'Select all'}
@@ -74,8 +77,8 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
       <ListControls label="Search found applications" placeholder="Search subject, company or role" view={view} update={update}
         count={visible.length} total={found.length} noun="applications" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
         companies={listOptions(rows.map((f) => f.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
-      <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
-        {visible.map((app) => {
+      <div id="today-found-list" className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
+        {shown.map((app) => {
           const emails = app.ids.length;
           return (
             <form
@@ -116,11 +119,12 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
           );
         })}
       </div>
+      <ShowMore listId="today-found-list" total={visible.length} expanded={expansion.isExpanded('found')} onToggle={() => expansion.toggle('found')} />
       {picks.count > 0 && (
         <SelectionBar
           label="Selected applications"
           count={picks.count}
-          total={visible.length}
+          total={shown.length}
           note={left ? `${plural(left, 'application')} won’t be added: no company name, or flagged. Check those one by one.` : undefined}
           onSelectAll={picks.selectAll}
           onClear={picks.clear}

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Fold, SelectionBar } from '@/components/bulk';
+import { ShowMore, useListExpansion } from '@/components/list-expansion';
 import { ReviewEmail, SUGGESTED } from '@/components/review-email';
 import type { Choice } from '@/components/review-email';
 import type { AcceptedReply } from '@/lib/bulk';
@@ -26,6 +27,7 @@ export function ReplyList({ emails, jobs, timeZone }: {
   timeZone: string;
 }) {
   const { view, update, busy: viewBusy } = useListView('replies-');
+  const expansion = useListExpansion();
   const [chosen, setChosen] = useState<Record<string, Choice>>({});
   const choiceOf = (e: Reply): Choice => chosen[e.id] ?? { jobId: e.jobId ?? '', status: SUGGESTED[e.kind] ?? '' };
   const byId = new Map(jobs.map((job) => [job.id, job]));
@@ -38,8 +40,9 @@ export function ReplyList({ emails, jobs, timeZone }: {
     };
   });
   const visible = sortItems(filterItems(rows, view, { timeZone, dateField: 'received' }), view.sort);
-  const picks = useSelection('replies', visible.map((e) => e.id));
-  const picked = visible.filter((e) => picks.has(e.id));
+  const shown = visible.slice(0, expansion.limit('replies'));
+  const picks = useSelection('replies', shown.map((e) => e.id));
+  const picked = shown.filter((e) => picks.has(e.id));
   const ready = picked.filter((e) => choiceOf(e).jobId && !e.contradicts);
   const left = picked.length - ready.length;
 
@@ -63,14 +66,14 @@ export function ReplyList({ emails, jobs, timeZone }: {
     );
   });
 
-  const everyone = picks.count === visible.length;
+  const everyone = picks.count === shown.length;
   return (
     <Fold
       scope="today"
       id="replies"
       title="Replies to check"
       count={visible.length}
-      tools={visible.length > 1 && (
+      tools={shown.length > 1 && (
         <span className="group-tools">
           <button type="button" className="btn quiet" onClick={everyone ? picks.clear : picks.selectAll}>
             {everyone ? 'Select none' : 'Select all'}
@@ -81,8 +84,8 @@ export function ReplyList({ emails, jobs, timeZone }: {
       <ListControls label="Search replies" placeholder="Search subject, company or role" view={view} update={update}
         count={visible.length} total={emails.length} noun="replies" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
         companies={listOptions(rows.map((e) => e.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
-      <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
-        {visible.map((e) => (
+      <div id="today-replies-list" className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
+        {shown.map((e) => (
           <ReviewEmail
             key={e.id}
             email={e}
@@ -97,11 +100,12 @@ export function ReplyList({ emails, jobs, timeZone }: {
           />
         ))}
       </div>
+      <ShowMore listId="today-replies-list" total={visible.length} expanded={expansion.isExpanded('replies')} onToggle={() => expansion.toggle('replies')} />
       {picks.count > 0 && (
         <SelectionBar
           label="Selected replies"
           count={picks.count}
-          total={visible.length}
+          total={shown.length}
           note={left ? `${plural(left, 'reply', 'replies')} won’t be accepted: no job chosen, or flagged. Check those one by one.` : undefined}
           onSelectAll={picks.selectAll}
           onClear={picks.clear}
