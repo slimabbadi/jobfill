@@ -13,3 +13,4 @@ next-env.d.ts
 jobfill-backup*.json
 .vercel
 .secrets/
+e2e/output
