@@ -1,0 +1,16 @@
+import { globSync, statSync } from 'node:fs';
+
+const dist = new URL('../dist/chrome-mv3/', import.meta.url);
+const budgets = [
+  { name: 'Background', files: ['background.js'], limit: 50_000 },
+  { name: 'Dashboard and popup', files: ['chunks/*.js'], limit: 320_000 },
+  { name: 'Content scripts', files: ['content-scripts/*.js'], limit: 65_000 },
+];
+
+for (const { name, files, limit } of budgets) {
+  const paths = globSync(files, { cwd: dist });
+  if (!paths.length) throw new Error(`${name} artifact missing. Run pnpm build first.`);
+  const bytes = paths.reduce((size, path) => size + statSync(new URL(path, dist)).size, 0);
+  console.log(`${name} ${bytes} / ${limit} bytes`);
+  if (bytes > limit) process.exitCode = 1;
+}

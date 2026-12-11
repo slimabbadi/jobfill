@@ -1,24 +1,24 @@
-import { z } from 'zod';
+import { z } from 'zod/mini';
 import { STATUSES } from './types';
 
-export const syncId = z.string().min(1).max(200);
-const time = z.number().int().min(0).max(8_640_000_000_000_000);
+export const syncId = z.string().check(z.minLength(1), z.maxLength(200));
+const time = z.int().check(z.minimum(0), z.maximum(8_640_000_000_000_000));
 const status = z.enum(STATUSES);
 
 export const syncApplication = z.object({
   id: syncId,
   // The same limits as the web app's job form.
-  company: z.string().max(200),
-  title: z.string().max(300),
-  location: z.string().max(200),
-  url: z.string().max(2000),
-  urlKey: z.string().max(2000),
-  source: z.string().max(100),
+  company: z.string().check(z.maxLength(200)),
+  title: z.string().check(z.maxLength(300)),
+  location: z.string().check(z.maxLength(200)),
+  url: z.string().check(z.maxLength(2000)),
+  urlKey: z.string().check(z.maxLength(2000)),
+  source: z.string().check(z.maxLength(100)),
   status,
-  appliedAt: time.optional(),
+  appliedAt: z.optional(time),
   createdAt: time,
   updatedAt: time,
-  notes: z.string().max(20_000),
+  notes: z.string().check(z.maxLength(20_000)),
   history: z.array(z.object({ status, at: time })),
 });
 
@@ -35,10 +35,10 @@ export const syncChange = z.discriminatedUnion('kind', [
 ]);
 export type SyncChange = z.infer<typeof syncChange>;
 
-export const syncCursor = z.number().int().nonnegative();
+export const syncCursor = z.int().check(z.nonnegative());
 export const syncPull = z.object({
   changes: z.array(syncChange),
   cursor: syncCursor,
   more: z.boolean(),
-  epoch: z.uuid().optional(),
+  epoch: z.optional(z.uuid()),
 });
