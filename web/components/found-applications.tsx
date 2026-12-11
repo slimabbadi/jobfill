@@ -38,7 +38,7 @@ export interface FoundItem {
  * one or together. Adding together uses the company and role as they are in each card now.
  */
 export function FoundApplications({ found, timeZone }: { found: FoundItem[]; timeZone: string }) {
-  const { view, update } = useListView('found-');
+  const { view, update, busy: viewBusy } = useListView('found-');
   // The company and role as they are in each card now, so a name the owner fixed is the name that is added.
   const [edits, setEdits] = useState<Record<string, { company?: string; role?: string }>>({});
   const nameOf = (f: FoundItem) => (edits[f.key]?.company ?? f.company).trim();
@@ -72,7 +72,7 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
       )}
     >
       <ListControls label="Search found applications" placeholder="Search subject, company or role" view={view} update={update}
-        count={visible.length} total={found.length} noun="applications" dates={['received']} statuses={MAIL_STATUSES}
+        count={visible.length} total={found.length} noun="applications" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
         companies={listOptions(rows.map((f) => f.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
       <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
         {visible.map((app) => {

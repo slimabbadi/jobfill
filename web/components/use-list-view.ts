@@ -6,6 +6,7 @@ import { readListView, writeListView } from '@shared/list-view';
 import type { UpdateView } from '@shared-ui/ListControls';
 
 const VIEW_CHANGED = 'jobfill:list-view';
+let pendingMutations = 0;
 
 function subscribe(listener: () => void) {
   window.addEventListener('popstate', listener);
@@ -17,10 +18,23 @@ function subscribe(listener: () => void) {
 }
 
 const currentQuery = () => location.search.slice(1);
+const mutationPending = () => pendingMutations > 0;
+const notify = () => window.dispatchEvent(new Event(VIEW_CHANGED));
+
+// Next gives history updates priority over in-flight server actions.
+export async function duringListMutation(task: () => Promise<void>): Promise<void> {
+  if (++pendingMutations === 1) notify();
+  try {
+    await task();
+  } finally {
+    if (--pendingMutations === 0) notify();
+  }
+}
 
 export function useListView(prefix = '') {
   const params = useSearchParams();
   const query = useSyncExternalStore(subscribe, currentQuery, () => params.toString());
+  const busy = useSyncExternalStore(subscribe, mutationPending, () => false);
   const view = readListView(new URLSearchParams(query), prefix);
   const update: UpdateView = (patch) => {
     const url = new URL(location.href);
@@ -28,8 +42,8 @@ export function useListView(prefix = '') {
     writeListView(url.searchParams, { ...readListView(url.searchParams, prefix), ...patch }, prefix);
     if (url.search !== before) {
       window.history.pushState(null, '', url);
-      window.dispatchEvent(new Event(VIEW_CHANGED));
+      notify();
     }
   };
-  return { view, update };
+  return { view, update, busy };
 }

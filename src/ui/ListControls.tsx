@@ -19,6 +19,7 @@ interface Props {
   update: UpdateView;
   count: number;
   total: number;
+  busy?: boolean;
   noun: string;
   sorts: readonly (keyof typeof SORTS)[];
   defaultSort?: string;
@@ -32,7 +33,7 @@ interface Props {
 
 export function ListControls({
   label, placeholder, view, update, count, total, noun, sorts, defaultSort = 'Default order',
-  dates, statuses, sources, companies, flags, children,
+  dates, statuses, sources, companies, flags, children, busy = false,
 }: Props) {
   const filterPanelId = useId();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -44,13 +45,13 @@ export function ListControls({
   const query = draft?.base === view.query ? draft.text : view.query;
 
   useEffect(() => {
-    if (query === view.query) return;
+    if (busy || query === view.query) return;
     const timeout = setTimeout(() => {
       change.current({ query });
       setDraft(undefined);
     }, 180);
     return () => clearTimeout(timeout);
-  }, [query, view.query]);
+  }, [busy, query, view.query]);
 
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
@@ -72,7 +73,7 @@ export function ListControls({
   const active = hasFilters(view);
   const countNoun = (active ? total : count) === 1 ? (noun === 'replies' ? 'reply' : noun.replace(/s$/, '')) : noun;
   const chip = (text: string, patch: Partial<ListView>) => (
-    <button key={text} className="btn quiet list-chip" type="button" aria-label={`Remove ${text}`} onClick={() => update(patch)}>
+    <button key={text} className="btn quiet list-chip" type="button" disabled={busy} aria-label={`Remove ${text}`} onClick={() => update(patch)}>
       {text} <span aria-hidden="true">×</span>
     </button>
   );
@@ -84,9 +85,9 @@ export function ListControls({
           <Icon name="search" />
           <input ref={input} data-list-search type="search" aria-label={label} aria-keyshortcuts="/" placeholder={placeholder}
             value={query} onChange={(e) => setDraft({ text: e.target.value, base: view.query })}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); update({ query }); setDraft(undefined); } }} />
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!busy) { update({ query }); setDraft(undefined); } } }} />
           {query && (
-            <button type="button" className="btn quiet" aria-label={`Clear query for ${label.replace(/^Search /, '')}`} onClick={() => {
+            <button type="button" className="btn quiet" disabled={busy} aria-label={`Clear query for ${label.replace(/^Search /, '')}`} onClick={() => {
               setDraft(undefined);
               update({ query: '' });
               input.current?.focus();
@@ -94,7 +95,7 @@ export function ListControls({
           )}
         </div>
         <button className="btn" type="button" aria-expanded={filtersOpen} aria-controls={filterPanelId} onClick={() => setFiltersOpen(!filtersOpen)}>Filters</button>
-        <select className="list-sort" aria-label={`Sort ${noun}`} value={view.sort}
+        <select className="list-sort" disabled={busy} aria-label={`Sort ${noun}`} value={view.sort}
           onChange={(e) => update({ sort: sorts.find((sort) => sort === e.target.value) ?? '' })}>
           <option value="">{defaultSort}</option>
           {sorts.map((key) => <option value={key} key={key}>{SORTS[key]}</option>)}
@@ -103,7 +104,7 @@ export function ListControls({
         {children}
       </div>
       {filtersOpen && (
-        <div className="list-filter-panel" id={filterPanelId}>
+        <fieldset className="list-filter-panel" id={filterPanelId} disabled={busy} aria-label="Filters">
           {statuses && <fieldset>
             <legend>Status</legend>
             <div className="list-checks">{statuses.map((status) => (
@@ -170,7 +171,7 @@ export function ListControls({
               </label>
             ))}</div>
           </fieldset>}
-        </div>
+        </fieldset>
       )}
       {(active || view.sort) && (
         <div className="list-chips" aria-label="Active filters">
@@ -182,14 +183,14 @@ export function ListControls({
             ? `${view.date.from || 'Any start'} to ${view.date.to || 'any end'}` : DATE_PRESETS[view.date.preset]}`, { date: null })}
           {view.flags.map((flag) => chip(FLAGS[flag], { flags: view.flags.filter((f) => f !== flag) }))}
           {view.sort && chip(`Sort: ${SORTS[view.sort]}`, { sort: '' })}
-          <button type="button" className="btn quiet" onClick={() => { setDraft(undefined); update(DEFAULT_VIEW); }}>Clear all</button>
+          <button type="button" className="btn quiet" disabled={busy} onClick={() => { setDraft(undefined); update(DEFAULT_VIEW); }}>Clear all</button>
         </div>
       )}
       {active && count === 0 && (
         <p className="list-empty">No {noun} match.{' '}
           {view.date
-            ? <button className="btn quiet" type="button" onClick={() => update({ date: null })}>Clear the date filter</button>
-            : <button className="btn quiet" type="button" onClick={() => { setDraft(undefined); update(DEFAULT_VIEW); }}>Clear filters</button>}
+            ? <button className="btn quiet" type="button" disabled={busy} onClick={() => update({ date: null })}>Clear the date filter</button>
+            : <button className="btn quiet" type="button" disabled={busy} onClick={() => { setDraft(undefined); update(DEFAULT_VIEW); }}>Clear filters</button>}
         </p>
       )}
     </div>

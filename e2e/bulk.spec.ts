@@ -182,3 +182,42 @@ test('a failed bulk move restores cards and shows a dismissible notice', async (
     await forget(ids);
   }
 });
+
+test('typing during a bulk move keeps its confirmation and saves the search afterward', async ({ page }) => {
+  const ids = await seedJobs('bulk-typing', ['Typingco One', 'Typingco Two']);
+  try {
+    await page.goto(`${server()}/board`);
+    await page.getByLabel('Select Typingco One').check();
+    await expect(page.getByText('1 selected')).toBeVisible();
+
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/board', async (route) => {
+      if (route.request().headers()['next-action']) {
+        held.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.getByLabel('Move selected jobs to').selectOption('interviewing');
+      await held.promise;
+      await page.getByLabel('Search jobs').fill('Typingco');
+      await expect(page.getByLabel('Sort jobs')).toBeDisabled();
+      await page.clock.install();
+      await page.clock.runFor(250);
+      await expect(page).toHaveURL(/\/board$/);
+    } finally {
+      release.resolve();
+    }
+
+    await expect(page.getByText('1 job moved to Interviewing.')).toBeVisible();
+    await page.clock.runFor(250);
+    await expect(page).toHaveURL(/q=Typingco/);
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+    expect(await statuses(ids)).toEqual({ 'bulk-typing-0': 'interviewing', 'bulk-typing-1': 'applied' });
+  } finally {
+    await forget(ids);
+  }
+});

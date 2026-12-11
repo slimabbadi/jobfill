@@ -25,7 +25,7 @@ export function ReplyList({ emails, jobs, timeZone }: {
   jobs: (Jobs[number] & { company: string; title: string; location: string; notes: string })[];
   timeZone: string;
 }) {
-  const { view, update } = useListView('replies-');
+  const { view, update, busy: viewBusy } = useListView('replies-');
   const [chosen, setChosen] = useState<Record<string, Choice>>({});
   const choiceOf = (e: Reply): Choice => chosen[e.id] ?? { jobId: e.jobId ?? '', status: SUGGESTED[e.kind] ?? '' };
   const byId = new Map(jobs.map((job) => [job.id, job]));
@@ -79,7 +79,7 @@ export function ReplyList({ emails, jobs, timeZone }: {
       )}
     >
       <ListControls label="Search replies" placeholder="Search subject, company or role" view={view} update={update}
-        count={visible.length} total={emails.length} noun="replies" dates={['received']} statuses={MAIL_STATUSES}
+        count={visible.length} total={emails.length} noun="replies" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
         companies={listOptions(rows.map((e) => e.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
       <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
         {visible.map((e) => (

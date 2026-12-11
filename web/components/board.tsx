@@ -44,8 +44,8 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
       ? list.filter((j) => !next.ids.includes(j.id))
       : list.map((j) => (next.ids.includes(j.id) ? { ...j, status: next.status as Status } : j)),
   );
-  const [, start] = useTransition();
-  const { view, update } = useListView();
+  const [moving, start] = useTransition();
+  const { view, update, busy: viewBusy } = useListView();
   const [stage, setStage] = useState(1);
   const [over, setOver] = useState<number | null>(null);
   const show = useNotice();
@@ -108,6 +108,7 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
       <div className="content wide board-content" data-selecting={picks.count + mailPicks.count > 0 || undefined} onKeyDown={picks.onKeyDown}>
         <ListControls label="Search jobs" placeholder="Search company, role or place" view={view} update={update}
           count={found.length + fromMail.length} total={shown.length + rejections.length} noun="jobs"
+          busy={moving || viewBusy}
           statuses={STATUSES} dates={['applied', 'activity', 'received']}
           sources={listOptions([...jobs, ...rejections].map((j) => sourceLabel(j.source)))}
           companies={listOptions([...jobs, ...rejections].map((j) => j.company))}

@@ -5,6 +5,7 @@ import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
 import { Highlight } from '@shared-ui/ListControls';
 import { PickBox } from '@/components/bulk';
+import { duringListMutation } from '@/components/use-list-view';
 import { acceptEmailAction, ignoreEmailAction } from '@/lib/actions';
 import type { EmailKind } from '@/lib/db/schema';
 
@@ -62,7 +63,7 @@ export function ReviewEmail({ email, jobs, pick, query }: Props) {
     start(async () => {
       setFailed(false);
       try {
-        await action();
+        await duringListMutation(action);
       } catch {
         setFailed(true);
       }

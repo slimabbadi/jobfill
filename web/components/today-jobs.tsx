@@ -19,7 +19,7 @@ const groups = [
 ];
 
 export function TodayJobs({ jobs, timeZone }: { jobs: Job[]; timeZone: string }) {
-  const { view, update } = useListView('jobs-');
+  const { view, update, busy: viewBusy } = useListView('jobs-');
   const relevant = jobs.filter((job) => groups.some((group) => group.includes(job)));
   const visible = sortItems(filterItems(relevant, view, { timeZone }), view.sort);
   const expanded = hasFilters(view) || !!view.sort;
@@ -70,7 +70,7 @@ export function TodayJobs({ jobs, timeZone }: { jobs: Job[]; timeZone: string })
 
   return (
     <section aria-label="Today’s jobs" className="today-jobs">
-      <ListControls label="Search today’s jobs" placeholder="Search company, role or place" view={view} update={update}
+      <ListControls label="Search today’s jobs" placeholder="Search company, role or place" view={view} update={update} busy={viewBusy}
         count={visible.length} total={relevant.length} noun="jobs" dates={['applied', 'activity']}
         statuses={STATUSES.filter((s) => relevant.some((j) => j.status === s))}
         sources={listOptions(relevant.map((j) => sourceLabel(j.source)))} companies={listOptions(relevant.map((j) => j.company))}

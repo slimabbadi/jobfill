@@ -20,7 +20,7 @@ interface Event {
 }
 
 export function JobTimeline({ timeline, added, timeZone }: { timeline: Event[]; added: string; timeZone: string }) {
-  const { view, update } = useListView('history-');
+  const { view, update, busy: viewBusy } = useListView('history-');
   const rows = timeline.map((event) => ({
     ...event,
     status: event.status ?? undefined,
@@ -34,7 +34,7 @@ export function JobTimeline({ timeline, added, timeZone }: { timeline: Event[]; 
         {visible.filter((event) => event.email).length > 1 && <ExpandEmails target="timeline" />}
       </div>
       {timeline.length > 0 && (
-        <ListControls label="Search job history" placeholder="Search email or status" view={view} update={update}
+        <ListControls label="Search job history" placeholder="Search email or status" view={view} update={update} busy={viewBusy}
           count={visible.length} total={timeline.length} noun="events" dates={['activity', 'received']}
           sources={['Email', 'Status change']} statuses={STATUSES.filter((s) => rows.some((event) => event.status === s))}
           sorts={['activity-oldest']} defaultSort="Newest first" />

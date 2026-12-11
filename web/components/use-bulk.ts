@@ -4,6 +4,7 @@ import { useTransition } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
 import type { Selection } from '@shared-ui/useSelection';
+import { duringListMutation } from '@/components/use-list-view';
 import { useNotice } from '@/components/notice';
 import type { AddedFound, FoundGroup, MovedJob, Waiting } from '@/lib/bulk';
 import {
@@ -20,7 +21,7 @@ export function useBulkTask() {
   const run = (task: () => Promise<void>) =>
     start(async () => {
       try {
-        await task();
+        await duringListMutation(task);
       } catch {
         show('That didn’t save. Check your connection and try again.', undefined, { failed: true });
       }
