@@ -194,6 +194,10 @@ describe('classify', () => {
     ['Email address', 'email'],
     ['Street address', 'address1'],
     ['Will you require visa sponsorship?', 'needsSponsorship'],
+    // Sponsorship questions that mention a work permit must not be answered as work authorisation.
+    ['Do you require sponsorship for a work permit?', 'needsSponsorship'],
+    ['Benötigen Sie für die Arbeitserlaubnis ein Visum?', 'needsSponsorship'],
+    ['Do you have the legal right to work in the UK without sponsorship?', 'workAuthorized'],
     ['Are you authorized to work in Canada?', 'workAuthorized'],
     ['Desired salary', 'salary'],
     ['Graduation year', 'gradYear'],

@@ -170,11 +170,12 @@ const RULES: Rule[] = [
     key: 'englishLevel',
     test: /englisch ?(sprach)?(kenntnis|niveau)|sprachkenntnisse englisch|englisch sprachkenntnis|english (language )?(level|skills|proficiency|knowledge)|level of english|speak english|^englisch$|^english$/,
   },
+  // Asked whether you need sponsorship, unless it asks about the right to work *without* it.
+  { key: 'needsSponsorship', test: /sponsor|\bvisa\b|\bvisum\b/, not: /without ([a-z]+ ){0,2}(sponsor|visa)|ohne ([a-z]+ ){0,2}(visum|sponsor)/ },
   {
     key: 'workAuthorized',
     test: /authori[sz]ed to work|work authori[sz]ation|legally (eligible|permitted|able|allowed) to work|eligib(le|ility) to work|right to work|work permit|permitted to work|arbeitserlaubnis|arbeitsgenehmigung|aufenthaltstitel|arbeitsberechtigung|berechtigt.* zu arbeiten/,
   },
-  { key: 'needsSponsorship', test: /sponsor|\bvisa\b|\bvisum\b/ },
   { key: 'willingToRelocate', test: /relocat|umzug|umzieh|umzuzieh|umsiedl/ },
   {
     key: 'salary',
