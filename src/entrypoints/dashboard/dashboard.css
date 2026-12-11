@@ -190,21 +190,7 @@
   margin-top: 16px;
 }
 
-.toolbar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.toolbar input[type='search'] {
-  flex: 1 1 260px;
-  max-width: 420px;
-}
-
-.toolbar .btn.primary {
-  margin-left: auto;
-}
+.list-toolbar .btn.primary { margin-inline-start: auto; }
 
 .segmented {
   display: inline-flex;
@@ -348,6 +334,7 @@
 /* List */
 
 .table-wrap {
+  position: relative;
   overflow-x: auto;
   background: var(--bg-raised);
   border: 1px solid var(--line);

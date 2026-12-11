@@ -1,12 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Fold, SelectionBar } from '@/components/bulk';
 import { ReviewEmail, SUGGESTED } from '@/components/review-email';
 import type { Choice } from '@/components/review-email';
 import type { AcceptedReply } from '@/lib/bulk';
 import { plural, useBulkTask, useIgnore } from '@/components/use-bulk';
 import { bulkAcceptRepliesAction, bulkUndoAcceptedRepliesAction } from '@/lib/bulk-actions';
+import { MAIL_SORTS, MAIL_STATUSES, filterItems, sortItems } from '@shared/list-view';
+import { ListControls, listOptions } from '@shared-ui/ListControls';
+import { useListView } from '@/components/use-list-view';
 import { useSelection } from '@shared-ui/useSelection';
 
 type Reply = Parameters<typeof ReviewEmail>[0]['email'];
@@ -17,12 +20,26 @@ type Jobs = Parameters<typeof ReviewEmail>[0]['jobs'];
  * status shown on its own card, so it is the owner's confirmation, never a guess. A reply with no job
  * chosen, or one word matching reads differently, is left for a look of its own.
  */
-export function ReplyList({ emails, jobs }: { emails: Reply[]; jobs: Jobs }) {
-  const order = useMemo(() => emails.map((e) => e.id), [emails]);
-  const picks = useSelection('replies', order);
+export function ReplyList({ emails, jobs, timeZone }: {
+  emails: Reply[];
+  jobs: (Jobs[number] & { company: string; title: string; location: string; notes: string })[];
+  timeZone: string;
+}) {
+  const { view, update, busy: viewBusy } = useListView('replies-');
   const [chosen, setChosen] = useState<Record<string, Choice>>({});
   const choiceOf = (e: Reply): Choice => chosen[e.id] ?? { jobId: e.jobId ?? '', status: SUGGESTED[e.kind] ?? '' };
-  const picked = emails.filter((e) => picks.has(e.id));
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  const rows = emails.map((email) => {
+    const job = byId.get(choiceOf(email).jobId);
+    return {
+      ...email, company: job?.company || email.company, title: job?.title || email.title,
+      location: job?.location, notes: job?.notes, text: [email.from, email.excerpt],
+      status: SUGGESTED[email.kind], disputed: !!email.contradicts,
+    };
+  });
+  const visible = sortItems(filterItems(rows, view, { timeZone, dateField: 'received' }), view.sort);
+  const picks = useSelection('replies', visible.map((e) => e.id));
+  const picked = visible.filter((e) => picks.has(e.id));
   const ready = picked.filter((e) => choiceOf(e).jobId && !e.contradicts);
   const left = picked.length - ready.length;
 
@@ -46,14 +63,14 @@ export function ReplyList({ emails, jobs }: { emails: Reply[]; jobs: Jobs }) {
     );
   });
 
-  const everyone = picks.count === emails.length;
+  const everyone = picks.count === visible.length;
   return (
     <Fold
       scope="today"
       id="replies"
       title="Replies to check"
-      count={emails.length}
-      tools={emails.length > 1 && (
+      count={visible.length}
+      tools={visible.length > 1 && (
         <span className="group-tools">
           <button type="button" className="btn quiet" onClick={everyone ? picks.clear : picks.selectAll}>
             {everyone ? 'Select none' : 'Select all'}
@@ -61,14 +78,19 @@ export function ReplyList({ emails, jobs }: { emails: Reply[]; jobs: Jobs }) {
         </span>
       )}
     >
+      <ListControls label="Search replies" placeholder="Search subject, company or role" view={view} update={update}
+        count={visible.length} total={emails.length} noun="replies" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
+        companies={listOptions(rows.map((e) => e.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
       <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
-        {emails.map((e) => (
+        {visible.map((e) => (
           <ReviewEmail
             key={e.id}
             email={e}
             jobs={jobs}
+            query={view.query}
             pick={{
               selected: picks.has(e.id),
+              choice: choiceOf(e),
               onPick: (range) => picks.toggle(e.id, range),
               onChoice: (choice) => setChosen((now) => ({ ...now, [e.id]: choice })),
             }}
@@ -79,7 +101,7 @@ export function ReplyList({ emails, jobs }: { emails: Reply[]; jobs: Jobs }) {
         <SelectionBar
           label="Selected replies"
           count={picks.count}
-          total={emails.length}
+          total={visible.length}
           note={left ? `${plural(left, 'reply', 'replies')} won’t be accepted: no job chosen, or flagged. Check those one by one.` : undefined}
           onSelectAll={picks.selectAll}
           onClear={picks.clear}

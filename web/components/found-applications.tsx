@@ -1,11 +1,14 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
 import { Fold, PickBox, SelectionBar } from '@/components/bulk';
 import { plural, useAddFound, useIgnore } from '@/components/use-bulk';
 import { addFoundAction, ignoreFoundAction } from '@/lib/actions';
+import { MAIL_SORTS, MAIL_STATUSES, filterItems, sortItems } from '@shared/list-view';
+import { Highlight, ListControls, listOptions } from '@shared-ui/ListControls';
+import { useListView } from '@/components/use-list-view';
 import { useSelection } from '@shared-ui/useSelection';
 
 const STAGE: Partial<Record<Status, string>> = {
@@ -22,6 +25,8 @@ export interface FoundItem {
   status: Status;
   ids: string[];
   subject: string;
+  text: string[];
+  receivedAt: number;
   /** Word matching read one of its emails differently from the model. */
   disputed: boolean;
   /** How long ago the last email came, already worded. */
@@ -32,31 +37,33 @@ export interface FoundItem {
  * Applications seen in the mail that aren't on the board. Check the name, then add or ignore, one by
  * one or together. Adding together uses the company and role as they are in each card now.
  */
-export function FoundApplications({ found }: { found: FoundItem[] }) {
-  const order = useMemo(() => found.map((f) => f.key), [found]);
-  const picks = useSelection('found', order);
+export function FoundApplications({ found, timeZone }: { found: FoundItem[]; timeZone: string }) {
+  const { view, update, busy: viewBusy } = useListView('found-');
   // The company and role as they are in each card now, so a name the owner fixed is the name that is added.
   const [edits, setEdits] = useState<Record<string, { company?: string; role?: string }>>({});
   const nameOf = (f: FoundItem) => (edits[f.key]?.company ?? f.company).trim();
   const roleOf = (f: FoundItem) => (edits[f.key]?.role ?? f.role).trim();
   const edit = (key: string, change: { company?: string; role?: string }) => setEdits((now) => ({ ...now, [key]: { ...now[key], ...change } }));
 
-  const picked = found.filter((f) => picks.has(f.key));
+  const rows = found.map((f) => ({ ...f, title: f.role }));
+  const visible = sortItems(filterItems(rows, view, { timeZone, dateField: 'received' }), view.sort);
+  const picks = useSelection('found', visible.map((f) => f.key));
+  const picked = visible.filter((f) => picks.has(f.key));
   const ready = picked.filter((f) => nameOf(f) && !f.disputed);
   const left = picked.length - ready.length;
   const adding = useAddFound(picks.clear);
   const ignoring = useIgnore('found', (n) => plural(n, 'application'), picks.clear);
   const busy = adding.busy || ignoring.busy;
 
-  const everyone = picks.count === found.length;
+  const everyone = picks.count === visible.length;
   return (
     <Fold
       scope="today"
       id="found"
       title="Found in your email"
-      count={found.length}
+      count={visible.length}
       hint="Applications your inbox knows about that aren’t on the board yet. Check the company, then add them."
-      tools={found.length > 1 && (
+      tools={visible.length > 1 && (
         <span className="group-tools">
           <button type="button" className="btn quiet" onClick={everyone ? picks.clear : picks.selectAll}>
             {everyone ? 'Select none' : 'Select all'}
@@ -64,8 +71,11 @@ export function FoundApplications({ found }: { found: FoundItem[] }) {
         </span>
       )}
     >
+      <ListControls label="Search found applications" placeholder="Search subject, company or role" view={view} update={update}
+        count={visible.length} total={found.length} noun="applications" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
+        companies={listOptions(rows.map((f) => f.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
       <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
-        {found.map((app) => {
+        {visible.map((app) => {
           const emails = app.ids.length;
           return (
             <form
@@ -84,7 +94,7 @@ export function FoundApplications({ found }: { found: FoundItem[] }) {
                   {emails} {emails === 1 ? 'email' : 'emails'}, last {app.last}
                 </span>
               </header>
-              <p className="subject">{app.subject || 'No subject'}</p>
+              <p className="subject"><Highlight text={app.subject || 'No subject'} query={view.query} /></p>
               {app.disputed && (
                 <p className="flag">Word matching reads one of these emails differently. Check before adding.</p>
               )}
@@ -110,7 +120,7 @@ export function FoundApplications({ found }: { found: FoundItem[] }) {
         <SelectionBar
           label="Selected applications"
           count={picks.count}
-          total={found.length}
+          total={visible.length}
           note={left ? `${plural(left, 'application')} won’t be added: no company name, or flagged. Check those one by one.` : undefined}
           onSelectAll={picks.selectAll}
           onClear={picks.clear}

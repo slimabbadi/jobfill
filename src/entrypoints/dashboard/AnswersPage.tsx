@@ -2,15 +2,15 @@ import { useState } from 'react';
 import type { SavedAnswer } from '@/lib/types';
 import { id, saveAnswers } from '@/lib/store';
 import { shortDate } from '@/lib/dates';
-import { norm } from '@/lib/text';
+import { filterItems, sortItems } from '@/lib/list-view';
+import { ListControls, listOptions } from '@/ui/ListControls';
+import { useListView } from './useListView';
 
 export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
-  const [query, setQuery] = useState('');
+  const { view, update, failed } = useListView('answers');
   const [adding, setAdding] = useState(false);
-  const q = norm(query);
-  const shown = answers
-    .filter((a) => !q || norm(`${a.question} ${a.answer}`).includes(q))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const rows = answers.map((answer) => ({ ...answer, title: answer.question, notes: answer.answer, company: answer.learnedFrom }));
+  const shown = sortItems(filterItems(rows, view, { dateField: 'activity' }), view.sort || 'activity');
 
   const save = (next: SavedAnswer[]) => saveAnswers(next);
   const edit = (answerId: string, patch: Partial<SavedAnswer>) =>
@@ -29,18 +29,15 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
         </div>
       </header>
 
-      <div className="toolbar">
-        <input
-          type="search"
-          placeholder="Search questions and answers"
-          aria-label="Search saved answers"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      <ListControls label="Search saved answers" placeholder="Search questions and answers" view={view} update={update}
+        count={shown.length} total={answers.length} noun="answers" dates={['activity']}
+        companies={listOptions(rows.map((answer) => answer.learnedFrom))}
+        sorts={['activity-oldest', 'title', 'company']} defaultSort="Recently updated">
         <button className="btn primary" type="button" onClick={() => setAdding(true)}>
           Add answer
         </button>
-      </div>
+      </ListControls>
+      {failed && <p className="problem" role="status">Couldn’t save your list settings in this browser.</p>}
 
       {adding && (
         <AnswerEditor

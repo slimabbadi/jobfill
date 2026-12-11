@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
 import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
@@ -15,7 +15,7 @@ import { gmailMessage, readGmail } from '@/lib/gmail';
 import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
-import { addJob, backupJobs, deleteJob, getJob, importJobs, jobInput, listJobs, setStatus } from '@/lib/jobs';
+import { addJob, backupJobs, deleteJob, getJob, importJobs, jobCard, jobInput, listJobCards, listJobs, setStatus } from '@/lib/jobs';
 import { mutateJob, pullChanges } from '@/lib/sync-jobs';
 import type { Application } from '@shared/types';
 
@@ -43,6 +43,25 @@ const rejection = {
 };
 
 describe('jobs', () => {
+  it('loads one narrow job-list query with only linked reply metadata', async () => {
+    const id = await add('Acme');
+    const otherId = await add('Other');
+    const receivedAt = new Date('2027-01-01T08:00:00Z');
+    await db.insert(schema.emails).values([
+      { id: 'pending', jobId: id, subject: 'Offer', state: 'pending', kind: 'offer', wordsKind: 'interview', receivedAt, from: '', excerpt: 'private excerpt', phrase: '' },
+      { id: 'ignored', jobId: id, subject: 'Ignored', state: 'ignored', kind: 'received', receivedAt, from: '', excerpt: '', phrase: '' },
+    ]);
+    queries.length = 0;
+
+    const cards = (await listJobCards(db)).map(jobCard);
+    expect(cards.find((job) => job.id === id)).toMatchObject({
+      text: ['Offer'], hasReplies: true, disputed: true, receivedAt: receivedAt.getTime(),
+    });
+    expect(cards.find((job) => job.id === otherId)).toMatchObject({ text: [], hasReplies: false, disputed: false });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toMatch(/"(excerpt|revision|url_key)"/);
+  });
+
   it('does not add the same posting twice', async () => {
     const first = await addJob(db, { ...blank, company: 'A', url: 'https://x.io/jobs/1' }, 'saved');
     const second = await addJob(db, { ...blank, company: 'B', url: 'https://www.x.io/jobs/1/apply' }, 'saved');
@@ -219,7 +238,9 @@ describe('judging emails with a model', () => {
     await add('Acme');
     const plain = { ...rejection, text: 'Thanks for your time. We went with someone else.' };
     expect(await fileEmail(db, plain, model({ reason: 'Went with someone else.' }))).toBe('needs_review');
-    expect((await pendingEmails(db))[0]).toMatchObject({ kind: 'rejected', judgedBy: 'test-model', confidence: 0.9 });
+    expect(await db.select().from(schema.emails).where(eq(schema.emails.id, rejection.id))).toMatchObject([
+      { state: 'pending', kind: 'rejected', judgedBy: 'test-model', confidence: 0.9 },
+    ]);
   });
 
   it('only asks the model about emails that name a company on the list', async () => {
@@ -263,7 +284,7 @@ describe('judging emails with a model', () => {
     await fileEmail(db, rejection);
     const [result] = await rejudgePending(db, model({ kind: 'interview', confidence: 0.8 }));
     expect(result).toMatchObject({ before: 'rejected', verdict: 'interview', wordsKind: 'rejected' });
-    const [email] = await pendingEmails(db);
+    const [email] = await db.select().from(schema.emails).where(eq(schema.emails.id, rejection.id));
     expect(email).toMatchObject({ kind: 'interview', judgedBy: 'test-model', confidence: 0.8, state: 'pending' });
     expect(contradicts(email)).toBe(true);
   });
@@ -271,7 +292,9 @@ describe('judging emails with a model', () => {
   it('uses word matching when the model cannot be reached', async () => {
     await add('Acme');
     expect(await fileEmail(db, rejection, model(new Error('offline')))).toBe('needs_review');
-    expect((await pendingEmails(db))[0]).toMatchObject({ kind: 'rejected', judgedBy: '', phrase: 'für andere * entschieden' });
+    expect(await db.select().from(schema.emails).where(eq(schema.emails.id, rejection.id))).toMatchObject([
+      { state: 'pending', kind: 'rejected', judgedBy: '', phrase: 'für andere * entschieden' },
+    ]);
   });
 
   it('offers a model only when its key is set', () => {

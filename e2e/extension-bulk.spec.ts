@@ -63,3 +63,31 @@ test('jobs deleted together in the extension are deleted on the server, and undo
   await expect(dashboard.getByText('Brought back 2 jobs.')).toBeVisible();
   await expect.poll(() => serverStatuses(server, token, companies)).toEqual({ 'Bulk Delete One': 'applied', 'Bulk Delete Two': 'applied' });
 });
+
+test('saved extension filters and sorting survive reload and select only matching applications', async ({ context, extensionId }) => {
+  const dashboard = await context.newPage();
+  await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html`);
+  await dashboard.getByRole('link', { name: 'Applications' }).click();
+  await dashboard.getByRole('button', { name: 'List' }).click();
+  for (const company of ['Viewco Zebra', 'Viewco Alpha', 'Unrelated']) await addJob(dashboard, company);
+
+  await dashboard.getByLabel('Search applications').fill('Viewco');
+  await expect(dashboard.getByText('2 of 3 applications')).toBeVisible();
+  await dashboard.getByRole('button', { name: 'Filters', exact: true }).click();
+  await dashboard.getByRole('checkbox', { name: 'Applied', exact: true }).check();
+  await dashboard.getByLabel('Date range').selectOption('7d');
+  await dashboard.getByLabel('Sort applications').selectOption('company');
+  await expect(dashboard.getByRole('button', { name: 'Remove Sort: Company A–Z' })).toBeVisible();
+
+  await dashboard.reload();
+  await expect(dashboard.getByLabel('Search applications')).toHaveValue('Viewco');
+  await expect(dashboard.getByLabel('Sort applications')).toHaveValue('company');
+  await expect(dashboard.getByRole('button', { name: 'Remove Applied date: Last 7 days' })).toBeVisible();
+  await expect(dashboard.getByLabel('Select Unrelated')).toHaveCount(0);
+  await expect(dashboard.getByRole('row').nth(1)).toContainText('Viewco Alpha');
+  await dashboard.getByLabel('Select all shown jobs').check();
+  await expect(dashboard.getByText('2 selected')).toBeVisible();
+  await dashboard.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(dashboard.getByLabel('Select Unrelated')).not.toBeChecked();
+  await expect(dashboard.getByText('2 selected')).toBeVisible();
+});

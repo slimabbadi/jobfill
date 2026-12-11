@@ -7,7 +7,9 @@ import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { updateApplication } from '@/lib/store';
 import { isUnreachable, serverLink } from '@/lib/sync-client';
 import type { SyncStatus } from '@/lib/sync-client';
-import { norm } from '@/lib/text';
+import { JOB_SORTS, filterItems, sortItems, sourceLabel } from '@/lib/list-view';
+import { Highlight, ListControls, listOptions } from '@/ui/ListControls';
+import { useListView } from './useListView';
 import { PickBox } from '@/ui/Bulk';
 import { statusColor } from '@/ui/status';
 import { useSelection } from '@/ui/useSelection';
@@ -17,11 +19,6 @@ import { AppDrawer } from './AppDrawer';
 import { ApplicationsBulk } from './ApplicationsBulk';
 
 type View = 'board' | 'list';
-
-function matches(a: Application, q: string): boolean {
-  if (!q) return true;
-  return norm(`${a.company} ${a.title} ${a.location} ${a.source} ${a.notes}`).includes(q);
-}
 
 const sortKey = (a: Application) => a.appliedAt ?? a.updatedAt;
 
@@ -50,7 +47,7 @@ function ServerJobs({ sync }: { sync: SyncStatus }) {
 
 export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatus }) {
   const { applications, settings } = data;
-  const [query, setQuery] = useState('');
+  const { view: filters, update, failed } = useListView('applications');
   const [view, setView] = useState<View>(() => (localStorage.getItem('jobfill:view') as View) || 'board');
   const [openId, setOpenId] = useState<string | 'new' | null>(null);
 
@@ -58,12 +55,16 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   const today = sentSince(applications, startOfDay());
 
   const visible = useMemo(() => {
-    const q = norm(query);
-    return applications.filter((a) => matches(a, q)).sort((a, b) => sortKey(b) - sortKey(a));
-  }, [applications, query]);
+    const rows = filterItems(applications, filters);
+    return filters.sort ? sortItems(rows, filters.sort) : rows.sort((a, b) => sortKey(b) - sortKey(a));
+  }, [applications, filters]);
 
-  // Only the list has checkboxes, and only the jobs the search shows can be picked.
-  const listed = useMemo(() => (view === 'list' ? visible.map((a) => a.id) : []), [view, visible]);
+  const serverOn = !!sync && !!serverLink(sync, '/board');
+  const unreachable = !!sync && isUnreachable(sync);
+  const [picked, setPicked] = useState<boolean>();
+  const expanded = picked ?? unreachable;
+  const listed = useMemo(() => view === 'list' && (!serverOn || expanded) ? visible.map((a) => a.id) : [],
+    [view, visible, serverOn, expanded]);
   const picks = useSelection('applications', listed);
 
   const switchView = (v: View) => {
@@ -73,22 +74,13 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
 
   const open = openId === 'new' ? null : applications.find((a) => a.id === openId);
 
-  const serverOn = !!sync && !!serverLink(sync, '/board');
-  // Collapsed while sync is on, unless the server can't be reached. A choice made by the reader wins.
-  const unreachable = !!sync && isUnreachable(sync);
-  const [picked, setPicked] = useState<boolean>();
-  const expanded = picked ?? unreachable;
-
   const list = (
     <>
-      <div className="toolbar">
-        <input
-          type="search"
-          placeholder="Search company, role, notes"
-          aria-label="Search applications"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      <ListControls label="Search applications" placeholder="Search company, role, notes" view={filters} update={update}
+        count={visible.length} total={applications.length} noun="applications" dates={['applied', 'activity']}
+        statuses={STATUSES} sources={listOptions(applications.map((a) => sourceLabel(a.source)))}
+        companies={listOptions(applications.map((a) => a.company))} sorts={JOB_SORTS}
+        defaultSort="Recent applications" flags={['unnamed']}>
         <div className="segmented" role="group" aria-label="View">
           {(['board', 'list'] as const).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => switchView(v)}>
@@ -99,7 +91,8 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
         <button className={serverOn ? 'btn' : 'btn primary'} type="button" onClick={() => setOpenId('new')}>
           Add job
         </button>
-      </div>
+      </ListControls>
+      {failed && <p className="problem" role="status">Couldn’t save your list settings in this browser.</p>}
 
       {applications.length === 0 ? (
         <div className="empty">
@@ -112,10 +105,10 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
             Add a job by link
           </button>
         </div>
-      ) : view === 'board' ? (
-        <Board apps={visible} onOpen={setOpenId} />
+      ) : visible.length === 0 ? null : view === 'board' ? (
+        <Board query={filters.query} apps={visible} onOpen={setOpenId} />
       ) : (
-        <List apps={visible} onOpen={setOpenId} picks={picks} />
+        <List query={filters.query} apps={visible} onOpen={setOpenId} picks={picks} />
       )}
       <ApplicationsBulk apps={applications} picks={picks} total={listed.length} />
     </>
@@ -177,7 +170,7 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   );
 }
 
-function Board({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => void }) {
+function Board({ apps, onOpen, query }: { query: string; apps: Application[]; onOpen: (id: string) => void }) {
   const [over, setOver] = useState<Status | null>(null);
   return (
     <div className="board">
@@ -215,8 +208,8 @@ function Board({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => 
                     onDragStart={(e) => e.dataTransfer.setData('text/plain', a.id)}
                     onClick={() => onOpen(a.id)}
                   >
-                    <span className="card-company">{a.company || 'Unknown company'}</span>
-                    <span className="card-title">{a.title || 'Untitled role'}</span>
+                    <span className="card-company"><Highlight text={a.company || 'Unknown company'} query={query} /></span>
+                    <span className="card-title"><Highlight text={a.title || 'Untitled role'} query={query} /></span>
                     <span className="card-meta">
                       {relativeDay(a.appliedAt ?? a.createdAt)}
                       {a.source ? `, ${a.source}` : ''}
@@ -232,7 +225,7 @@ function Board({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => 
   );
 }
 
-function List({ apps, onOpen, picks }: { apps: Application[]; onOpen: (id: string) => void; picks: Selection }) {
+function List({ apps, onOpen, picks, query }: { query: string; apps: Application[]; onOpen: (id: string) => void; picks: Selection }) {
   const all = apps.length > 0 && picks.count === apps.length;
   return (
     <div className="table-wrap" onKeyDown={picks.onKeyDown}>
@@ -260,10 +253,10 @@ function List({ apps, onOpen, picks }: { apps: Application[]; onOpen: (id: strin
               </td>
               <td>
                 <button type="button" className="linklike" onClick={() => onOpen(a.id)}>
-                  {a.company || 'Unknown company'}
+                  <Highlight text={a.company || 'Unknown company'} query={query} />
                 </button>
               </td>
-              <td>{a.title}</td>
+              <td><Highlight text={a.title} query={query} /></td>
               <td>
                 <span className="status-select" style={{ '--s': statusColor(a.status) } as CSSProperties}>
                   <select
