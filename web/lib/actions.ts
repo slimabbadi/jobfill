@@ -9,7 +9,7 @@ import { STATUSES } from '@shared/types';
 import { getAuth, requireOwner } from './auth';
 import { db } from './db';
 import { createDeviceToken, revokeDeviceToken } from './device-tokens';
-import { acceptEmail, addFound, ignoreFound, ignoreEmail, rematchCached } from './emails';
+import { acceptEmail, addFound, foundEmailEvidence, ignoreFound, ignoreEmail, rematchCached } from './emails';
 import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-account';
 import { JUDGES } from './db/schema';
 import { availableJudges, chooseJudge, currentJudge } from './judge';
@@ -120,6 +120,12 @@ export async function syncGmailAction(): Promise<void> {
 }
 
 const foundIds = (form: FormData) => z.array(id).min(1).max(500).parse(form.getAll('id'));
+
+/** The emails behind one found application card, loaded only when the owner opens it. */
+export async function loadFoundEvidenceAction(ids: string[]) {
+  await requireOwner();
+  return foundEmailEvidence(db, z.array(id).min(1).max(500).parse(ids));
+}
 
 /** Adds an application found in the mail to the board. */
 export async function addFoundAction(form: FormData): Promise<void> {

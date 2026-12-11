@@ -42,8 +42,11 @@ changes until you confirm.
 
 Replies about companies that aren't on the board yet, such as a receipt or a rejection, appear on
 Today under **Found in your email**, grouped by company with a guessed name and role
-([lib/guess.ts](lib/guess.ts)). Check the name and click **Add to board**: the job is added at the
-stage its latest email shows, dated from the first one.
+([lib/guess.ts](lib/guess.ts)). Check the name and click **Add as applied** (or **Add as rejected**):
+the job is added at the stage its latest email shows, dated from the first one. **Review emails**
+opens every message in the card in place, newest first, marks the one that sets the stage, and flags
+any message word matching reads differently. Each message links to Gmail in a new tab. If Gmail
+doesn’t open the message directly, **Search Gmail** looks it up by subject and sender when available.
 
 ### Working through a pile
 

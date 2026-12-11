@@ -6,7 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
 import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
-import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
+import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, foundEmailEvidence, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
 import { guessCompany, guessRole } from '@/lib/guess';
 import { saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
@@ -317,9 +317,9 @@ describe('syncing Gmail', () => {
   const later = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
   const quick = { pause: async () => {} };
 
-  const message = (id: string, from = 'Jobs <jobs@acme.de>', text = rejection.text, subject = 'Ihre Bewerbung') => ({
+  const message = (id: string, from = 'Jobs <jobs@acme.de>', text = rejection.text, subject = 'Ihre Bewerbung', at = start) => ({
     id,
-    internalDate: String(start.getTime()),
+    internalDate: String(at.getTime()),
     payload: {
       mimeType: 'text/plain',
       headers: [{ name: 'From', value: from }, { name: 'Subject', value: subject }],
@@ -332,8 +332,10 @@ describe('syncing Gmail', () => {
     const queries: string[] = [];
     const downloads: string[] = [];
     const texts: Record<string, { text: string; subject?: string }> = {};
+    const received: Record<string, Date> = {};
     let failOn = '';
     let historyGone = false;
+    let arrived = 0;
     const added: { id: string; labelIds: string[] }[] = [];
     const client: GmailClient = {
       async list(query) {
@@ -343,7 +345,7 @@ describe('syncing Gmail', () => {
       async get(id) {
         if (id === failOn) throw new GmailProblem('slow down', 15 * 60_000);
         downloads.push(id);
-        return message(id, undefined, texts[id]?.text, texts[id]?.subject);
+        return message(id, undefined, texts[id]?.text, texts[id]?.subject, received[id]);
       },
       async historyId() {
         return String(added.length);
@@ -361,6 +363,8 @@ describe('syncing Gmail', () => {
       forgetHistory: () => (historyGone = true),
       arrive: (id: string, text = rejection.text, labelIds = ['INBOX'], subject?: string) => {
         texts[id] = { text, subject };
+        // Each new message arrives a moment after the one before, as mail does.
+        received[id] = new Date(start.getTime() + ++arrived);
         added.push({ id, labelIds });
       },
     };
@@ -566,6 +570,71 @@ describe('syncing Gmail', () => {
     expect(await foundApplications(db)).toMatchObject([{ company: 'Example', ids: ['found-example'] }]);
     expect(queries).toHaveLength(1);
     expect(queries[0]).not.toMatch(/\b(excerpt|reason|judged_by)\b/);
+  });
+
+  it('shows a found card’s emails newest first, the newer email setting the stage and the older one flagged', async () => {
+    const at = (day: string) => new Date(`${day}T09:00:00Z`);
+    await db.insert(schema.emails).values([
+      {
+        id: 'older', from: 'Careers <jobs@initech.example>', subject: 'Your application', excerpt: 'We received your application.',
+        receivedAt: at('2026-11-01'), kind: 'received', wordsKind: 'rejected', phrase: 'für andere * entschieden',
+        company: 'Initech', role: 'Developer', state: 'found',
+      },
+      {
+        id: 'newer', from: 'Careers <jobs@initech.example>', subject: 'Initech | Your application', excerpt: 'Unfortunately we are not moving forward.',
+        receivedAt: at('2026-11-20'), kind: 'rejected', wordsKind: 'rejected', phrase: 'not moving forward',
+        company: 'Initech', role: 'Developer', state: 'found',
+      },
+      // Decided in another tab: it must not show up as stale evidence.
+      {
+        id: 'filed', from: '', subject: 'Gone', excerpt: '', receivedAt: at('2026-11-25'), kind: 'rejected', wordsKind: null, phrase: '',
+        company: 'Initech', state: 'accepted',
+      },
+    ]);
+    queries.length = 0;
+    const [found] = await foundApplications(db);
+    expect(found).toMatchObject({ company: 'Initech', status: 'rejected', disputed: true, ids: ['older', 'newer'] });
+    expect(queries).toHaveLength(1);
+
+    queries.length = 0;
+    const evidence = await foundEmailEvidence(db, [...found.ids, 'filed']);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).not.toMatch(/\b(reason|judged_by|confidence|job_id)\b/);
+    expect(evidence.deciding).toBe('newer');
+    expect(evidence.messages.map((email) => email.id)).toEqual(['newer', 'older']);
+    expect(evidence.messages[0]).toMatchObject({ kind: 'rejected', when: '20 Nov 2026', partial: false });
+    expect(evidence.messages[1]).toMatchObject({ kind: 'received', wordsKind: 'rejected', phrase: 'für andere * entschieden' });
+    expect(contradicts(evidence.messages[1])).toBe(true);
+
+    // The Add mutation takes the same newest email as the deciding one.
+    const jobId = await addFound(db, found.ids, 'Initech', 'Developer');
+    expect((await getJob(db, jobId!))!.job.status).toBe('rejected');
+  });
+
+  it('lets the same email decide a found card when two arrive at once', async () => {
+    const receivedAt = new Date('2026-11-10T09:00:00Z');
+    const base = { from: 'jobs@tieco.example', excerpt: '', receivedAt, phrase: '', company: 'Tieco', role: '' };
+    await db.insert(schema.emails).values([
+      { ...base, id: 'a', subject: 'Thanks', kind: 'received', state: 'found' },
+      { ...base, id: 'b', subject: 'No', kind: 'rejected', state: 'found' },
+    ]);
+    const [found] = await foundApplications(db);
+    expect(found).toMatchObject({ status: 'rejected', ids: ['a', 'b'] });
+    expect((await foundEmailEvidence(db, found.ids)).deciding).toBe('b');
+
+    const jobId = await addFound(db, found.ids, 'Tieco', 'Developer');
+    expect((await getJob(db, jobId!))!.job.status).toBe('rejected');
+  });
+
+  it('returns a found email without an excerpt, and marks a capped one', async () => {
+    const receivedAt = new Date('2026-11-10T09:00:00Z');
+    await db.insert(schema.emails).values([
+      { id: 'blank', from: '', subject: 'No body', excerpt: '', receivedAt, kind: 'interview', phrase: '', company: 'Blankco', state: 'found' },
+      { id: 'long', from: 'Jobs', subject: 'Long', excerpt: 'x'.repeat(600), receivedAt, kind: 'received', phrase: '', company: 'Blankco', state: 'found' },
+    ]);
+    const { messages } = await foundEmailEvidence(db, ['blank', 'long']);
+    expect(messages.find((email) => email.id === 'blank')).toMatchObject({ excerpt: '', partial: false });
+    expect(messages.find((email) => email.id === 'long')!.partial).toBe(true);
   });
 
   it('waits when Gmail asks to slow down, and keeps the queue', async () => {

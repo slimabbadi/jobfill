@@ -183,6 +183,12 @@ export async function getAccount(db: Db) {
   return account ?? null;
 }
 
+/** The connected Gmail address, without selecting the refresh token. Empty when Gmail isn't connected. */
+export async function connectedMailbox(db: Db): Promise<string> {
+  const [account] = await db.select({ email: gmailAccount.email }).from(gmailAccount).limit(1);
+  return account?.email ?? '';
+}
+
 /** Removes the connection and the cached emails. Emails already filed under jobs stay. */
 export async function forgetAccount(db: Db): Promise<string | null> {
   const account = await getAccount(db);

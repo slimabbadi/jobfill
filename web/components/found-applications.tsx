@@ -1,12 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
 import { Fold, PickBox, SelectionBar } from '@/components/bulk';
 import { ShowMore, useListExpansion } from '@/components/list-expansion';
 import { plural, useAddFound, useIgnore } from '@/components/use-bulk';
-import { addFoundAction, ignoreFoundAction } from '@/lib/actions';
+import { addFoundAction, ignoreFoundAction, loadFoundEvidenceAction } from '@/lib/actions';
+import { READS_AS } from '@/lib/email-kinds';
+import type { FoundEmail } from '@/lib/emails';
+import { gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 import { MAIL_SORTS, MAIL_STATUSES, filterItems, sortItems } from '@shared/list-view';
 import { Highlight, ListControls, listOptions } from '@shared-ui/ListControls';
 import { useListView } from '@/components/use-list-view';
@@ -17,6 +20,14 @@ const STAGE: Partial<Record<Status, string>> = {
   interviewing: 'Interviewing',
   offer: 'Offer',
   rejected: 'Rejected',
+};
+
+/** The dot colour a reading gets. An email with no clear meaning stays neutral. */
+const KIND_STATUS: Partial<Record<FoundEmail['kind'], Status>> = {
+  received: 'applied',
+  interview: 'interviewing',
+  offer: 'offer',
+  rejected: 'rejected',
 };
 
 export interface FoundItem {
@@ -35,10 +46,128 @@ export interface FoundItem {
 }
 
 /**
+ * The emails behind one card: loaded only when the owner opens the review, so the list stays
+ * narrow until something is actually being checked.
+ */
+function FoundEvidence({ ids, mailbox, status }: { ids: string[]; mailbox: string; status: Status }) {
+  const panel = useId();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [messages, setMessages] = useState<FoundEmail[] | null>(null);
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [missing, setMissing] = useState(0);
+
+  const load = async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const result = await loadFoundEvidenceAction(ids);
+      setMessages(result.messages);
+      setDeciding(result.deciding);
+      setMissing(ids.length - result.messages.length);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggle = () => {
+    if (open) return setOpen(false);
+    setOpen(true);
+    if (!messages && !loading) void load();
+  };
+
+  const again = (
+    <button type="button" className="btn quiet" onClick={() => void load()}>
+      Try again
+    </button>
+  );
+
+  return (
+    <>
+      <button type="button" className="btn evidence-toggle" aria-expanded={open} aria-controls={panel} onClick={toggle}>
+        {ids.length === 1 ? 'Review email' : 'Review emails'}
+      </button>
+      <div className="evidence" id={panel} hidden={!open} aria-live="polite">
+        {loading && <p className="hint">Loading {ids.length === 1 ? 'the email' : 'emails'}…</p>}
+        {!loading && failed && (
+          <p className="problem" role="alert">These emails couldn’t be loaded. Check your connection and {again}</p>
+        )}
+        {!loading && !failed && messages?.length === 0 && (
+          <p className="hint">
+            These emails are no longer waiting in Found in your email. Refresh Today to see where they went. {again}
+          </p>
+        )}
+        {!loading && !failed && !!messages?.length && (
+          <>
+            <p className="hint">
+              {mailbox
+                ? `Links open ${mailbox} in Gmail, in a new tab.`
+                : 'Gmail isn’t connected, so links open whichever Google account is signed in, in a new tab.'}
+            </p>
+            {missing > 0 && (
+              <p className="hint">
+                Only {messages.length} of {ids.length} emails are still waiting. The card may be out of date; refresh
+                Today. {again}
+              </p>
+            )}
+            <ol className="evidence-list">
+              {messages.map((email) => {
+                const disputed = email.wordsKind !== null && email.wordsKind !== email.kind;
+                const setsStatus = missing === 0 && email.id === deciding;
+                const searchUrl = gmailSearchUrl(email, mailbox);
+                return (
+                  <li key={email.id} className="evidence-item" data-deciding={setsStatus || undefined}>
+                    <header>
+                      <span className={`status s-${KIND_STATUS[email.kind] ?? 'saved'}`}>{READS_AS[email.kind]}</span>
+                      {setsStatus && <span className="evidence-mark">Sets status: {STATUS_LABEL[status].toLowerCase()}</span>}
+                      <time dateTime={email.iso}>{email.when}</time>
+                    </header>
+                    <p className="subject">{email.subject || 'No subject'}</p>
+                    <p className="from">{email.from || 'Sender not recorded'}</p>
+                    {email.excerpt ? (
+                      <blockquote>{email.excerpt}</blockquote>
+                    ) : (
+                      <p className="hint">No excerpt was saved for this email. Open it in Gmail to read it.</p>
+                    )}
+                    {email.partial && (
+                      <p className="hint">The saved excerpt is shortened. Open in Gmail for the full message.</p>
+                    )}
+                    {disputed && email.wordsKind && (
+                      <p className="flag">
+                        Word matching reads this as {READS_AS[email.wordsKind].toLowerCase()}
+                        {email.phrase ? `, from “${email.phrase.replace(' * ', ' … ')}”` : ''}. Jobfill reads it as{' '}
+                        {READS_AS[email.kind].toLowerCase()}.
+                      </p>
+                    )}
+                    <div className="row evidence-links">
+                      <a className="btn quiet" href={gmailMessageUrl(email.id, mailbox)} target="_blank" rel="noopener noreferrer">
+                        Open in Gmail
+                      </a>
+                      {searchUrl && (
+                        <a className="btn quiet" href={searchUrl} target="_blank" rel="noopener noreferrer">
+                          Search Gmail
+                        </a>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/**
  * Applications seen in the mail that aren't on the board. Check the name, then add or ignore, one by
  * one or together. Adding together uses the company and role as they are in each card now.
  */
-export function FoundApplications({ found, timeZone }: { found: FoundItem[]; timeZone: string }) {
+export function FoundApplications({ found, timeZone, mailbox }: { found: FoundItem[]; timeZone: string; mailbox: string }) {
   const { view, update, busy: viewBusy } = useListView('found-');
   const expansion = useListExpansion();
   // The company and role as they are in each card now, so a name the owner fixed is the name that is added.
@@ -86,6 +215,7 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
               action={addFoundAction}
               className="reply"
               data-selected={picks.has(app.key) || undefined}
+              data-flagged={app.disputed || undefined}
             >
               {app.ids.map((id) => <input key={id} type="hidden" name="id" value={id} />)}
               <header>
@@ -99,8 +229,9 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
               </header>
               <p className="subject"><Highlight text={app.subject || 'No subject'} query={view.query} /></p>
               {app.disputed && (
-                <p className="flag">Word matching reads one of these emails differently. Check before adding.</p>
+                <p className="flag">Word matching reads one of these emails differently. Review them before adding.</p>
               )}
+              <FoundEvidence key={app.ids.join('|')} ids={app.ids} mailbox={mailbox} status={app.status} />
               <div className="decide">
                 <label className="field">
                   <span>Company</span>
@@ -112,7 +243,7 @@ export function FoundApplications({ found, timeZone }: { found: FoundItem[]; tim
                 </label>
                 <div className="decide-actions">
                   <button type="submit" formAction={ignoreFoundAction} formNoValidate className="btn">Ignore</button>
-                  <button type="submit" className="btn primary">Add to board</button>
+                  <button type="submit" className="btn primary">Add as {STATUS_LABEL[app.status].toLowerCase()}</button>
                 </div>
               </div>
             </form>

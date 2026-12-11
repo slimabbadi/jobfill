@@ -257,3 +257,111 @@ test('typing during a bulk move keeps its confirmation and saves the search afte
     await forget(ids);
   }
 });
+
+test('reviews a found application’s emails in place, without adding it', async ({ page }) => {
+  const day = 86_400_000;
+  const now = Date.now() - 7 * day;
+  const found = [
+    {
+      id: 'e2e-found-old', company: 'Initech', role: 'Developer', subject: 'Your application', kind: 'received',
+      state: 'found', from: 'Careers <jobs@initech.example>', excerpt: 'We received your application and will be in touch.',
+      receivedAt: now, wordsKind: 'rejected', phrase: 'für andere * entschieden',
+    },
+    {
+      id: 'e2e-found-new', company: 'Initech', role: 'Developer', subject: 'Initech | Your application', kind: 'rejected',
+      state: 'found', from: 'Careers <jobs@initech.example>', excerpt: 'Unfortunately we are not moving forward.',
+      receivedAt: now + day, wordsKind: 'rejected', phrase: 'not moving forward',
+    },
+    {
+      id: 'e2e-found-blank', company: 'Hooli', role: 'Engineer', subject: 'Interview at Hooli', kind: 'interview',
+      state: 'found', from: '', excerpt: '', receivedAt: now + 2 * day,
+    },
+  ];
+  const mail = (args: string[]) =>
+    run('pnpm', ['--dir', 'web', 'exec', 'tsx', 'scripts/e2e-emails.ts', ...args], {
+      cwd: root, env: { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL },
+    });
+
+  await mail([JSON.stringify(found)]);
+  const release = Promise.withResolvers<void>();
+  try {
+    await page.goto(server());
+    const card = page.locator('form.reply').filter({ has: page.getByText('Initech | Your application') });
+    const blank = page.locator('form.reply').filter({ has: page.getByText('Interview at Hooli') });
+    await expect(card.getByText('Word matching reads one of these emails differently.')).toBeVisible();
+    // The explicit Add action does not depend on opening the review.
+    await expect(card.getByRole('button', { name: 'Add as rejected' })).toBeEnabled();
+    // The list stays narrow: no excerpt is on screen until the review is opened.
+    await expect(card.getByText('We received your application')).toHaveCount(0);
+
+    // Edits survive opening the review, which is not a confirmation.
+    await card.getByLabel('Company').fill('Initech Labs');
+    await page.route('**/*', async (route) => {
+      if (route.request().headers()['next-action']) await release.promise;
+      await route.continue();
+    });
+    await card.getByRole('button', { name: 'Review emails' }).click();
+    await expect(card.getByText('Loading emails…')).toBeVisible();
+    release.resolve();
+    await expect(card.getByText('Sets status: rejected')).toBeVisible();
+    await page.unroute('**/*');
+    await expect(card.getByLabel('Company')).toHaveValue('Initech Labs');
+
+    const items = card.locator('.evidence-item');
+    await expect(items).toHaveCount(2);
+    await expect(items.nth(0)).toContainText('Initech | Your application');
+    await expect(items.nth(0)).toHaveAttribute('data-deciding', 'true');
+    await expect(items.nth(1)).not.toHaveAttribute('data-deciding', 'true');
+    await expect(items.nth(1)).toContainText('Word matching reads this as rejection');
+    await expect(items.nth(1)).toContainText('für andere … entschieden');
+    await expect(items.nth(1)).toContainText('We received your application');
+
+    // No connected mailbox in this test: the link leaves account choice to Gmail.
+    const link = items.nth(0).getByRole('link', { name: 'Open in Gmail' });
+    await expect(link).toHaveAttribute('href', 'https://mail.google.com/mail/#all/e2e-found-new');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(items.nth(1).getByRole('link', { name: 'Search Gmail' })).toHaveAttribute(
+      'href', `https://mail.google.com/mail/#search/${encodeURIComponent('in:anywhere subject:"Your application" from:jobs@initech.example')}`,
+    );
+    await page.context().route('https://mail.google.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Gmail</p>' }));
+    const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await popup.waitForLoadState('domcontentloaded');
+    expect(popup.url()).toBe('https://mail.google.com/mail/#all/e2e-found-new');
+    await popup.close();
+    await page.context().unroute('https://mail.google.com/**');
+    // The review is still open, and the card was not submitted.
+    await expect(card.getByText('Sets status: rejected')).toBeVisible();
+    await expect(card).toBeVisible();
+
+    await blank.getByRole('button', { name: 'Review email' }).click();
+    await expect(blank.getByText('No excerpt was saved for this email.')).toBeVisible();
+    await expect(blank.getByRole('link', { name: 'Open in Gmail' })).toHaveAttribute(
+      'href', 'https://mail.google.com/mail/#all/e2e-found-blank',
+    );
+
+    // A narrow viewport keeps the evidence and its link readable.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    const phone = page.locator('form.reply').filter({ has: page.getByText('Initech | Your application') });
+    // The disclosure is a button, so the keyboard opens it too.
+    await phone.getByRole('button', { name: 'Review emails' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(phone.getByText('Sets status: rejected')).toBeVisible();
+    await expect(phone.getByRole('link', { name: 'Open in Gmail' }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+
+    // Flagged cards stay out of the bulk Add.
+    await phone.getByLabel(/Select Initech/).check();
+    await expect(page.getByText('1 application won’t be added: no company name, or flagged.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add 0' })).toBeDisabled();
+
+    // Nothing was added: after a reload the card is still waiting.
+    await page.reload();
+    await expect(page.locator('form.reply').filter({ has: page.getByText('Initech | Your application') })).toBeVisible();
+  } finally {
+    release.resolve();
+    await mail(['--delete', JSON.stringify(found.map((row) => row.id))]);
+  }
+});

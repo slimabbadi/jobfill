@@ -6,6 +6,7 @@ import { norm } from '@shared/text';
 import type { Db } from './db';
 import type { EmailKind, Job } from './db/schema';
 import { emails, gmailMessages, jobs } from './db/schema';
+import { shortDate } from './dates';
 import { guessCompany, guessRole } from './guess';
 import { addJob, setStatus, writeJobs } from './jobs';
 import { mentionsJob } from './keywords';
@@ -322,6 +323,52 @@ export interface FoundApplication {
   disputed: boolean;
 }
 
+/** One email of a found application, as the review shows it. No model reason: that can be long. */
+export interface FoundEmail {
+  id: string;
+  from: string;
+  subject: string;
+  excerpt: string;
+  /** The excerpt hit the stored limit, so Gmail has the rest. */
+  partial: boolean;
+  when: string;
+  iso: string;
+  kind: EmailKind;
+  wordsKind: EmailKind | null;
+  phrase: string;
+}
+
+/**
+ * The emails behind one found application, newest first. Only rows still waiting as found are
+ * returned, so an email decided in another tab shows up as missing instead of as stale evidence.
+ * The determining email is the same one addFoundJob uses: the last in (receivedAt, id) order.
+ */
+export async function foundEmailEvidence(db: Db, ids: string[]): Promise<{ messages: FoundEmail[]; deciding: string | null }> {
+  const rows = await db
+    .select({
+      id: emails.id,
+      from: emails.from,
+      subject: emails.subject,
+      excerpt: emails.excerpt,
+      receivedAt: emails.receivedAt,
+      kind: emails.kind,
+      wordsKind: emails.wordsKind,
+      phrase: emails.phrase,
+    })
+    .from(emails)
+    .where(and(inArray(emails.id, ids), eq(emails.state, 'found')))
+    .orderBy(desc(emails.receivedAt), desc(emails.id));
+  return {
+    messages: rows.map((email) => ({
+      ...email,
+      partial: email.excerpt.length >= EXCERPT_CHARS,
+      when: shortDate(email.receivedAt),
+      iso: email.receivedAt.toISOString(),
+    })),
+    deciding: rows[0]?.id ?? null,
+  };
+}
+
 /** Applications found in the mail that aren't on the board, one per company, newest first. */
 export async function foundApplications(db: Db): Promise<FoundApplication[]> {
   const rows = await db.select({
@@ -332,7 +379,7 @@ export async function foundApplications(db: Db): Promise<FoundApplication[]> {
     wordsKind: emails.wordsKind,
     receivedAt: emails.receivedAt,
     subject: emails.subject,
-  }).from(emails).where(eq(emails.state, 'found')).orderBy(asc(emails.receivedAt));
+  }).from(emails).where(eq(emails.state, 'found')).orderBy(asc(emails.receivedAt), asc(emails.id));
   const groups = new Map<string, FoundApplication>();
   for (const email of rows) {
     const key = companyKey(email.company) || `email:${email.id}`;
@@ -374,7 +421,7 @@ export function addFoundJob(db: Db, ids: string[], company: string, role: string
       .select({ id: emails.id, kind: emails.kind, receivedAt: emails.receivedAt })
       .from(emails)
       .where(and(inArray(emails.id, ids), eq(emails.state, 'found')))
-      .orderBy(asc(emails.receivedAt))
+      .orderBy(asc(emails.receivedAt), asc(emails.id))
       .for('update');
     if (!rows.length) return null;
     const first = rows[0];

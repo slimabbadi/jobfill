@@ -9,6 +9,7 @@ import { requireOwner } from '@/lib/auth';
 import { ago, agoInline, daysSince, isThisWeek, longDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { contradicts, foundApplications, pendingEmails } from '@/lib/emails';
+import { connectedMailbox } from '@/lib/gmail-account';
 import { jobCard, listJobCards } from '@/lib/jobs';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 
@@ -16,7 +17,12 @@ export const metadata: Metadata = { title: 'Today' };
 
 export default async function Today() {
   await requireOwner();
-  const [jobs, emails, found] = await Promise.all([listJobCards(db), pendingEmails(db), foundApplications(db)]);
+  const [jobs, emails, found, mailbox] = await Promise.all([
+    listJobCards(db),
+    pendingEmails(db),
+    foundApplications(db),
+    connectedMailbox(db),
+  ]);
   const sent = jobs.flatMap((j) => (j.appliedAt ? [j.appliedAt] : []));
   const thisWeek = sent.filter((d) => isThisWeek(d)).length;
   const today = sent.filter((d) => daysSince(d) === 0).length;
@@ -123,6 +129,7 @@ export default async function Today() {
         {found.length > 0 && (
           <FoundApplications
             timeZone={timeZone}
+            mailbox={mailbox}
             found={found.map((f) => ({
               key: f.key,
               company: f.company,

@@ -6,6 +6,7 @@ import { STATUS_LABEL } from '@shared/types';
 import { Highlight } from '@shared-ui/ListControls';
 import { PickBox } from '@/components/bulk';
 import { duringListMutation } from '@/components/use-list-view';
+import { READS_AS } from '@/lib/email-kinds';
 import { acceptEmailAction, ignoreEmailAction } from '@/lib/actions';
 import type { EmailKind } from '@/lib/db/schema';
 
@@ -37,13 +38,6 @@ interface Props {
   pick: { selected: boolean; choice: Choice; onPick: (range: boolean) => void; onChoice: (choice: Choice) => void };
 }
 
-const READS_AS: Record<EmailKind, string> = {
-  received: 'Application received',
-  interview: 'Interview invitation',
-  offer: 'Job offer',
-  rejected: 'Rejection',
-  unsorted: 'New email',
-};
 
 export const SUGGESTED: Partial<Record<EmailKind, Status>> = {
   received: 'applied',
