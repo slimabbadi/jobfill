@@ -9,11 +9,13 @@ import { Applications } from './Applications';
 import { ProfilePage } from './ProfilePage';
 import { AnswersPage } from './AnswersPage';
 import { SettingsPage } from './SettingsPage';
+import { ToolsPage } from './ToolsPage';
 
 const PAGES = [
   { id: 'applications', label: 'Applications', icon: 'board' },
   { id: 'profile', label: 'Profile', icon: 'user' },
   { id: 'answers', label: 'Saved answers', icon: 'answers' },
+  { id: 'tools', label: 'Tools', icon: 'tools' },
   { id: 'settings', label: 'Backup and settings', icon: 'settings' },
 ] as const;
 type PageId = (typeof PAGES)[number]['id'];
@@ -89,6 +91,7 @@ export function App() {
         {page === 'applications' && <Applications data={data} sync={sync} />}
         {page === 'profile' && <ProfilePage data={data} />}
         {page === 'answers' && <AnswersPage answers={data.answers} />}
+        {page === 'tools' && <ToolsPage />}
         {page === 'settings' && <SettingsPage data={data} />}
       </main>
     </div>

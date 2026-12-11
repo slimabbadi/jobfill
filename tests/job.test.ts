@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extractJob, looksLikeConfirmation, urlKey } from '../src/lib/job';
+import { createLinkedInMatcher, linkedInJobId, LINKEDIN_HOST } from '../src/lib/linkedin-match';
 
 function doc(html: string, title = ''): Document {
   const d = document.implementation.createHTMLDocument(title);
@@ -64,5 +65,45 @@ describe('looksLikeConfirmation', () => {
   it('spots thank-you pages', () => {
     expect(looksLikeConfirmation(doc('<h2>Thank you for applying!</h2>'))).toBe(true);
     expect(looksLikeConfirmation(doc('<h2>Apply for this job</h2>'))).toBe(false);
+  });
+});
+
+describe('matching a LinkedIn posting', () => {
+  const origin = `https://www.${LINKEDIN_HOST}`;
+  const job = {
+    company: 'Müller & Söhne',
+    title: 'Platform Engineer',
+    status: 'applied' as const,
+    url: 'https://jobs.example.com/platform',
+    urlKey: 'jobs.example.com/platform',
+    history: [],
+    updatedAt: 0,
+  };
+  const posting = { id: '101', company: 'Mueller & Soehne', title: 'PLATFORM ENGINEER!' };
+
+  it('prefers the posting ID from the full URL or a scheme-less URL key to the name', () => {
+    const direct = { ...job, url: `${origin}/jobs/view/platform-engineer-101/`, company: 'Different name' };
+    const keyOnly = { ...job, url: '', urlKey: `${LINKEDIN_HOST}/jobs/search?currentJobId=101` };
+    expect(createLinkedInMatcher([job, direct])(posting)).toEqual({ confidence: 'id', job: direct });
+    expect(createLinkedInMatcher([job, keyOnly])(posting)).toEqual({ confidence: 'id', job: keyOnly });
+    expect(linkedInJobId(`${origin}/jobs/view/101?currentJobId=202`)).toBe('101');
+    expect(linkedInJobId('https://example.com/jobs/search?currentJobId=101')).toBeUndefined();
+  });
+
+  it('treats a unique, normalized company and title match as possible', () => {
+    expect(createLinkedInMatcher([job])(posting)).toEqual({ confidence: 'name', job });
+  });
+
+  it('skips unrelated and fuzzy matches', () => {
+    const match = createLinkedInMatcher([job]);
+    expect(match({ ...posting, company: 'Example.com' })).toBeUndefined();
+    expect(match({ ...posting, title: 'Senior Platform Engineer' })).toBeUndefined();
+    expect(match({ ...posting, title: 'Platform Engineering' })).toBeUndefined();
+  });
+
+  it('skips ambiguous names and two different LinkedIn posting IDs', () => {
+    const other = { ...job, url: 'https://jobs.example.com/another' };
+    expect(createLinkedInMatcher([job, other])(posting)).toBeUndefined();
+    expect(createLinkedInMatcher([{ ...job, url: `${origin}/jobs/view/202` }])(posting)).toBeUndefined();
   });
 });

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="light dark">
+    <title>Job search fixture</title>
+    <style>
+      :root { font: 16px/1.5 system-ui, sans-serif; color: light-dark(#202124, #f1f2f4); background: light-dark(#f4f4f2, #151618); }
+      body { margin: 0; }
+      header { padding: 18px 24px; border-bottom: 1px solid light-dark(#d5d8dc, #43454a); }
+      main { max-width: 930px; margin: 28px auto; padding: 0 16px; }
+      h1, h2, p { margin: 0 0 8px; }
+      h1 { font-size: 24px; }
+      h2 { font-size: 17px; }
+      a { color: inherit; }
+      .results { display: grid; grid-template-columns: minmax(240px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+      ul, article { background: light-dark(#fff, #202124); border: 1px solid light-dark(#d5d8dc, #43454a); border-radius: 8px; margin: 0; overflow: hidden; }
+      ul { padding: 0; list-style: none; }
+      li, section { padding: 14px 18px; }
+      li + li, section + section { border-top: 1px solid light-dark(#d5d8dc, #43454a); }
+    </style>
+  </head>
+  <body>
+    <header>Job search</header>
+    <main>
+      <div class="results">
+        <ul aria-label="Job results">
+          <li data-occludable-job-id="101">
+            <div class="job-card-container" data-job-id="101">
+              <div class="artdeco-entity-lockup__content">
+                <h2><a class="job-card-list__title" href="/jobs/view/101">Platform Engineer</a></h2>
+                <p class="artdeco-entity-lockup__subtitle">Example Systems</p>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h2><a href="/jobs/view/202">Research Engineer</a></h2>
+            <p class="job-card-container__company-name">Example Labs</p>
+          </li>
+          <li data-job-id="303">
+            <h2><a class="job-card-list__title" href="/jobs/view/303">Product Designer</a></h2>
+            <p class="artdeco-entity-lockup__subtitle">Example Studio</p>
+          </li>
+          <li data-job-id="404">
+            <h2><a href="/jobs/view/404">Software Engineer</a></h2>
+            <p>Example Industries</p>
+          </li>
+          <li data-job-id="505">
+            <h2><a href="/jobs/view/505">Site Reliability Engineer</a></h2>
+            <p>Example Services</p>
+          </li>
+        </ul>
+        <article>
+          <section class="job-details-jobs-unified-top-card__container--two-pane">
+            <h1><a href="/jobs/view/101">Platform Engineer</a></h1>
+            <p class="job-details-jobs-unified-top-card__company-name">Example Systems</p>
+          </section>
+          <section aria-label="Job description">
+            <h2>About the job</h2>
+            <p>Develop and operate the platform that supports Example Systems products.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+  </body>
+</html>

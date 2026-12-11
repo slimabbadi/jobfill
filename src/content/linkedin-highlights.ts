@@ -1,0 +1,140 @@
+import { linkedInJobId, postingNameKey } from '@/lib/linkedin-match';
+import type { createLinkedInMatcher } from '@/lib/linkedin-match';
+import { cleanLabel } from '@/lib/text';
+
+// LinkedIn's authenticated and public layouts differ. Prefer posting IDs and links.
+// Class names identify the card or header and its text when stable attributes aren't present.
+const IDS = ['data-job-id', 'data-occludable-job-id', 'data-entity-urn'];
+const ID_ELEMENT = '[data-job-id], [data-occludable-job-id], [data-entity-urn^="urn:li:jobPosting:"]';
+const SELECTORS = {
+  card: `${ID_ELEMENT}, [data-view-name="job-card"], .job-card-container, .job-search-card`,
+  jobLink: 'a[href*="/jobs/view/"], a[href*="currentJobId="]',
+  cardTitle: '.job-card-list__title, .job-card-container__link, .base-search-card__title, .artdeco-entity-lockup__title a',
+  cardCompany: '.artdeco-entity-lockup__subtitle, .job-card-container__company-name, .job-card-container__primary-description, .base-search-card__subtitle',
+  cardBody: '.artdeco-entity-lockup__content, .base-search-card__info',
+  detail: '[data-view-name="job-details-top-card"], .job-details-jobs-unified-top-card__container--two-pane, .job-details-jobs-unified-top-card__container, .jobs-unified-top-card, .jobs-details-top-card, .top-card-layout',
+  detailTitle: 'h1 a, h1, .job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title',
+  detailCompany: '.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .jobs-details-top-card__company-url',
+  companyLink: 'a[href*="/company/"]',
+} as const;
+export const LINKEDIN_JOB_ATTRIBUTES = [...IDS, 'href', 'aria-label', 'data-view-name'];
+
+const MARK = 'data-jobfill-linkedin-status';
+const BADGE = 'data-jobfill-linkedin-badge';
+const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+
+function readId(element: Element): string | undefined {
+  for (const attr of IDS) {
+    const value = element.getAttribute(attr);
+    const id = value?.match(/^(?:urn:li:jobPosting:)?(\d+)$/)?.[1];
+    if (id) return id;
+  }
+  return undefined;
+}
+
+function readPosting(root: Element, page: URL, detail = false) {
+  const link = root.querySelector(SELECTORS.jobLink);
+  const href = link?.getAttribute('href');
+  const postingUrl = href ? URL.parse(href, page) : null;
+  const title = root.querySelector(detail ? SELECTORS.detailTitle : SELECTORS.cardTitle) ?? link;
+  const company = detail
+    ? root.querySelector(SELECTORS.detailCompany)
+      ?? Array.from(root.querySelectorAll(SELECTORS.companyLink)).find((link) => link.textContent?.trim())
+    : root.querySelector(SELECTORS.cardCompany);
+  const identifiedChild = root.querySelector(ID_ELEMENT);
+  return {
+    id: readId(root)
+      ?? (postingUrl ? linkedInJobId(postingUrl.href) : undefined)
+      ?? (identifiedChild ? readId(identifiedChild) : undefined),
+    title: cleanLabel(title?.getAttribute('aria-label') ?? title?.querySelector('[aria-hidden="true"]')?.textContent ?? title?.textContent ?? ''),
+    company: cleanLabel(company?.textContent ?? ''),
+  };
+}
+
+function findCards(doc: Document, detail: Element | null): Set<Element> {
+  const cards = new Set<Element>();
+  const exclude = `${SELECTORS.detail}, a, button`;
+  for (const node of doc.querySelectorAll(SELECTORS.card)) {
+    if (node.closest(exclude) || node.parentElement?.closest(SELECTORS.card) || (detail && node.contains(detail))) continue;
+    cards.add(node);
+  }
+  for (const link of doc.querySelectorAll(SELECTORS.jobLink)) {
+    if (link.parentElement?.closest(SELECTORS.card) || link.closest(SELECTORS.detail)) continue;
+    const item = link.closest('li, article');
+    if (item && !(detail && item.contains(detail))) cards.add(item);
+  }
+  return cards;
+}
+
+function badgeFor(match: ReturnType<ReturnType<typeof createLinkedInMatcher>>) {
+  if (!match) return undefined;
+  const { job, confidence } = match;
+  const rejected = job.status === 'rejected';
+  if (!rejected && job.status !== 'applied' && job.status !== 'interviewing' && job.status !== 'offer') return undefined;
+
+  const status = rejected ? 'rejected' : 'applied';
+  if (confidence === 'name') return { status: `possible-${status}`, text: `Possibly ${status}` };
+
+  const label = rejected ? 'Rejected' : 'Applied';
+  const at = rejected
+    ? job.history.findLast((event) => event.status === 'rejected')?.at
+    : job.appliedAt ?? job.history.findLast((event) => event.status === 'applied')?.at;
+  const date = at === undefined ? undefined : new Date(at);
+  return { status, text: date && Number.isFinite(date.getTime()) ? `${label} · ${DATE.format(date)}` : label };
+}
+
+export function createLinkedInHighlights(doc: Document) {
+  const marks = new Map<Element, HTMLSpanElement>();
+
+  function remove(target: Element, label: HTMLSpanElement) {
+    label.remove();
+    target.removeAttribute(MARK);
+    marks.delete(target);
+  }
+
+  return {
+    render(page: URL, match: ReturnType<typeof createLinkedInMatcher>) {
+      const marked = new Set<Element>();
+      const detail = doc.querySelector(SELECTORS.detail);
+      const selectedId = linkedInJobId(page.href);
+      let selectedCardName: string | undefined;
+
+      function apply(target: Element, slot: Element, posting: ReturnType<typeof readPosting>) {
+        const badge = badgeFor(match(posting));
+        if (!badge) return;
+        const label = marks.get(target) ?? doc.createElement('span');
+        if (!marks.has(target)) {
+          label.setAttribute(BADGE, '');
+          marks.set(target, label);
+        }
+        if (target.getAttribute(MARK) !== badge.status) target.setAttribute(MARK, badge.status);
+        if (label.textContent !== badge.text) label.textContent = badge.text;
+        if (label.parentElement !== slot) slot.append(label);
+        marked.add(target);
+      }
+
+      for (const card of findCards(doc, detail)) {
+        const posting = readPosting(card, page);
+        if (selectedId && posting.id === selectedId) selectedCardName = postingNameKey(posting);
+        apply(card, card.querySelector(SELECTORS.cardBody) ?? card, posting);
+      }
+
+      if (detail) {
+        const posting = readPosting(detail, page, true);
+        if (!posting.id || !selectedId || posting.id === selectedId) {
+          // A split view can still show the previous job after the URL changes.
+          const routeIdentifiesHeader = page.pathname.startsWith('/jobs/view/')
+            || (selectedCardName && selectedCardName === postingNameKey(posting));
+          apply(detail, detail, { ...posting, id: posting.id ?? (routeIdentifiesHeader ? selectedId : undefined) });
+        }
+      }
+
+      for (const [target, label] of marks) {
+        if (!marked.has(target)) remove(target, label);
+      }
+    },
+    clear() {
+      for (const [target, label] of marks) remove(target, label);
+    },
+  };
+}
