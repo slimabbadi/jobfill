@@ -15,7 +15,8 @@ interface Event {
   receivedAt?: number;
   subject?: string;
   status: Status | null;
-  email: { from: string; excerpt: string } | null;
+  /** `open` and `search` are Gmail links; search is null when the email has no subject or sender to search by. */
+  email: { from: string; excerpt: string; open: string; search: string | null } | null;
   source: string;
 }
 
@@ -47,6 +48,12 @@ export function JobTimeline({ timeline, added, timeZone }: { timeline: Event[]; 
                 <summary><Icon name="mail" /><span><Highlight text={event.subject || 'Email'} query={view.query} /></span></summary>
                 <p className="from">{event.email.from}</p>
                 <p><Highlight text={event.email.excerpt} query={view.query} /></p>
+                <div className="row evidence-links">
+                  <a className="btn quiet" href={event.email.open} target="_blank" rel="noopener noreferrer">Open in Gmail</a>
+                  {event.email.search && (
+                    <a className="btn quiet" href={event.email.search} target="_blank" rel="noopener noreferrer">Search Gmail</a>
+                  )}
+                </div>
               </details>
             ) : (
               <strong>{event.status && <Highlight text={STATUS_LABEL[event.status]} query={view.query} />}</strong>

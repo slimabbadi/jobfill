@@ -147,6 +147,35 @@ test('accepts every reply that has a job, together, and undoes it', async ({ pag
   }
 });
 
+test('a job’s filed emails link to Gmail from the job page', async ({ page }) => {
+  const ids = await seedJobs('gmail-link', ['Mailco']);
+  const [id] = ids as [string];
+  const mail = [{
+    id: 'gmail-link-mail', jobId: id, subject: 'Mailco | Your application', kind: 'rejected', state: 'accepted',
+    from: 'Careers <jobs@mailco.example>', excerpt: 'Unfortunately we are not moving forward.',
+  }];
+  const emails = (args: string[]) =>
+    run('pnpm', ['--dir', 'web', 'exec', 'tsx', 'scripts/e2e-emails.ts', ...args], {
+      cwd: root, env: { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL },
+    });
+  await emails([JSON.stringify(mail)]);
+  try {
+    await page.goto(`${server()}/jobs/${id}`);
+    await page.getByText('Mailco | Your application').click();
+    // No connected mailbox in this test: the link leaves account choice to Gmail.
+    const open = page.getByRole('link', { name: 'Open in Gmail' });
+    await expect(open).toHaveAttribute('href', 'https://mail.google.com/mail/#all/gmail-link-mail');
+    await expect(open).toHaveAttribute('target', '_blank');
+    await expect(page.getByRole('link', { name: 'Search Gmail' })).toHaveAttribute(
+      'href', `https://mail.google.com/mail/#search/${encodeURIComponent('in:anywhere subject:"Mailco | Your application" from:jobs@mailco.example')}`,
+    );
+    await page.locator('.timeline').screenshot({ path: 'e2e/output/tools/job-page-gmail.png' });
+  } finally {
+    await emails(['--delete', JSON.stringify(['gmail-link-mail'])]);
+    await forget(ids);
+  }
+});
+
 test('date and status filters survive history navigation and limit a bulk move', async ({ page }) => {
   const prefix = 'filter-board';
   const recent = Date.now() - 3_600_000;

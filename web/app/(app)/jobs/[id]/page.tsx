@@ -9,6 +9,8 @@ import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
 import { dayOf, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
+import { connectedMailbox } from '@/lib/gmail-account';
+import { gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 import { getJob } from '@/lib/jobs';
 
 // The title and the page both need the job; read it once per request.
@@ -23,12 +25,12 @@ export async function generateMetadata({ params }: PageProps<'/jobs/[id]'>): Pro
 
 export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   await requireOwner();
-  const found = await loadJob((await params).id);
+  const [found, mailbox] = await Promise.all([loadJob((await params).id), connectedMailbox(db)]);
   if (!found) notFound();
   const { job, events, emails } = found;
   const timeline = [
     ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
-    ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt }, subject: e.subject, source: 'Email' })),
+    ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) }, subject: e.subject, source: 'Email' })),
   ];
 
   return (

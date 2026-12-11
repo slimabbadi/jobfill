@@ -1,7 +1,7 @@
 // Files replies waiting for the owner, or applications found in mail, for the end-to-end test.
 // Run with DATABASE_URL set:
 //   tsx scripts/e2e-emails.ts '[{"id":"mail-1","jobId":"job-1","subject":"Interview","kind":"interview"}]'
-// Found applications take `state: "found"` and may set company, role, from, excerpt, receivedAt,
+// Emails already filed under a job take `state: "accepted"`. Found applications take `state: "found"` and may set company, role, from, excerpt, receivedAt,
 // wordsKind and phrase. Everything else keeps the pending-reply defaults.
 // Remove the rows again with: tsx scripts/e2e-emails.ts --delete '["mail-1"]'
 import { inArray } from 'drizzle-orm';
@@ -14,7 +14,7 @@ interface Mail {
   jobId?: string;
   subject: string;
   kind: EmailKind;
-  state?: 'pending' | 'found';
+  state?: 'pending' | 'found' | 'accepted';
   from?: string;
   excerpt?: string;
   receivedAt?: number;
