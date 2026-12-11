@@ -6,8 +6,8 @@ import type { Status } from '@shared/types';
 import { STATUS_LABEL, STATUSES } from '@shared/types';
 import { norm } from '@shared/text';
 import { Icon } from '@shared-ui/icons';
-import { setStatusAction } from '@/lib/actions';
-import { isClosed, STAGES } from '@/lib/stages';
+import { addFoundAction, ignoreFoundAction, setStatusAction } from '@/lib/actions';
+import { STAGES } from '@/lib/stages';
 
 interface Card {
   id: string;
@@ -18,7 +18,17 @@ interface Card {
   when: string;
 }
 
-export function Board({ jobs }: { jobs: Card[] }) {
+/** A rejection found in the mail, for a company not on the board yet. */
+interface FoundRejection {
+  key: string;
+  ids: string[];
+  company: string;
+  role: string;
+  subject: string;
+  when: string;
+}
+
+export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRejection[] }) {
   const [shown, move] = useOptimistic(jobs, (list, next: { id: string; status: Status }) =>
     list.map((j) => (j.id === next.id ? { ...j, status: next.status } : j)),
   );
@@ -52,7 +62,8 @@ export function Board({ jobs }: { jobs: Card[] }) {
 
   const q = norm(query);
   const found = shown.filter((j) => !q || norm(`${j.company} ${j.title} ${j.location}`).includes(q));
-  const closed = found.filter((j) => isClosed(j.status));
+  const withdrawn = found.filter((j) => j.status === 'withdrawn');
+  const fromMail = rejections.filter((r) => !q || norm(`${r.company} ${r.role} ${r.subject}`).includes(q));
 
   return (
     <>
@@ -70,7 +81,7 @@ export function Board({ jobs }: { jobs: Card[] }) {
         <div className="stage-tabs" role="group" aria-label="Stage">
           {STAGES.map((s, i) => (
             <button key={s.label} type="button" aria-pressed={stage === i} onClick={() => setStage(i)}>
-              {s.label} <span className="count">{found.filter((j) => s.statuses.includes(j.status)).length}</span>
+              {s.label} <span className="count">{found.filter((j) => s.statuses.includes(j.status)).length + (s.drop === 'rejected' ? fromMail.length : 0)}</span>
             </button>
           ))}
         </div>
@@ -78,6 +89,7 @@ export function Board({ jobs }: { jobs: Card[] }) {
         <div className="board">
           {STAGES.map((s, i) => {
             const cards = found.filter((j) => s.statuses.includes(j.status));
+            const mail = s.drop === 'rejected' ? fromMail : [];
             return (
               <section
                 key={s.label}
@@ -96,18 +108,24 @@ export function Board({ jobs }: { jobs: Card[] }) {
                   if (job && !s.statuses.includes(job.status)) change(job, s.drop);
                 }}
               >
-                <h2 className={`column-head s-${s.drop}`}>{s.label} <span className="count">{cards.length}</span></h2>
-                {cards.length === 0 && <p className="column-empty">{q ? 'No matches.' : s.empty}</p>}
+                <h2 className={`column-head s-${s.drop}`}>{s.label} <span className="count">{cards.length + mail.length}</span></h2>
+                {cards.length + mail.length === 0 && <p className="column-empty">{q ? 'No matches.' : s.empty}</p>}
                 <ul>{cards.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
+                {mail.length > 0 && (
+                  <>
+                    <p className="column-note">From your email, not on the board yet</p>
+                    <ul>{mail.map((r) => <FoundCard key={r.key} rejection={r} />)}</ul>
+                  </>
+                )}
               </section>
             );
           })}
         </div>
 
-        {closed.length > 0 && (
+        {withdrawn.length > 0 && (
           <details className="closed" open={q ? true : undefined}>
-            <summary><Icon name="chevron" />Closed <span className="count">{closed.length}</span></summary>
-            <ul>{closed.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
+            <summary><Icon name="chevron" />Withdrawn <span className="count">{withdrawn.length}</span></summary>
+            <ul>{withdrawn.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
           </details>
         )}
       </div>
@@ -139,6 +157,34 @@ function JobCard({ job, onChange }: { job: Card; onChange: (job: Card, status: S
           </select>
         </span>
         <span className="when">{job.when}</span>
+      </div>
+    </li>
+  );
+}
+
+function FoundCard({ rejection }: { rejection: FoundRejection }) {
+  const ids = rejection.ids.map((id) => <input key={id} type="hidden" name="id" value={id} />);
+  return (
+    <li className="card found-card">
+      <div className="found-body">
+        <strong>{rejection.company || 'Unknown company'}</strong>
+        <span>{rejection.role || rejection.subject}</span>
+      </div>
+      <div className="card-foot">
+        <span className="when">{rejection.when}</span>
+        <span className="found-actions">
+          <form action={ignoreFoundAction}>{ids}<button type="submit" className="btn quiet">Ignore</button></form>
+          {rejection.company ? (
+            <form action={addFoundAction}>
+              {ids}
+              <input type="hidden" name="company" value={rejection.company} />
+              <input type="hidden" name="role" value={rejection.role} />
+              <button type="submit" className="btn">Add</button>
+            </form>
+          ) : (
+            <Link href="/#found" className="btn">Name it</Link>
+          )}
+        </span>
       </div>
     </li>
   );

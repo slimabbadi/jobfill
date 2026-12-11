@@ -455,6 +455,10 @@ describe('guessing the company an application email is about', () => {
     [mail('Initech Hiring Team <no-reply@ashbyhq.com>', 'Thanks for your interest'), 'Initech'],
     [mail('jane.doe@initech.de', 'Ihre Bewerbung vom 19.09.2026'), 'Initech'],
     [mail('Careers <noreply@greenhouse-mail.io>', 'Thank you for your application', 'We are glad about your interest in us.'), ''],
+    [mail('LinkedIn <jobs-noreply@linkedin.com>', 'Your application to Engineer (TypeScript) | Remote | bis 85.000 € at Initech'), 'Initech'],
+    [mail('Ann <ann@initech.example>', 'Thanks', 'Thank you for applying to the UI/UX Engineer role at Initech Labs. Sadly…'), 'Initech Labs'],
+    [mail('Indeed <noreply@indeed.com>', 'Die Anzeige für eine Stelle als Developer (m/w/d) bei Initech GmbH wurde geschlossen.'), 'Initech GmbH'],
+    [mail('Ann <ann@initech.de>', 'AW: Bewerbung auf die Stellenanzeige "Developer"'), 'Initech'],
   ])('%o', (email, company) => {
     expect(guessCompany(email)).toBe(company);
   });
@@ -462,6 +466,7 @@ describe('guessing the company an application email is about', () => {
   it('reads the role, and not the company, from the subject', () => {
     expect(guessRole(mail('x@initech.de', 'Ihre Bewerbung als Product Engineer (m/w/d)'))).toBe('Product Engineer');
     expect(guessRole(mail('x@lio.example', 'We got your application for Lio!'), 'Lio')).toBe('');
+    expect(guessRole(mail('x@linkedin.com', 'Your application to Senior Engineer (TypeScript) | Remote at Initech'))).toBe('Senior Engineer');
   });
 });
 

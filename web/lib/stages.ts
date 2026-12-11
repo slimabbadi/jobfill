@@ -6,6 +6,7 @@ export const STAGES: { label: string; statuses: Status[]; drop: Status; empty: s
   { label: 'Applied', statuses: ['applied'], drop: 'applied', empty: 'Sent, waiting to hear back.' },
   { label: 'Interviewing', statuses: ['interviewing'], drop: 'interviewing', empty: 'Calls, interviews and tests.' },
   { label: 'Offer', statuses: ['offer'], drop: 'offer', empty: 'Offers you receive.' },
+  { label: 'Rejected', statuses: ['rejected'], drop: 'rejected', empty: 'Rejections, including ones found in your email.' },
 ];
 
 export const isClosed = (s: Status) => s === 'rejected' || s === 'withdrawn';

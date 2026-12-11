@@ -40,14 +40,22 @@ const fromSlug = (slug: string) =>
     .map((w) => (LEGAL_FORM.test(w) && w.length <= 5 ? w.replace(/^gmbh$/i, 'GmbH').replace(/^(ag|se|kg|ug)$/i, (m) => m.toUpperCase()) : w[0].toUpperCase() + w.slice(1)))
     .join(' ');
 
+/** Any character that doesn't end a sentence; a dot inside a number ("85.000 €") doesn't. */
+const IN_SENTENCE = String.raw`(?:[^.!?\n]|\.(?=\d))`;
+
+/** "AW: Bewerbung …" is a reply to the owner's own mail, and "AW" isn't a company. */
+const withoutReplyPrefix = (subject: string) => subject.replace(/^(?:(?:re|aw|wg|fwd?|antw)\s*:\s*)+/i, '');
+
 const PHRASES: RegExp[] = [
   // "Acme | Your application", "Acme: Thank you", "Acme − Bewerbung als …"
   /^([^:|]{2,40}?)\s*(?:[:|]| l | - | − | – )\s*(?:your application|deine bewerbung|ihre bewerbung|thank you|thanks|application|bewerbung)/i,
   /your application was sent to (.+)$/i,
   /deine bewerbung (?:wurde )?an (.+?) (?:gesendet|übermittelt)/i,
+  // "applying to the UI/UX Engineer role at Acme", "Your application to Engineer (m/w/d) | Remote at Acme"
+  new RegExp(String.raw`\b(?:applying|applied|application)\s+(?:to|for)\s+(?:the\s+)?${IN_SENTENCE}{2,120}?\s+at\s+(.+?)(?:[.!?\n,|/]| - | – |$)`, 'i'),
   /\b(?:applying|applied|application|apply)\b[^.!?\n]{0,40}?\b(?:to|at|with)\s+(.+?)(?:[.!?\n|/]| - | – |$)/i,
   /\b(?:interest in|interest in joining|interesse an)\s+(.+?)(?:[.!?\n,|/]| - |$)/i,
-  /\bbewerbung\b[^.!?\n]{0,60}?\bbei\s+(.+?)(?:[.!?\n|/]| - | – | als |$)/i,
+  /\b(?:bewerbung|stelle)\b[^.!?\n]{0,80}?\bbei\s+(.+?)(?:[.!?\n|/]| - | – | als | wurde |$)/i,
 ];
 
 const ROLE_WORDS = /\b(engineer|developer|entwickler|manager|designer|consultant|position|role|stelle|job|werkstudent|praktikum|intern)\b/i;
@@ -57,7 +65,7 @@ const looksLikeName = (name: string) =>
   name.length >= 2 && name.length <= 50 && /^[\p{Lu}\d]/u.test(name) && name.split(/\s+/).length <= 5 && !ROLE_WORDS.test(name);
 
 function fromPhrases(mail: Mail): string {
-  for (const place of [mail.subject, mail.text.slice(0, 1500)]) {
+  for (const place of [withoutReplyPrefix(mail.subject), mail.text.slice(0, 1500)]) {
     for (const phrase of PHRASES) {
       const found = phrase.exec(place)?.[1];
       const name = found ? tidy(found) : '';
@@ -100,6 +108,7 @@ const ROLE: RegExp[] = [
   /\b(?:bewerbung|application)\s+(?:als|as|for(?: the)?)\s+(.+?)(?:\s+(?:bei|at|position|role)\b|[|!.(]| - | – |$)/i,
   /\bfor the (.+?) (?:position|role)\b/i,
   /\bals (.+?) bei\b/i,
+  new RegExp(String.raw`\b(?:applying|applied|application)\s+(?:to|for)\s+(?:the\s+)?(${IN_SENTENCE}+?)\s+(?:(?:role|position)\s+)?at\b`, 'i'),
 ];
 
 export function guessRole(mail: Mail, company = ''): string {
