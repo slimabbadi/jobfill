@@ -1,0 +1,71 @@
+/* Selecting, bulk actions and folding. Tokens come from src/ui/tokens.css; the rest builds on globals.css. */
+
+.btn.quiet { background: none; border-color: transparent; color: var(--text-2); padding-inline: 8px; }
+.btn.quiet:hover { background: var(--bg-hover); color: var(--text); border-color: transparent; }
+
+/* Folding sections */
+.fold { display: inline-flex; align-items: center; gap: 8px; padding: 2px 4px 2px 0; margin: -2px 0; font: inherit; color: inherit; background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
+.fold:hover { color: var(--text); }
+.fold .icon { color: var(--text-3); transition: transform 160ms; }
+.fold[aria-expanded='true'] .icon { transform: rotate(90deg); }
+.fold-body { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.fold-body[hidden] { display: none; }
+.group-head .group-tools { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.group-head[data-tools] .hint { order: 3; flex-basis: 100%; max-width: none; }
+
+/* A toast that arrives while the bar is up sits above it. */
+body:has(.bulk-bar) .toast-area { bottom: 88px; }
+
+/* Board cards show their box on hover, once something is picked, and always where there is no hover. */
+.card { position: relative; }
+.card .pick-hit { position: absolute; top: 5px; right: 5px; opacity: 0; transition: opacity 120ms; }
+.card:hover .pick-hit, .card:focus-within .pick-hit, .card[data-selected] .pick-hit, [data-selecting] .card .pick-hit { opacity: 1; }
+@media (hover: none) { .card .pick-hit { opacity: 1; } }
+.card[data-pickable] > a, .card[data-pickable] > .found-body { padding-right: 34px; }
+.card[data-selected] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg-raised)); }
+
+/* Reply and found cards always show theirs: picking is how a pile of them gets cleared. */
+.reply .lead { display: flex; align-items: center; gap: 6px; margin-left: -6px; }
+.reply[data-selected] { border-color: var(--accent); }
+
+@media (pointer: coarse) {
+  .reply .lead { margin-left: -14px; }
+  .card .pick-hit { top: 0; right: 0; }
+  .card[data-pickable] > a, .card[data-pickable] > .found-body { padding-right: 44px; }
+}
+
+/* Board columns fold only where all five sit side by side. */
+.column-tools { position: absolute; top: 6px; right: 6px; display: flex; align-items: center; }
+.board > section { position: relative; }
+.column-head { padding-right: 52px; }
+.column-tools .pick-hit { opacity: 0; transition: opacity 120ms; }
+.board > section:hover .column-tools .pick-hit, .column-tools:focus-within .pick-hit, [data-selecting] .column-tools .pick-hit { opacity: 1; }
+@media (hover: none) { .column-tools .pick-hit { opacity: 1; } }
+.col-fold { display: none; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-s); background: none; color: var(--text-3); cursor: pointer; }
+.col-fold:hover { background: var(--bg-hover); color: var(--text); }
+.col-fold .icon { transition: transform 160ms; }
+.col-fold[aria-expanded='true'] .icon { transform: rotate(90deg); }
+.fold-wide { display: none; }
+@media (min-width: 1101px) {
+  .col-fold { display: grid; }
+  .fold-wide { display: inline-flex; }
+  .board { grid-template-columns: var(--cols, repeat(5, minmax(0, 1fr))); }
+  .board > section[data-folded] { min-height: 0; padding-inline: 0; justify-items: center; align-content: start; gap: 4px; }
+  .board > section[data-folded] > :not(.column-tools, .column-head) { display: none; }
+  .board > section[data-folded] .column-tools { position: static; }
+  .board > section[data-folded] .column-tools .pick-hit { display: none; }
+  .board > section[data-folded] .column-head { padding: 8px 0 0; writing-mode: vertical-rl; gap: 8px; }
+  .board > section[data-folded] .column-head .count { writing-mode: horizontal-tb; }
+}
+@media (max-width: 760px) {
+  .column-tools { display: none; }
+  .bulk-bar { left: 0; bottom: 64px; max-width: calc(100vw - 32px); padding: 10px 10px 10px 14px; }
+  .bulk-end { margin-left: 0; }
+  body:has(.bulk-bar) .toast-area { bottom: 160px; }
+  .bulk-actions { flex: 1 1 100%; }
+  .bulk-actions .btn, .bulk-actions select { flex: 1; }
+}
+
+/* One job's history */
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block: -4px; }
+.panel-head .btn { height: 28px; }

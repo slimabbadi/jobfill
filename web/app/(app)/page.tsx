@@ -2,10 +2,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { STATUS_LABEL } from '@shared/types';
 import { Icon } from '@shared-ui/icons';
+import { Fold, FoldAll } from '@/components/bulk';
 import { FoundApplications } from '@/components/found-applications';
-import { ReviewEmail } from '@/components/review-email';
+import { ReplyList } from '@/components/reply-list';
 import { requireOwner } from '@/lib/auth';
-import { ago, daysSince, isThisWeek, longDate } from '@/lib/dates';
+import { ago, agoInline, daysSince, isThisWeek, longDate } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { contradicts, foundApplications, pendingEmails } from '@/lib/emails';
 import { listJobs } from '@/lib/jobs';
@@ -31,6 +32,15 @@ export default async function Today() {
   const longest = Math.max(QUIET_DAYS * 2, waiting[0]?.days ?? 0);
   const choices = jobs.map((j) => ({ id: j.id, label: [j.company, j.title].filter(Boolean).join(', '), status: j.status }));
 
+  // The sections on the page, for folding them all at once.
+  const sections = [
+    emails.length && 'replies',
+    found.length && 'found',
+    waiting.length && 'waiting',
+    interviewing.length && 'talking',
+    toSend.length && 'unsent',
+  ].filter((id): id is string => !!id);
+
   const headline = emails.length
     ? `${emails.length} ${emails.length === 1 ? 'reply' : 'replies'} to check`
     : quiet
@@ -50,7 +60,10 @@ export default async function Today() {
     <>
       <div className="topbar">
         <h1 className="crumb">Today</h1>
-        <span className="topbar-meta">{longDate(new Date())}</span>
+        <div className="topbar-actions">
+          <span className="topbar-meta">{longDate(new Date())}</span>
+          <FoldAll scope="today" ids={sections} />
+        </div>
       </div>
 
       <div className="content">
@@ -89,39 +102,46 @@ export default async function Today() {
         )}
 
         {emails.length > 0 && (
-          <section id="replies" aria-labelledby="replies-h">
-            <h3 id="replies-h" className="group">Replies to check <span className="count">{emails.length}</span></h3>
-            <div className="replies">
-              {emails.map((e) => (
-                <ReviewEmail
-                  key={e.id}
-                  email={{
-                    id: e.id,
-                    from: e.from,
-                    subject: e.subject,
-                    excerpt: e.excerpt,
-                    kind: e.kind,
-                    jobId: e.jobId,
-                    unsure: e.confidence !== null && e.confidence < 0.75,
-                    reason: e.reason,
-                    contradicts: contradicts(e) ? { kind: e.wordsKind!, phrase: e.phrase } : null,
-                    when: ago(e.receivedAt),
-                  }}
-                  jobs={choices}
-                />
-              ))}
-            </div>
-          </section>
+          <ReplyList
+            emails={emails.map((e) => ({
+              id: e.id,
+              from: e.from,
+              subject: e.subject,
+              excerpt: e.excerpt,
+              kind: e.kind,
+              jobId: e.jobId,
+              unsure: e.confidence !== null && e.confidence < 0.75,
+              reason: e.reason,
+              contradicts: contradicts(e) ? { kind: e.wordsKind!, phrase: e.phrase } : null,
+              when: ago(e.receivedAt),
+            }))}
+            jobs={choices}
+          />
         )}
 
-        {found.length > 0 && <FoundApplications found={found} />}
+        {found.length > 0 && (
+          <FoundApplications
+            found={found.map((f) => ({
+              key: f.key,
+              company: f.company,
+              role: f.role,
+              status: f.status,
+              ids: f.ids,
+              subject: f.subject,
+              disputed: f.disputed,
+              last: agoInline(f.last),
+            }))}
+          />
+        )}
 
         {waiting.length > 0 && (
-          <section id="waiting" aria-labelledby="waiting-h">
-            <div className="group-head">
-              <h3 id="waiting-h" className="group">Waiting to hear <span className="count">{waiting.length}</span></h3>
-              <p className="hint">Each line grows with every day of silence. Past {QUIET_DAYS} days, it’s worth a follow-up.</p>
-            </div>
+          <Fold
+            scope="today"
+            id="waiting"
+            title="Waiting to hear"
+            count={waiting.length}
+            hint={`Each line grows with every day of silence. Past ${QUIET_DAYS} days, it’s worth a follow-up.`}
+          >
             <ul className="list waiting" style={{ '--due': `${(QUIET_DAYS / longest) * 100}%` } as React.CSSProperties}>
               {waiting.slice(0, SHOWN).map((j) => (
                 <li key={j.id}>
@@ -136,13 +156,12 @@ export default async function Today() {
               ))}
             </ul>
             {waiting.length > SHOWN && <Link href="/board" className="more">See all {waiting.length}<Icon name="chevron" /></Link>}
-          </section>
+          </Fold>
         )}
 
         <div className="split">
           {interviewing.length > 0 && (
-            <section id="talking" aria-labelledby="talking-h">
-              <h3 id="talking-h" className="group">In conversation <span className="count">{interviewing.length}</span></h3>
+            <Fold scope="today" id="talking" title="In conversation" count={interviewing.length}>
               <ul className="list">
                 {interviewing.map((j) => (
                   <li key={j.id}>
@@ -153,12 +172,11 @@ export default async function Today() {
                   </li>
                 ))}
               </ul>
-            </section>
+            </Fold>
           )}
 
           {toSend.length > 0 && (
-            <section aria-labelledby="unsent-h">
-              <h3 id="unsent-h" className="group">Not sent yet <span className="count">{toSend.length}</span></h3>
+            <Fold scope="today" id="unsent" title="Not sent yet" count={toSend.length}>
               <ul className="list">
                 {toSend.slice(0, 5).map((j) => (
                   <li key={j.id}>
@@ -169,7 +187,7 @@ export default async function Today() {
                   </li>
                 ))}
               </ul>
-            </section>
+            </Fold>
           )}
         </div>
       </div>

@@ -256,6 +256,12 @@ Small, even radii, no pills except for deliberate chips. Controls and nav items 
 - **List:** one raised container, 12px radius, rows divided by hairlines, 52px minimum row, hover graphite.
 - **Panel / Setting:** raised, 12px radius, 18-20px padding; settings add a faintly lighter footer bar for actions.
 
+### Pick Box and Selection Bar
+A 16px checkbox in a 28px hit area (44px on coarse pointers), 4px radius, Signal Blue when checked or partly checked. On board cards it appears on hover, focus, once anything is picked, and always where there is no hover; on reply and found cards it is always there. A picked card gets a Signal Blue border and a 9% blue wash: blue means selected. While anything is picked, a floating bar (active graphite, strong hairline, Pop shadow, bottom-centred in the canvas) shows the count, an optional note about rows an action will leave alone, the actions, and Select all and Clear. The primary action carries its count ("Accept 5"). Shortcuts: Escape clears, Ctrl or Cmd+A picks the focused list. A toast that arrives while the bar is up sits above it.
+
+### Fold
+A section heading is a button with a chevron that turns 90 degrees when open and `aria-expanded`; whether it is open is remembered per browser. Board columns fold to a 48px strip on wide screens only.
+
 ### Status
 Dot (8px) and label (13px, 500, muted), coloured via a `--s` custom property per status. The inline status select shows the dot absolutely positioned inside the control and goes borderless until hover.
 

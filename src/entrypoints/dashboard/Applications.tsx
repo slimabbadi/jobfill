@@ -8,9 +8,13 @@ import { updateApplication } from '@/lib/store';
 import { isUnreachable, serverLink } from '@/lib/sync-client';
 import type { SyncStatus } from '@/lib/sync-client';
 import { norm } from '@/lib/text';
+import { PickBox } from '@/ui/Bulk';
 import { statusColor } from '@/ui/status';
+import { useSelection } from '@/ui/useSelection';
+import type { Selection } from '@/ui/useSelection';
 import type { StoreData } from '@/ui/useStore';
 import { AppDrawer } from './AppDrawer';
+import { ApplicationsBulk } from './ApplicationsBulk';
 
 type View = 'board' | 'list';
 
@@ -57,6 +61,10 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
     const q = norm(query);
     return applications.filter((a) => matches(a, q)).sort((a, b) => sortKey(b) - sortKey(a));
   }, [applications, query]);
+
+  // Only the list has checkboxes, and only the jobs the search shows can be picked.
+  const listed = useMemo(() => (view === 'list' ? visible.map((a) => a.id) : []), [view, visible]);
+  const picks = useSelection('applications', listed);
 
   const switchView = (v: View) => {
     setView(v);
@@ -107,8 +115,9 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
       ) : view === 'board' ? (
         <Board apps={visible} onOpen={setOpenId} />
       ) : (
-        <List apps={visible} onOpen={setOpenId} />
+        <List apps={visible} onOpen={setOpenId} picks={picks} />
       )}
+      <ApplicationsBulk apps={applications} picks={picks} total={listed.length} />
     </>
   );
 
@@ -223,12 +232,16 @@ function Board({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => 
   );
 }
 
-function List({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => void }) {
+function List({ apps, onOpen, picks }: { apps: Application[]; onOpen: (id: string) => void; picks: Selection }) {
+  const all = apps.length > 0 && picks.count === apps.length;
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
       <table className="table">
         <thead>
           <tr>
+            <th className="pick-col">
+              <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
+            </th>
             <th>Company</th>
             <th>Role</th>
             <th>Status</th>
@@ -241,7 +254,10 @@ function List({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => v
         </thead>
         <tbody>
           {apps.map((a) => (
-            <tr key={a.id}>
+            <tr key={a.id} data-selected={picks.has(a.id) || undefined}>
+              <td className="pick-col">
+                <PickBox checked={picks.has(a.id)} label={`Select ${a.company || a.title || 'job'}`} onPick={(range) => picks.toggle(a.id, range)} />
+              </td>
               <td>
                 <button type="button" className="linklike" onClick={() => onOpen(a.id)}>
                   {a.company || 'Unknown company'}

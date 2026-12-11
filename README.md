@@ -45,7 +45,8 @@ available, and scheduled backups continue. Turn it on again to resume without re
   rexx, SuccessFactors and more), including ones running on a company's own domain.
 - **Tracking:** filling a form puts the job on your board as *Filled, not sent*. Clicking
   the form's Submit button, or reaching a "thank you for applying" page, moves it to
-  *Applied*. Drag cards between columns as things move along, or add a job by its link.
+  *Applied*. Drag cards between columns as things move along, or add a job by its link. In the
+  list view, tick several jobs (shift-click for a range) to move or delete them together, with undo.
 - **Saved answers:** when you submit, answers you typed to questions your profile
   doesn't cover ("How did you hear about us?") are saved and reused on the next form.
   Edit or delete them on the Saved answers page.

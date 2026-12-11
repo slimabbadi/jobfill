@@ -1,0 +1,112 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+const run = promisify(execFile);
+const root = new URL('..', import.meta.url).pathname;
+
+const server = () => process.env.E2E_SERVER!;
+const headers = () => ({ authorization: `Bearer ${process.env.E2E_TOKEN!}`, 'content-type': 'application/json' });
+
+async function push(mutation: unknown) {
+  const response = await fetch(`${server()}/api/sync`, { method: 'POST', headers: headers(), body: JSON.stringify(mutation) });
+  expect(response.ok).toBe(true);
+}
+
+/** Puts applied jobs on the server, as a device would. Returns their ids. */
+async function seedJobs(prefix: string, companies: string[]) {
+  const now = Date.now();
+  const ids = companies.map((_, i) => `${prefix}-${i}`);
+  for (const [i, company] of companies.entries()) {
+    const job = {
+      id: ids[i], company, title: 'Engineer', location: '', url: '', urlKey: '', source: '', status: 'applied', notes: '',
+      appliedAt: now, createdAt: now, updatedAt: now, history: [{ status: 'applied', at: now }],
+    };
+    await push({ kind: 'upsert', job });
+  }
+  return ids;
+}
+
+/** The statuses the server holds, so a test checks what was saved, not just what is drawn. */
+async function statuses(ids: string[]) {
+  const response = await fetch(`${server()}/api/sync?cursor=0`, { headers: headers() });
+  const { changes } = (await response.json()) as { changes: { kind: string; job?: { id: string; status: string } }[] };
+  return Object.fromEntries(ids.map((id) => [id, changes.find((c) => c.job?.id === id)?.job?.status]));
+}
+
+const forget = async (ids: string[]) => {
+  for (const id of ids) await push({ kind: 'delete', id, updatedAt: Date.now() + 60_000 });
+};
+
+const stageCount = (page: Page, name: string) => page.locator('.board > section', { has: page.getByRole('heading', { name }) }).locator('.column-head .count');
+
+test('picks jobs on the board, moves them together, and undoes the move', async ({ page }) => {
+  const ids = await seedJobs('bulk-board', ['Bulkco Alpha', 'Bulkco Beta', 'Bulkco Gamma', 'Bulkco Delta']);
+  try {
+    await page.goto(`${server()}/board`);
+    // The search narrows what "select all" means.
+    await page.getByLabel('Search jobs').fill('Bulkco');
+    await page.getByLabel('Select Bulkco Alpha').check();
+    await page.getByLabel('Select Bulkco Gamma').click({ modifiers: ['Shift'] });
+    await expect(page.getByText('3 selected')).toBeVisible();
+
+    await page.getByLabel('Move selected jobs to').selectOption('interviewing');
+    await expect(page.getByText('3 jobs moved to Interviewing.')).toBeVisible();
+    await expect(page.getByText('selected')).toBeHidden();
+    await expect.poll(() => statuses(ids)).toEqual({
+      'bulk-board-0': 'interviewing', 'bulk-board-1': 'interviewing', 'bulk-board-2': 'interviewing', 'bulk-board-3': 'applied',
+    });
+    await expect(stageCount(page, 'Interviewing')).toHaveText('3');
+
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByText('Moved 3 jobs back.')).toBeVisible();
+    await expect.poll(() => statuses(ids)).toEqual(Object.fromEntries(ids.map((id) => [id, 'applied'])));
+
+    // Ctrl+A picks what the search shows, and Escape lets go.
+    await page.getByLabel('Select Bulkco Delta').focus();
+    await page.keyboard.press('Control+A');
+    await expect(page.getByText('4 selected')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('4 selected')).toBeHidden();
+  } finally {
+    await forget(ids);
+  }
+});
+
+test('accepts every reply that has a job, together, and undoes it', async ({ page }) => {
+  const ids = await seedJobs('bulk-reply', ['Replyco One', 'Replyco Two', 'Replyco Three']);
+  try {
+    const mail = [
+      { id: 'bulk-mail-0', jobId: ids[0], subject: 'Replyco interview', kind: 'interview' },
+      { id: 'bulk-mail-1', jobId: ids[1], subject: 'Replyco offer', kind: 'offer' },
+      { id: 'bulk-mail-2', jobId: ids[2], subject: 'Replyco rejection', kind: 'rejected' },
+    ];
+    await run('pnpm', ['--dir', 'web', 'exec', 'tsx', 'scripts/e2e-emails.ts', JSON.stringify(mail)], {
+      cwd: root, env: { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL },
+    });
+
+    await page.goto(server());
+    await expect(page.getByRole('button', { name: /Replies to check/ })).toBeVisible();
+    // Nothing changes until it is accepted.
+    expect(await statuses(ids)).toEqual(Object.fromEntries(ids.map((id) => [id, 'applied'])));
+
+    await page.getByRole('button', { name: 'Select all' }).click();
+    await page.getByRole('button', { name: 'Accept 3' }).click();
+    await expect(page.getByText('3 replies accepted, 3 statuses changed.')).toBeVisible();
+    await expect.poll(() => statuses(ids)).toEqual({ 'bulk-reply-0': 'interviewing', 'bulk-reply-1': 'offer', 'bulk-reply-2': 'rejected' });
+    await expect(page.getByLabel(/Select reply:/)).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByText('3 replies back in Replies to check.')).toBeVisible();
+    await expect.poll(() => statuses(ids)).toEqual(Object.fromEntries(ids.map((id) => [id, 'applied'])));
+    await expect(page.getByLabel(/Select reply:/)).toHaveCount(3);
+
+    // Folding a section is remembered.
+    await page.getByRole('button', { name: /Replies to check/ }).click();
+    await page.reload();
+    await expect(page.getByRole('button', { name: /Replies to check/ })).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    await forget(ids);
+  }
+});

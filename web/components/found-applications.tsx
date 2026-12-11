@@ -1,8 +1,12 @@
+'use client';
+
+import { useMemo, useState } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
+import { Fold, PickBox, SelectionBar } from '@/components/bulk';
+import { plural, useAddFound, useIgnore } from '@/components/use-bulk';
 import { addFoundAction, ignoreFoundAction } from '@/lib/actions';
-import { agoInline } from '@/lib/dates';
-import type { FoundApplication } from '@/lib/emails';
+import { useSelection } from '@shared-ui/useSelection';
 
 const STAGE: Partial<Record<Status, string>> = {
   applied: 'Applied',
@@ -11,24 +15,73 @@ const STAGE: Partial<Record<Status, string>> = {
   rejected: 'Rejected',
 };
 
-/** Applications seen in the mail that aren't on the board. Check the name, then add or ignore. */
-export function FoundApplications({ found }: { found: FoundApplication[] }) {
+export interface FoundItem {
+  key: string;
+  company: string;
+  role: string;
+  status: Status;
+  ids: string[];
+  subject: string;
+  /** Word matching read one of its emails differently from the model. */
+  disputed: boolean;
+  /** How long ago the last email came, already worded. */
+  last: string;
+}
+
+/**
+ * Applications seen in the mail that aren't on the board. Check the name, then add or ignore, one by
+ * one or together. Adding together uses the company and role as they are in each card now.
+ */
+export function FoundApplications({ found }: { found: FoundItem[] }) {
+  const order = useMemo(() => found.map((f) => f.key), [found]);
+  const picks = useSelection('found', order);
+  // The company and role as they are in each card now, so a name the owner fixed is the name that is added.
+  const [edits, setEdits] = useState<Record<string, { company?: string; role?: string }>>({});
+  const nameOf = (f: FoundItem) => (edits[f.key]?.company ?? f.company).trim();
+  const roleOf = (f: FoundItem) => (edits[f.key]?.role ?? f.role).trim();
+  const edit = (key: string, change: { company?: string; role?: string }) => setEdits((now) => ({ ...now, [key]: { ...now[key], ...change } }));
+
+  const picked = found.filter((f) => picks.has(f.key));
+  const ready = picked.filter((f) => nameOf(f) && !f.disputed);
+  const left = picked.length - ready.length;
+  const adding = useAddFound(picks.clear);
+  const ignoring = useIgnore('found', (n) => plural(n, 'application'), picks.clear);
+  const busy = adding.busy || ignoring.busy;
+
+  const everyone = picks.count === found.length;
   return (
-    <section id="found" aria-labelledby="found-h">
-      <div className="group-head">
-        <h3 id="found-h" className="group">Found in your email <span className="count">{found.length}</span></h3>
-        <p className="hint">Applications your inbox knows about that aren’t on the board yet. Check the company, then add them.</p>
-      </div>
-      <div className="replies">
+    <Fold
+      scope="today"
+      id="found"
+      title="Found in your email"
+      count={found.length}
+      hint="Applications your inbox knows about that aren’t on the board yet. Check the company, then add them."
+      tools={found.length > 1 && (
+        <span className="group-tools">
+          <button type="button" className="btn quiet" onClick={everyone ? picks.clear : picks.selectAll}>
+            {everyone ? 'Select none' : 'Select all'}
+          </button>
+        </span>
+      )}
+    >
+      <div className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
         {found.map((app) => {
           const emails = app.ids.length;
           return (
-            <form key={app.key} action={addFoundAction} className="reply">
+            <form
+              key={app.key}
+              action={addFoundAction}
+              className="reply"
+              data-selected={picks.has(app.key) || undefined}
+            >
               {app.ids.map((id) => <input key={id} type="hidden" name="id" value={id} />)}
               <header>
-                <h4 className={`status s-${app.status}`}>{STAGE[app.status] ?? STATUS_LABEL[app.status]}</h4>
+                <div className="lead">
+                  <PickBox checked={picks.has(app.key)} label={`Select ${app.company || app.subject || 'application'}`} onPick={(range) => picks.toggle(app.key, range)} />
+                  <h4 className={`status s-${app.status}`}>{STAGE[app.status] ?? STATUS_LABEL[app.status]}</h4>
+                </div>
                 <span className="when">
-                  {emails} {emails === 1 ? 'email' : 'emails'}, last {agoInline(app.last)}
+                  {emails} {emails === 1 ? 'email' : 'emails'}, last {app.last}
                 </span>
               </header>
               <p className="subject">{app.subject || 'No subject'}</p>
@@ -38,11 +91,11 @@ export function FoundApplications({ found }: { found: FoundApplication[] }) {
               <div className="decide">
                 <label className="field">
                   <span>Company</span>
-                  <input name="company" defaultValue={app.company} required maxLength={200} placeholder="Company name" />
+                  <input name="company" value={edits[app.key]?.company ?? app.company} onChange={(e) => edit(app.key, { company: e.target.value })} required maxLength={200} placeholder="Company name" />
                 </label>
                 <label className="field">
                   <span>Role</span>
-                  <input name="role" defaultValue={app.role} maxLength={300} placeholder="Optional" />
+                  <input name="role" value={edits[app.key]?.role ?? app.role} onChange={(e) => edit(app.key, { role: e.target.value })} maxLength={300} placeholder="Optional" />
                 </label>
                 <div className="decide-actions">
                   <button type="submit" formAction={ignoreFoundAction} formNoValidate className="btn">Ignore</button>
@@ -53,6 +106,19 @@ export function FoundApplications({ found }: { found: FoundApplication[] }) {
           );
         })}
       </div>
-    </section>
+      {picks.count > 0 && (
+        <SelectionBar
+          label="Selected applications"
+          count={picks.count}
+          total={found.length}
+          note={left ? `${plural(left, 'application')} won’t be added: no company name, or flagged. Check those one by one.` : undefined}
+          onSelectAll={picks.selectAll}
+          onClear={picks.clear}
+        >
+          <button type="button" className="btn" disabled={busy} onClick={() => ignoring.ignore(picked.flatMap((f) => f.ids), picked.length)}>Ignore {picks.count}</button>
+          <button type="button" className="btn primary" disabled={busy || !ready.length} onClick={() => adding.add(ready.map((f) => ({ ids: f.ids, company: nameOf(f), role: roleOf(f) })), 'the board')}>Add {ready.length}</button>
+        </SelectionBar>
+      )}
+    </Fold>
   );
 }

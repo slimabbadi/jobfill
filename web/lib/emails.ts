@@ -360,7 +360,12 @@ export async function foundApplications(db: Db): Promise<FoundApplication[]> {
 }
 
 /** Puts a found application on the board, at the stage its latest email shows, and files its emails there. */
-export function addFound(db: Db, ids: string[], company: string, role: string): Promise<string | null> {
+export async function addFound(db: Db, ids: string[], company: string, role: string): Promise<string | null> {
+  return (await addFoundJob(db, ids, company, role))?.id ?? null;
+}
+
+/** Like addFound, and says whether the job is new or was already on the board. Job and emails commit together. */
+export function addFoundJob(db: Db, ids: string[], company: string, role: string): Promise<{ id: string; created: boolean } | null> {
   return writeJobs(db, async (tx) => {
     const rows = await tx
       .select({ id: emails.id, kind: emails.kind, receivedAt: emails.receivedAt })
@@ -371,7 +376,7 @@ export function addFound(db: Db, ids: string[], company: string, role: string): 
     if (!rows.length) return null;
     const first = rows[0];
     const last = rows[rows.length - 1];
-    const { id } = await addJob(
+    const { id, existed } = await addJob(
       tx,
       { company, title: role, location: '', url: '', notes: '', appliedAt: first.receivedAt },
       'applied',
@@ -382,7 +387,7 @@ export function addFound(db: Db, ids: string[], company: string, role: string): 
       .update(emails)
       .set({ state: 'accepted', jobId: id })
       .where(inArray(emails.id, rows.map((r) => r.id)));
-    return id;
+    return { id, created: !existed };
   });
 }
 
