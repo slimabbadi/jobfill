@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or update the GitHub Actions self-hosted runner for slimbabbadi/jobfill
+# Install or update the GitHub Actions self-hosted runner for slimabbadi/jobfill
 # on this Linux x64 machine.
 #
 # What it does, idempotently:
