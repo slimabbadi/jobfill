@@ -105,16 +105,31 @@ describe('matching a LinkedIn posting', () => {
     expect(createLinkedInMatcher([job])(posting)).toEqual({ confidence: 'name', job });
   });
 
-  it('skips unrelated and fuzzy matches', () => {
+  it('skips unrelated companies and falls back to the company for fuzzy titles', () => {
     const match = createLinkedInMatcher([job]);
     expect(match({ ...posting, company: 'Example.com' })).toBeUndefined();
-    expect(match({ ...posting, title: 'Senior Platform Engineer' })).toBeUndefined();
-    expect(match({ ...posting, title: 'Platform Engineering' })).toBeUndefined();
+    expect(match({ ...posting, title: 'Senior Platform Engineer' })).toEqual({ confidence: 'company', job });
+    expect(match({ ...posting, title: 'Platform Engineering' })).toEqual({ confidence: 'company', job });
   });
 
-  it('skips ambiguous names and two different LinkedIn posting IDs', () => {
+  it('falls back to the company for ambiguous names and two different LinkedIn posting IDs', () => {
     const other = { ...job, url: 'https://jobs.example.com/another' };
-    expect(createLinkedInMatcher([job, other])(posting)).toBeUndefined();
-    expect(createLinkedInMatcher([{ ...job, url: `${origin}/jobs/view/202` }])(posting)).toBeUndefined();
+    expect(createLinkedInMatcher([job, other])(posting)).toEqual({ confidence: 'company', job });
+    const elsewhere = { ...job, url: `${origin}/jobs/view/202` };
+    expect(createLinkedInMatcher([elsewhere])(posting)).toEqual({ confidence: 'company', job: elsewhere });
+  });
+
+  it('tags the company with its latest applied or rejected job and ignores other statuses', () => {
+    const rejected = { ...job, title: 'Data Engineer', status: 'rejected' as const, updatedAt: 2 };
+    const saved = { ...job, title: 'SRE', status: 'saved' as const, updatedAt: 3 };
+    const role = { ...posting, title: 'Designer' };
+    expect(createLinkedInMatcher([job, rejected, saved])(role)).toEqual({ confidence: 'company', job: rejected });
+    expect(createLinkedInMatcher([saved])(role)).toBeUndefined();
+  });
+
+  it('uses the company when this posting is tracked without an applied or rejected status', () => {
+    const saved = { ...job, url: `${origin}/jobs/view/101`, status: 'saved' as const, updatedAt: 1 };
+    expect(createLinkedInMatcher([job, saved])(posting)).toEqual({ confidence: 'company', job });
+    expect(createLinkedInMatcher([{ ...job, status: 'saved' as const }])(posting)).toBeUndefined();
   });
 });

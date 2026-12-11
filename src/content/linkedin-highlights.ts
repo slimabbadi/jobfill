@@ -70,10 +70,9 @@ function badgeFor(match: ReturnType<ReturnType<typeof createLinkedInMatcher>>) {
   if (!match) return undefined;
   const { job, confidence } = match;
   const rejected = job.status === 'rejected';
-  if (!rejected && job.status !== 'applied' && job.status !== 'interviewing' && job.status !== 'offer') return undefined;
-
   const status = rejected ? 'rejected' : 'applied';
   if (confidence === 'name') return { status: `possible-${status}`, text: `Possibly ${status}` };
+  if (confidence === 'company') return { status: `company-${status}`, text: `${rejected ? 'Rejected' : 'Applied'} here before` };
 
   const label = rejected ? 'Rejected' : 'Applied';
   const at = rejected

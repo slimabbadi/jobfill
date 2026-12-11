@@ -1,11 +1,13 @@
 /* LinkedIn supplies the text color and theme. These dots match Jobfill's status tokens. */
 [data-jobfill-linkedin-status="applied"],
-[data-jobfill-linkedin-status="possible-applied"] {
+[data-jobfill-linkedin-status="possible-applied"],
+[data-jobfill-linkedin-status="company-applied"] {
   --jobfill-linkedin-color: #5c9dfa;
 }
 
 [data-jobfill-linkedin-status="rejected"],
-[data-jobfill-linkedin-status="possible-rejected"] {
+[data-jobfill-linkedin-status="possible-rejected"],
+[data-jobfill-linkedin-status="company-rejected"] {
   --jobfill-linkedin-color: #f2727f;
 }
 
@@ -36,4 +38,10 @@
   height: 8px;
   border-radius: 50%;
   background-color: var(--jobfill-linkedin-color);
+}
+
+/* Another role at the same company: a ring instead of a dot, so it reads as weaker than this posting's own status. */
+[data-jobfill-linkedin-status^="company-"] [data-jobfill-linkedin-badge]::before {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--jobfill-linkedin-color);
 }

@@ -1,5 +1,5 @@
 import { norm } from './text';
-import type { Application } from './types';
+import type { Application, Status } from './types';
 
 export const LINKEDIN_HOST = 'linkedin.com';
 const JOBS_PATH = /^\/jobs(?:\/?$|\/(?:search|collections|view)(?:\/|$))/;
@@ -23,6 +23,10 @@ interface Posting {
 
 type TrackedJob = Pick<Application, 'url' | 'urlKey' | 'company' | 'title' | 'status' | 'appliedAt' | 'updatedAt' | 'history'>;
 
+/** Statuses the highlighter shows: you applied (and maybe moved on) or were rejected. */
+const MARKED = new Set<Status>(['applied', 'interviewing', 'offer', 'rejected']);
+export const isMarked = (job: Pick<TrackedJob, 'status'>) => MARKED.has(job.status);
+
 export function postingNameKey({ company, title }: Posting): string | undefined {
   const name = norm(company);
   const role = norm(title);
@@ -33,6 +37,7 @@ export function postingNameKey({ company, title }: Posting): string | undefined 
 export function createLinkedInMatcher(jobs: readonly TrackedJob[]) {
   const byId = new Map<string, TrackedJob>();
   const byName = new Map<string, { id?: string; job: TrackedJob }[]>();
+  const byCompany = new Map<string, TrackedJob>();
 
   for (const job of jobs) {
     const id = linkedInJobId(job.url) ?? linkedInJobId(job.urlKey);
@@ -46,17 +51,27 @@ export function createLinkedInMatcher(jobs: readonly TrackedJob[]) {
       matches.push({ id, job });
       byName.set(name, matches);
     }
+    const company = norm(job.company);
+    if (company && isMarked(job)) {
+      const previous = byCompany.get(company);
+      if (!previous || job.updatedAt > previous.updatedAt) byCompany.set(company, job);
+    }
   }
 
-  return (posting: Posting): { confidence: 'id' | 'name'; job: TrackedJob } | undefined => {
+  // Another role at a company you applied to or were rejected by, when this posting isn't marked itself.
+  const companyMatch = (posting: Posting) => {
+    const job = byCompany.get(norm(posting.company));
+    return job ? { confidence: 'company' as const, job } : undefined;
+  };
+
+  return (posting: Posting): { confidence: 'id' | 'name' | 'company'; job: TrackedJob } | undefined => {
     const exact = posting.id ? byId.get(posting.id) : undefined;
-    if (exact) return { confidence: 'id', job: exact };
+    if (exact) return isMarked(exact) ? { confidence: 'id', job: exact } : companyMatch(posting);
 
     const name = postingNameKey(posting);
-    if (!name) return undefined;
     // Two different LinkedIn IDs are different postings, even when their titles coincide.
-    const [candidate, second] = byName.get(name)?.filter(({ id }) => !posting.id || !id) ?? [];
-    if (candidate && !second) return { confidence: 'name', job: candidate.job };
-    return undefined;
+    const [candidate, second] = (name && byName.get(name)?.filter(({ id }) => !posting.id || !id)) || [];
+    if (candidate && !second && isMarked(candidate.job)) return { confidence: 'name', job: candidate.job };
+    return companyMatch(posting);
   };
 }

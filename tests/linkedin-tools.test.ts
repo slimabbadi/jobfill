@@ -162,3 +162,25 @@ it('uses the active URL for detail headers without a posting link', () => {
   highlights.render(new URL(`${origin}/jobs/view/202/`), match);
   expect(document.querySelector(`section ${badge}`)?.textContent).toBe('Rejected');
 });
+
+it('tags other roles at a company you applied to or were rejected by', () => {
+  document.body.innerHTML = `
+    <article data-job-id="303">
+      <a class="job-card-list__title" href="/jobs/view/303">Data Engineer</a>
+      <p class="job-card-container__company-name">Example Labs</p>
+    </article>
+    <article data-job-id="404">
+      <a class="job-card-list__title" href="/jobs/view/404">Designer</a>
+      <p class="job-card-container__company-name">Other Co</p>
+    </article>
+  `;
+  const match = createLinkedInMatcher([
+    application('202', { company: 'Example Labs', title: 'Research Engineer', status: 'rejected', history: [] }),
+  ]);
+  createLinkedInHighlights(document).render(new URL(`${origin}/jobs/search/`), match);
+
+  const card = document.querySelector('[data-job-id="303"]');
+  expect(card?.getAttribute('data-jobfill-linkedin-status')).toBe('company-rejected');
+  expect(card?.querySelector(badge)?.textContent).toBe('Rejected here before');
+  expect(document.querySelector(`[data-job-id="404"] ${badge}`)).toBeNull();
+});
