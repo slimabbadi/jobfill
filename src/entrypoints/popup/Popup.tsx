@@ -6,6 +6,8 @@ import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { useStore } from '@/ui/useStore';
 import { statusColor } from '@/ui/status';
 import { getSettings, saveSettings } from '@/lib/store';
+import { serverJobLink, serverLink } from '@/lib/sync-client';
+import { useSyncStatus } from '@/ui/useSyncStatus';
 
 async function activeTabId(): Promise<number | undefined> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -18,13 +20,15 @@ async function send<T>(msg: Message): Promise<T | undefined> {
   return (await browser.tabs.sendMessage(tabId, msg)) as T | undefined;
 }
 
-const openDashboard = (hash = '') => {
-  void browser.tabs.create({ url: browser.runtime.getURL(`/dashboard.html#${hash}`) });
+const openTab = (url: string) => {
+  void browser.tabs.create({ url });
   window.close();
 };
+const openDashboard = (hash = '') => openTab(browser.runtime.getURL(`/dashboard.html#${hash}`));
 
 export function Popup() {
   const data = useStore();
+  const sync = useSyncStatus();
   const [page, setPage] = useState<PageInfo | null>(null);
   const [unreachable, setUnreachable] = useState(false);
   const [message, setMessage] = useState('');
@@ -66,13 +70,17 @@ export function Popup() {
 
   const apps = data?.applications ?? [];
   const existing = page?.existing;
+  const boardLink = sync && serverLink(sync, '/board');
+  // `existing` was read when the popup opened; sync may have changed the job's id since.
+  const synced = existing && apps.find((app) => app.id === existing.id);
+  const jobLink = sync && synced && serverJobLink(sync, synced.id);
 
   return (
     <div className="popup">
       <div className="popup-head">
         <strong>Jobfill</strong>
-        <button className="btn quiet" type="button" onClick={() => openDashboard()}>
-          Open dashboard
+        <button className="btn quiet" type="button" onClick={() => (boardLink ? openTab(boardLink) : openDashboard())}>
+          {boardLink ? 'Open jobs board' : 'Open dashboard'}
         </button>
       </div>
 
@@ -108,6 +116,11 @@ export function Popup() {
               {STATUS_LABEL[existing.status]}
               {existing.appliedAt ? `, ${relativeDay(existing.appliedAt).toLowerCase()}` : ''}
             </span>
+          )}
+          {jobLink && (
+            <button className="btn quiet small" type="button" onClick={() => openTab(jobLink)}>
+              Open on your server
+            </button>
           )}
         </div>
       ) : null}

@@ -224,3 +224,57 @@ it('detects a restore before pushing pending changes and keeps those changes beh
   expect(storage.get('applications')).toEqual([saved]);
   expect(await engine.getSyncStatus()).toMatchObject({ pending: 0 });
 });
+
+it('builds server links only from the stored address, and only while sync is on', async () => {
+  const engine = await import('../src/lib/sync-client');
+  fetchServer.mockRejectedValue(new Error('offline'));
+  expect(engine.serverLink(await engine.getSyncStatus(), '/board')).toBeUndefined();
+
+  await engine.configureSync(`${server}/`, token);
+  const status = await engine.getSyncStatus();
+  expect(engine.serverLink(status, '/board')).toBe(`${server}/board`);
+  expect(engine.serverLink(status, '/')).toBe(`${server}/`);
+  expect(engine.serverLink({ ...status, url: 'https://evil.example.net/path?x=1' }, '/board')).toBeUndefined();
+  expect(engine.serverLink({ ...status, url: 'http://jobs.example.com' }, '/board')).toBeUndefined();
+  expect(engine.serverLink({ ...status, enabled: false }, '/board')).toBeUndefined();
+
+  await engine.pauseSync();
+  expect(engine.serverLink(await engine.getSyncStatus(), '/board')).toBeUndefined();
+});
+
+it('links a job on the server only once its id is the server’s', async () => {
+  const engine = await import('../src/lib/sync-client');
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST'
+      ? Response.json({ kind: 'upsert', job: { ...JSON.parse(String(init.body)).job, id: 'server job/1' } })
+      : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  expect(engine.serverJobLink(await engine.getSyncStatus(), saved.id)).toBeUndefined();
+
+  await engine.kickSync();
+  const [synced] = storage.get('applications') as Application[];
+  if (!synced) throw new Error('Expected the synced job');
+  expect(synced.id).toBe('server job/1');
+  expect(engine.serverJobLink(await engine.getSyncStatus(), synced.id)).toBe(`${server}/jobs/server%20job%2F1`);
+});
+
+it('reports an unreachable server from the stored error, and clears it after a good sync', async () => {
+  const engine = await import('../src/lib/sync-client');
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  expect(engine.isUnreachable(await engine.getSyncStatus())).toBe(true);
+
+  fetchServer.mockResolvedValue(Response.json({ changes: [], cursor: 1, more: false }));
+  now += 60_000;
+  await engine.kickSync();
+  expect(engine.isUnreachable(await engine.getSyncStatus())).toBe(false);
+
+  fetchServer.mockResolvedValue(new Response('no', { status: 401 }));
+  await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ error: expect.stringContaining('rejected') });
+  expect(engine.isUnreachable(await engine.getSyncStatus())).toBe(false);
+});

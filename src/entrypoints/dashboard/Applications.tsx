@@ -1,9 +1,12 @@
 import type { CSSProperties } from 'react';
 import { useMemo, useState } from 'react';
+import { browser } from 'wxt/browser';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { updateApplication } from '@/lib/store';
+import { isUnreachable, serverLink } from '@/lib/sync-client';
+import type { SyncStatus } from '@/lib/sync-client';
 import { norm } from '@/lib/text';
 import { statusColor } from '@/ui/status';
 import type { StoreData } from '@/ui/useStore';
@@ -18,7 +21,30 @@ function matches(a: Application, q: string): boolean {
 
 const sortKey = (a: Application) => a.appliedAt ?? a.updatedAt;
 
-export function Applications({ data }: { data: StoreData }) {
+/** With sync on, the web app is the dashboard for jobs; the local list below is the offline fallback. */
+function ServerJobs({ sync }: { sync: SyncStatus }) {
+  const board = serverLink(sync, '/board');
+  const today = serverLink(sync, '/');
+  if (!board || !today) return null;
+  return (
+    <section className="setting" aria-labelledby="server-jobs-h">
+      <div className="setting-body">
+        <h2 id="server-jobs-h">Your jobs live on your Jobfill server</h2>
+        <p>Track, move and review them there. This browser keeps a copy that works offline.</p>
+      </div>
+      <div className="setting-foot">
+        <button className="btn quiet" type="button" onClick={() => void browser.tabs.create({ url: today })}>
+          Open Today
+        </button>
+        <button className="btn primary" type="button" onClick={() => void browser.tabs.create({ url: board })}>
+          Open jobs board
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatus }) {
   const { applications, settings } = data;
   const [query, setQuery] = useState('');
   const [view, setView] = useState<View>(() => (localStorage.getItem('jobfill:view') as View) || 'board');
@@ -38,6 +64,53 @@ export function Applications({ data }: { data: StoreData }) {
   };
 
   const open = openId === 'new' ? null : applications.find((a) => a.id === openId);
+
+  const serverOn = !!sync && !!serverLink(sync, '/board');
+  // Collapsed while sync is on, unless the server can't be reached. A choice made by the reader wins.
+  const unreachable = !!sync && isUnreachable(sync);
+  const [picked, setPicked] = useState<boolean>();
+  const expanded = picked ?? unreachable;
+
+  const list = (
+    <>
+      <div className="toolbar">
+        <input
+          type="search"
+          placeholder="Search company, role, notes"
+          aria-label="Search applications"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="segmented" role="group" aria-label="View">
+          {(['board', 'list'] as const).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => switchView(v)}>
+              {v === 'board' ? 'Board' : 'List'}
+            </button>
+          ))}
+        </div>
+        <button className={serverOn ? 'btn' : 'btn primary'} type="button" onClick={() => setOpenId('new')}>
+          Add job
+        </button>
+      </div>
+
+      {applications.length === 0 ? (
+        <div className="empty">
+          <h2>No applications yet</h2>
+          <p className="muted">
+            Open a job application and click <strong>Fill application</strong> at the bottom right of the page. When you
+            submit, Jobfill logs it here. You can also add a job by its link.
+          </p>
+          <button className="btn" type="button" onClick={() => setOpenId('new')}>
+            Add a job by link
+          </button>
+        </div>
+      ) : view === 'board' ? (
+        <Board apps={visible} onOpen={setOpenId} />
+      ) : (
+        <List apps={visible} onOpen={setOpenId} />
+      )}
+    </>
+  );
 
   return (
     <>
@@ -65,41 +138,29 @@ export function Applications({ data }: { data: StoreData }) {
         </dl>
       </header>
 
-      <div className="toolbar">
-        <input
-          type="search"
-          placeholder="Search company, role, notes"
-          aria-label="Search applications"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="segmented" role="group" aria-label="View">
-          {(['board', 'list'] as const).map((v) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => switchView(v)}>
-              {v === 'board' ? 'Board' : 'List'}
-            </button>
-          ))}
-        </div>
-        <button className="btn primary" type="button" onClick={() => setOpenId('new')}>
-          Add job
-        </button>
-      </div>
-
-      {applications.length === 0 ? (
-        <div className="empty">
-          <h2>No applications yet</h2>
-          <p className="muted">
-            Open a job application and click <strong>Fill application</strong> at the bottom right of the page. When you
-            submit, Jobfill logs it here. You can also add a job by its link.
-          </p>
-          <button className="btn" type="button" onClick={() => setOpenId('new')}>
-            Add a job by link
-          </button>
-        </div>
-      ) : view === 'board' ? (
-        <Board apps={visible} onOpen={setOpenId} />
+      {serverOn && sync ? (
+        <>
+          <ServerJobs sync={sync} />
+          <details
+            className="local-jobs"
+            open={expanded}
+            onToggle={(e) => {
+              if (e.currentTarget.open !== expanded) setPicked(e.currentTarget.open);
+            }}
+          >
+            <summary>Jobs saved in this browser</summary>
+            <div className="local-jobs-body">
+              {unreachable && (
+                <p className="hint" role="status">
+                  Couldn’t reach your server, so this is the copy saved in this browser.
+                </p>
+              )}
+              {list}
+            </div>
+          </details>
+        </>
       ) : (
-        <List apps={visible} onOpen={setOpenId} />
+        list
       )}
 
       {(openId === 'new' || open) && <AppDrawer key={openId} app={open ?? null} onClose={() => setOpenId(null)} />}

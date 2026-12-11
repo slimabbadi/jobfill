@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { Icon, Mark } from '@/ui/icons';
 import { useStore } from '@/ui/useStore';
+import { useSyncStatus } from '@/ui/useSyncStatus';
 import { isStale } from '@/lib/dates';
 import { backupFileName, backupJson, downloadText, markBackedUp } from '@/lib/backup';
 import { Applications } from './Applications';
@@ -29,6 +30,7 @@ export async function exportBackup() {
 
 export function App() {
   const data = useStore();
+  const sync = useSyncStatus();
   const [page, setPage] = useState<PageId>(pageFromHash);
 
   useEffect(() => {
@@ -84,7 +86,7 @@ export function App() {
             </button>
           </div>
         )}
-        {page === 'applications' && <Applications data={data} />}
+        {page === 'applications' && <Applications data={data} sync={sync} />}
         {page === 'profile' && <ProfilePage data={data} />}
         {page === 'answers' && <AnswersPage answers={data.answers} />}
         {page === 'settings' && <SettingsPage data={data} />}

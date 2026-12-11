@@ -30,6 +30,8 @@ export interface SyncStatus {
   url: string;
   enabled: boolean;
   pending: number;
+  /** Jobs with a change still waiting to be sent. Their local id may not be the server's yet. */
+  pendingIds: string[];
   lastSync?: number;
   error?: string;
 }
@@ -44,6 +46,7 @@ export async function getSyncStatus(): Promise<SyncStatus> {
     url: state?.url ?? '',
     enabled: !!state?.token,
     pending: state?.queue.length ?? 0,
+    pendingIds: [...new Set(state?.queue.map(jobId))],
     lastSync: state?.lastSync,
     error: state?.error,
   };
@@ -88,17 +91,42 @@ export async function restoreLocalBackup(data: Shape): Promise<void> {
   kickSync();
 }
 
-function credentials(rawUrl: string, rawToken: string): Credentials {
-  const url = URL.parse(rawUrl.trim());
+/** The server's origin when `raw` is an HTTPS (or localhost) address with no path, credentials, query or hash. */
+function serverOrigin(raw: string): string | undefined {
+  const url = URL.parse(raw.trim());
   const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (!url || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
-      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-    throw new Error('Enter the server’s HTTPS address, without a path.');
-  }
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) return undefined;
+  return url.origin;
+}
+
+function credentials(rawUrl: string, rawToken: string): Credentials {
+  const url = serverOrigin(rawUrl);
+  if (!url) throw new Error('Enter the server’s HTTPS address, without a path.');
   const token = rawToken.trim();
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Copy a device token from the server’s Browser extension settings.');
-  return { url: url.origin, token };
+  return { url, token };
 }
+
+/**
+ * A page of the web app, built only from the stored server address. Undefined when sync is off or the stored
+ * address fails the same check that setup applies.
+ */
+export function serverLink(status: Pick<SyncStatus, 'url' | 'enabled'>, path: '/' | '/board' | `/jobs/${string}`): string | undefined {
+  const origin = status.enabled ? serverOrigin(status.url) : undefined;
+  return origin && new URL(path, origin).href;
+}
+
+/**
+ * The job's page on the server, or undefined while its id may still be a local one. A job with a change waiting
+ * to send can still carry a local id; the server swaps in its own when it accepts the change.
+ */
+export function serverJobLink(status: SyncStatus, id: string): string | undefined {
+  return status.pendingIds.includes(id) ? undefined : serverLink(status, `/jobs/${encodeURIComponent(id)}`);
+}
+
+const UNREACHABLE = 'Couldn’t reach the server. Check the address and your connection.';
+export const isUnreachable = (status: Pick<SyncStatus, 'enabled' | 'error'>) => status.enabled && status.error === UNREACHABLE;
 
 /** The server refused a change as invalid; sending it again can never succeed. */
 class Refused extends Error {}
@@ -119,7 +147,7 @@ async function request(config: Credentials, cursor: number, mutation?: SyncMutat
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new Error('Couldn’t reach the server. Check the address and your connection.');
+    throw new Error(UNREACHABLE);
   }
   if (response.status === 401) throw new Error('The server rejected this token. Create a new device token and update sync.');
   // Only for pushes: a 404 on a pull or connection test means a wrong address, not a bad change.

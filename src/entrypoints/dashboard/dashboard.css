@@ -171,6 +171,25 @@
   color: #f3dcb0;
 }
 
+.local-jobs > summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.local-jobs > summary:hover {
+  color: var(--text);
+}
+
+.local-jobs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-top: 16px;
+}
+
 .toolbar {
   display: flex;
   gap: 8px;

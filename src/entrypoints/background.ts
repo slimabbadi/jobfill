@@ -6,7 +6,7 @@ import type { ApplicationEdit, Shape } from '@/lib/store';
 import { isStale } from '@/lib/dates';
 import {
   configureSync, editLocalApplication, getSyncStatus, kickSync, pauseSync, restoreLocalBackup,
-  SYNC_ALARM, SYNC_RETRY, testConnection,
+  serverLink, SYNC_ALARM, SYNC_RETRY, testConnection,
 } from '@/lib/sync-client';
 
 const BACKUP_ALARM = 'weekly-backup';
@@ -58,6 +58,12 @@ async function backupIfDue() {
   await markBackedUp();
 }
 
+/** With sync on, the web app's board is the dashboard. Profile and the other extension-only tabs stay here. */
+async function openDashboard(tab?: string) {
+  const board = tab ? undefined : serverLink(await getSyncStatus(), '/board');
+  await browser.tabs.create({ url: board ?? browser.runtime.getURL(`/dashboard.html#${tab ?? ''}`) });
+}
+
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
     await browser.alarms.create(BACKUP_ALARM, { periodInMinutes: 6 * 60, delayInMinutes: 1 });
@@ -81,9 +87,7 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return undefined;
     const msg = raw as BackgroundMessage;
-    if (msg.type === 'open-dashboard') {
-      void browser.tabs.create({ url: browser.runtime.getURL(`/dashboard.html#${msg.tab ?? ''}`) });
-    }
+    if (msg.type === 'open-dashboard') void openDashboard(msg.tab);
     if (msg.type === 'edit-application') return editLocalApplication(msg.edit);
     if (sender.url?.split('#')[0] !== browser.runtime.getURL('/dashboard.html')) return undefined;
     switch (msg.type) {
