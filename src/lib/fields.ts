@@ -170,11 +170,11 @@ const RULES: Rule[] = [
     key: 'englishLevel',
     test: /englisch ?(sprach)?(kenntnis|niveau)|sprachkenntnisse englisch|englisch sprachkenntnis|english (language )?(level|skills|proficiency|knowledge)|level of english|speak english|^englisch$|^english$/,
   },
-  { key: 'needsSponsorship', test: /sponsor|\bvisa\b|\bvisum\b/ },
   {
     key: 'workAuthorized',
     test: /authori[sz]ed to work|work authori[sz]ation|legally (eligible|permitted|able|allowed) to work|eligib(le|ility) to work|right to work|work permit|permitted to work|arbeitserlaubnis|arbeitsgenehmigung|aufenthaltstitel|arbeitsberechtigung|berechtigt.* zu arbeiten/,
   },
+  { key: 'needsSponsorship', test: /sponsor|\bvisa\b|\bvisum\b/ },
   { key: 'willingToRelocate', test: /relocat|umzug|umzieh|umzuzieh|umsiedl/ },
   {
     key: 'salary',
@@ -210,7 +210,7 @@ const RULES: Rule[] = [
   { key: 'lastName', test: /\b(last|family|sur) ?name\b|^lname$|^last$|nachname|familienname|zuname/, not: NOT_YOU },
   {
     key: 'fullName',
-    test: /^((your|full|legal|complete|candidate|applicant|ihr|dein) )*name$|\bfull (legal )?name\b|\blegal name\b/,
+    test: /^((your|full|legal|official|complete|candidate|applicant|ihr|dein) )*name$|\bfull (legal |official )?name\b|\blegal name\b/,
     not: NOT_YOU,
   },
   { key: 'gradYear', test: /graduat(ion|ed)? (year|date)|year (of )?graduat|grad year|expected graduation|abschlussjahr|jahr des abschlusses/ },
@@ -219,11 +219,11 @@ const RULES: Rule[] = [
   { key: 'school', test: /school|university|college|institution|hochschule|universitaet|\buni\b|bildungseinrichtung/ },
   {
     key: 'currentCompany',
-    test: /current (company|employer)|(most )?recent (company|employer)|^employer$|^(current )?company( name)?$|(aktuelle[rs]?|derzeitige[rs]?|letzte[rs]?) (arbeitgeber|unternehmen)|^arbeitgeber$/,
+    test: /current (company|employer)|current ?\/ ?most recent (company|employer)|(most )?recent (company|employer)|^employer$|^(current )?company( name)?$|(aktuelle[rs]?|derzeitige[rs]?|letzte[rs]?) (arbeitgeber|unternehmen)|^arbeitgeber$/,
   },
   {
     key: 'currentTitle',
-    test: /current (job )?(title|role|position)|(most )?recent (job )?(title|position|role)|^(job )?title$|(aktuelle|derzeitige|letzte) (position|stelle|taetigkeit|rolle)|berufsbezeichnung|jobtitel/,
+    test: /current (job )?(title|role|position)|current ?\/ ?most recent (job )?(title|role|position)|(most )?recent (job )?(title|position|role)|^(job )?title$|(aktuelle|derzeitige|letzte) (position|stelle|taetigkeit|rolle)|berufsbezeichnung|jobtitel/,
   },
   { key: 'address1', test: /\baddress\b|street|strasse|anschrift|adresse|hausnummer/, not: /e ?mail|\bip\b|web|url|line 2|address 2|zusatz/ },
   { key: 'postalCode', test: /\bzip\b|postal|post ?code|\bplz\b|postleitzahl/ },

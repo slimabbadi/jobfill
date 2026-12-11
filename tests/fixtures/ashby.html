@@ -1,0 +1,76 @@
+<!--
+  Trimmed from rendered Ashby application DOM captured 2026-12-11. Company names and
+  unrelated copy are replaced with Example GmbH; tracking scripts and styles are removed.
+  Sources:
+  https://jobs.ashbyhq.com/openai/c3c752e9-e996-40b0-b0d3-be58aa209d26/application
+  https://jobs.ashbyhq.com/openai/ef488192-5cf6-4935-a7cf-9fda0c246638/application
+  https://jobs.ashbyhq.com/ramp/d64609dd-c391-45a2-bfdb-c1bb34e8f93c/application
+  https://jobs.ashbyhq.com/ramp/e577622f-6657-4e53-8941-b3a774b04448/application
+  https://jobs.ashbyhq.com/vanta/ffc75064-fbdc-4cd1-bf0e-a4ace20dce81/application
+  https://jobs.ashbyhq.com/notion/a0d54166-33c2-48aa-ba2e-06a18bb212ad/application
+  https://jobs.ashbyhq.com/pleo/8280ad09-b4fb-4e5c-8d12-7899800d51e2/application
+-->
+<html lang="en">
+  <body>
+    <form>
+      <div class="field">
+        <label for="full-name">Your full official name<span aria-hidden="true">*</span></label>
+        <input id="full-name" name="_systemfield_name" type="text" required>
+      </div>
+      <div class="field">
+        <label for="preferred-name">Your preferred name</label>
+        <input id="preferred-name" type="text">
+      </div>
+      <div class="field">
+        <label for="email">Your email<span aria-hidden="true">*</span></label>
+        <input id="email" name="_systemfield_email" type="email" required>
+      </div>
+      <div class="field">
+        <label for="phone">Phone number<span aria-hidden="true">*</span></label>
+        <input id="phone" type="tel" required>
+      </div>
+      <div class="field">
+        <label for="resume">Resume<span aria-hidden="true">*</span></label>
+        <input id="resume" name="_systemfield_resume" type="file" required>
+      </div>
+      <div class="field">
+        <label for="linkedin">Your LinkedIn profile</label>
+        <input id="linkedin" type="url">
+      </div>
+      <div class="field">
+        <label for="company">Current/Most Recent Company Name<span aria-hidden="true">*</span></label>
+        <input id="company" type="text" required>
+      </div>
+      <div class="field">
+        <label for="job-title">Current/Most Recent Job Title<span aria-hidden="true">*</span></label>
+        <input id="job-title" type="text" required>
+      </div>
+      <div class="field">
+        <label for="location">Where are you currently located?</label>
+        <input id="location" type="text">
+      </div>
+      <fieldset>
+        <legend>Do you currently have the legal right to work in the country where you are applying for this position, without requiring employer sponsorship?</legend>
+        <label><input type="radio" name="work-authorization" value="yes">Yes, I do not require sponsorship now or in the future.</label>
+        <label><input type="radio" name="work-authorization" value="no-now">No, I require sponsorship now.</label>
+        <label><input type="radio" name="work-authorization" value="no-future">No, I will require sponsorship in the future.</label>
+        <label><input type="radio" name="work-authorization" value="unsure">Unsure.</label>
+      </fieldset>
+      <div class="field">
+        <label for="salary">Please share an estimate of your annual base salary expectations.<span aria-hidden="true">*</span></label>
+        <input id="salary" type="number" required>
+      </div>
+      <fieldset>
+        <legend>How did you hear about this opportunity? (select all that apply)</legend>
+        <label><input type="checkbox" name="hear-about" value="linkedin">LinkedIn</label>
+        <label><input type="checkbox" name="hear-about" value="glassdoor">Glassdoor</label>
+        <label><input type="checkbox" name="hear-about" value="website">Company Website</label>
+      </fieldset>
+      <div class="field">
+        <label for="open-question">Why do you want to join Example GmbH and why are you excited about this role?<span aria-hidden="true">*</span></label>
+        <textarea id="open-question" required></textarea>
+      </div>
+      <button type="submit">Submit Application</button>
+    </form>
+  </body>
+</html>
