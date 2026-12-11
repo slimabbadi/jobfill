@@ -4,9 +4,11 @@ interface Env {
   APP_URL: string;
   INBOUND_DOMAIN: string;
   INBOUND_SECRET: string;
+  INBOUND_PREVIOUS_SECRET?: string;
 }
 
 type Message = Pick<ForwardableEmailMessage, 'to' | 'rawSize' | 'raw' | 'setReject'>;
+const TEMPORARY_CLIENT_ERRORS = new Set([401, 403, 404, 408, 429]);
 
 async function readRaw(message: Message): Promise<ArrayBuffer | null> {
   const bytes = new Uint8Array(message.rawSize);
@@ -45,7 +47,8 @@ export default {
     const url = new URL('/api/inbound', env.APP_URL);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Expected an HTTPS app origin');
 
-    if (!parseInboundRecipient(message.to, env.INBOUND_DOMAIN)) {
+    const token = parseInboundRecipient(message.to, env.INBOUND_DOMAIN);
+    if (!token) {
       message.setReject('Invalid forwarding address');
       return;
     }
@@ -59,23 +62,33 @@ export default {
       return;
     }
 
+    const recipient = `u-${token}@${env.INBOUND_DOMAIN.toLowerCase()}`;
     const timestamp = String(Date.now());
-    const signature = await sign(env.INBOUND_SECRET, timestamp, message.to, body);
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'message/rfc822',
-        [INBOUND_HEADERS.recipient]: message.to,
-        [INBOUND_HEADERS.timestamp]: timestamp,
-        [INBOUND_HEADERS.signature]: signature,
-      },
-      body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(10_000),
-    });
-    await response.body?.cancel();
+    const signal = AbortSignal.timeout(10_000);
+    const post = async (secret: string) => {
+      const signature = await sign(secret, timestamp, recipient, body);
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'message/rfc822',
+          [INBOUND_HEADERS.recipient]: recipient,
+          [INBOUND_HEADERS.timestamp]: timestamp,
+          [INBOUND_HEADERS.signature]: signature,
+        },
+        body,
+        redirect: 'manual',
+        signal,
+      });
+      await response.body?.cancel();
+      return response;
+    };
+
+    let response = await post(env.INBOUND_SECRET);
+    if (env.INBOUND_PREVIOUS_SECRET && (response.status === 401 || response.status === 403)) {
+      response = await post(env.INBOUND_PREVIOUS_SECRET);
+    }
     if (response.ok) return;
-    if (response.status >= 400 && response.status < 500) {
+    if (response.status >= 400 && response.status < 500 && !TEMPORARY_CLIENT_ERRORS.has(response.status)) {
       message.setReject('Inbound app rejected the email');
       return;
     }

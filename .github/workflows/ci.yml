@@ -28,6 +28,9 @@ jobs:
       - name: Web app typecheck and tests
         working-directory: web
         run: pnpm typecheck && pnpm test
+      - name: Inbound Worker typecheck and tests
+        working-directory: inbound
+        run: pnpm typecheck && pnpm test
 
   e2e:
     # The real extension in a real browser against the real web app, so a change to the sync

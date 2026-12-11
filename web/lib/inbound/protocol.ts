@@ -11,17 +11,13 @@ export const TOKEN_ALPHABET = '23456789abcdefghjkmnpqrstvwxyz';
 export const TOKEN_LENGTH = 16;
 const TOKEN = new RegExp(`^[${TOKEN_ALPHABET}]{${TOKEN_LENGTH}}$`);
 
-export function isInboundToken(token: string): boolean {
-  return token.length === TOKEN_LENGTH && TOKEN.test(token);
-}
-
 export function parseInboundRecipient(recipient: string, domain: string): string | null {
-  const [local, recipientDomain, extra] = recipient.split('@');
-  if (!domain || extra !== undefined || recipientDomain?.toLowerCase() !== domain.toLowerCase() || !local.startsWith('u-')) {
+  const [local, recipientDomain, extra] = recipient.toLowerCase().split('@');
+  if (!domain || extra !== undefined || recipientDomain !== domain.toLowerCase() || !local.startsWith('u-')) {
     return null;
   }
   const token = local.slice(2);
-  return isInboundToken(token) ? token : null;
+  return token.length === TOKEN_LENGTH && TOKEN.test(token) ? token : null;
 }
 
 export function signedPrefix(timestamp: string, recipient: string): string {

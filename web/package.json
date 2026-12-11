@@ -32,7 +32,6 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
-    "@types/html-to-text": "^9.0.4",
     "@types/node": "^26.6.5",
     "@types/pg": "^8.15.0",
     "@types/react": "^19.3.0",
