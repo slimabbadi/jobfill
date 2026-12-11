@@ -199,12 +199,15 @@ those in a password manager too.
    access_key_id = <Access Key ID>
    secret_access_key = <Secret Access Key>
    endpoint = https://<ACCOUNT_ID>.r2.cloudflarestorage.com
-   acl = private
+   region = auto
    no_check_bucket = true
+   no_head = true
    ```
 
    `no_check_bucket` stops rclone from trying to create the bucket, which a bucket-scoped token
-   isn't allowed to do. Check it works with
+   isn't allowed to do. `no_head` skips the check rclone runs after each upload: Debian's rclone
+   1.60 asks for the object by version id, which R2 answers with `501 Not Implemented`. The
+   backup script compares the uploaded size itself. R2 has no ACLs, so leave `acl` out. Check it works with
    `RCLONE_CONFIG=/opt/jobfill/rclone.conf rclone lsf jobfill-r2:jobfill-backups`. An empty bucket
    prints nothing and no error; a permission error points at the token.
 5. **Generate the age key pair on your own computer, not on the Pi.** age 1.4 and newer make a
