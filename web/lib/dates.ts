@@ -26,3 +26,6 @@ export const shortDate = (d: Date) =>
 
 export const longDate = (d: Date) =>
   new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long' }).format(d);
+
+export const clockTime = (d: Date) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' }).format(d);

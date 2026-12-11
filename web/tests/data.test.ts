@@ -1,12 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import type { Sorted } from '@/lib/classify';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
-import { acceptEmail, ingestEmail, matchJob, pendingEmails } from '@/lib/emails';
+import { acceptEmail, fileEmail, pendingEmails, rematchCached } from '@/lib/emails';
+import { saveAccount, seal, unseal } from '@/lib/gmail-account';
+import type { GmailClient } from '@/lib/gmail-sync';
+import { DOWNLOADS_PER_RUN, GmailProblem, HistoryGone, syncGmail } from '@/lib/gmail-sync';
 import { gmailMessage, readGmail } from '@/lib/gmail';
+import { findMeaning } from '@/lib/keywords';
 import { addJob, backupJobs, deleteJob, getJob, importJobs, jobInput, listJobs, setStatus } from '@/lib/jobs';
 
 let db: Db;
@@ -19,8 +22,13 @@ beforeEach(async () => {
 const blank = { company: '', title: '', location: '', url: '', notes: '', appliedAt: null };
 const add = async (company: string, title = 'Developer', status: 'applied' | 'saved' = 'applied') =>
   (await addJob(db, { ...blank, company, title }, status)).id;
-const email = { id: 'm1', from: 'jobs@acme.de', subject: 'Ihre Bewerbung', text: 'Leider...', receivedAt: new Date('2026-12-01') };
-const sorts = (s: Partial<Sorted>) => async (): Promise<Sorted> => ({ kind: 'rejected', confidence: 0.9, company: 'Acme', role: '', ...s });
+const rejection = {
+  id: 'm1',
+  from: 'HR <jobs@acme.de>',
+  subject: 'Ihre Bewerbung',
+  text: 'Wir haben uns für andere Kandidaten entschieden.',
+  receivedAt: new Date('2026-12-01'),
+};
 
 describe('jobs', () => {
   it('does not add the same posting twice', async () => {
@@ -53,30 +61,11 @@ describe('jobs', () => {
   });
 });
 
-describe('matching an email to a job', () => {
-  it('ignores the legal form of a company', async () => {
-    const id = await add('Acme GmbH');
-    expect(matchJob(await listJobs(db), { company: 'ACME', role: '' })?.id).toBe(id);
-  });
-
-  it('uses the role to choose between two jobs at one company', async () => {
-    await add('Acme', 'Data Analyst');
-    const id = await add('Acme', 'Frontend Developer');
-    const list = await listJobs(db);
-    expect(matchJob(list, { company: 'Acme', role: 'Frontend Developer' })?.id).toBe(id);
-    expect(matchJob(list, { company: 'Acme', role: '' })).toBeNull();
-  });
-
-  it('does not match part of another word', async () => {
-    await add('Meta');
-    expect(matchJob(await listJobs(db), { company: 'Metabolic', role: '' })).toBeNull();
-  });
-});
-
 describe('incoming email', () => {
   it('waits for the user before changing a status', async () => {
-    const id = await add('Acme');
-    expect(await ingestEmail(db, email, sorts({}))).toBe('needs_review');
+    const id = await add('Acme GmbH');
+    expect(await fileEmail(db, rejection)).toBe('needs_review');
+    expect((await pendingEmails(db))[0]).toMatchObject({ kind: 'rejected', jobId: id, phrase: 'für andere * entschieden' });
     expect((await getJob(db, id))!.job.status).toBe('applied');
     await acceptEmail(db, 'm1', id, 'rejected');
     const after = (await getJob(db, id))!;
@@ -85,34 +74,227 @@ describe('incoming email', () => {
     expect(await pendingEmails(db)).toEqual([]);
   });
 
-  it('is sorted and stored once even if delivered twice', async () => {
-    const sort = vi.fn(sorts({}));
-    await ingestEmail(db, email, sort);
-    expect(await ingestEmail(db, email, sort)).toBe('duplicate');
-    expect(sort).toHaveBeenCalledOnce();
+  it('is stored once even if delivered twice', async () => {
+    await add('Acme');
+    await fileEmail(db, rejection);
+    expect(await fileEmail(db, rejection)).toBe('duplicate');
   });
 
-  it('remembers only the id of an email that is not about a job', async () => {
-    const sort = vi.fn(sorts({ kind: 'not_a_job_email' }));
-    expect(await ingestEmail(db, email, sort)).toBe('not_a_job_email');
-    expect(await ingestEmail(db, email, sort)).toBe('duplicate');
-    expect(sort).toHaveBeenCalledOnce();
-    expect(await db.select().from(schema.emails)).toMatchObject([{ id: 'm1', from: '', subject: '', excerpt: '', state: 'ignored' }]);
+  it('keeps nothing about companies not on the list', async () => {
+    expect(await fileEmail(db, rejection)).toBe('no_match');
+    expect(await db.select().from(schema.emails)).toEqual([]);
   });
 
   it('files a receipt quietly when the job is already marked as applied', async () => {
     await add('Acme');
-    expect(await ingestEmail(db, email, sorts({ kind: 'received' }))).toBe('linked');
+    expect(await fileEmail(db, { ...rejection, text: 'Vielen Dank für Ihre Bewerbung.' })).toBe('linked');
   });
 
-  it('stores nothing when sorting fails, so it can be sent again', async () => {
-    await expect(ingestEmail(db, email, async () => { throw new Error('down'); })).rejects.toThrow('down');
-    expect(await ingestEmail(db, email, sorts({}))).toBe('needs_review');
+  it('shows an email with no known phrase only when the company sent it', async () => {
+    await add('Acme');
+    expect(await fileEmail(db, { ...rejection, id: 'a', text: 'Hallo' })).toBe('needs_review');
+    expect(await fileEmail(db, { ...rejection, id: 'b', from: 'news@other.de', text: 'Acme is in the news' })).toBe('no_match');
   });
 
-  it('waits unsorted when there is no AI', async () => {
-    await ingestEmail(db, email, async () => null);
-    expect((await pendingEmails(db))[0]).toMatchObject({ kind: 'unsorted', jobId: null });
+  it('uses the role to choose between two jobs at one company', async () => {
+    await add('Acme', 'Data Analyst');
+    const id = await add('Acme', 'Frontend Developer (m/w/d)');
+    await fileEmail(db, { ...rejection, id: 'a', subject: 'Frontend Developer' });
+    await fileEmail(db, { ...rejection, id: 'b' });
+    const byId = new Map((await pendingEmails(db)).map((e) => [e.id, e.jobId]));
+    expect(byId.get('a')).toBe(id);
+    expect(byId.get('b')).toBeNull();
+  });
+
+  it('does not match part of a word, or a job title saved as the company', async () => {
+    await add('Acm');
+    await add('Senior Engineer', 'Senior Engineer – Backend');
+    expect(await fileEmail(db, { ...rejection, subject: 'Senior Engineer' })).toBe('no_match');
+  });
+});
+
+describe('syncing Gmail', () => {
+  process.env.BETTER_AUTH_SECRET ??= 'test secret';
+  const start = new Date('2026-12-11T09:00:00Z');
+  const later = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
+  const quick = { pause: async () => {} };
+
+  const message = (id: string, from = 'Jobs <jobs@acme.de>', text = rejection.text, subject = 'Ihre Bewerbung') => ({
+    id,
+    internalDate: String(start.getTime()),
+    payload: {
+      mimeType: 'text/plain',
+      headers: [{ name: 'From', value: from }, { name: 'Subject', value: subject }],
+      body: { data: Buffer.from(text).toString('base64url') },
+    },
+  });
+
+  /** Search finds `ids`. Mail added later with `arrive` shows up in the history. */
+  function fakeGmail(ids: string[]) {
+    const queries: string[] = [];
+    const downloads: string[] = [];
+    const texts: Record<string, { text: string; subject?: string }> = {};
+    let failOn = '';
+    let historyGone = false;
+    const added: { id: string; labelIds: string[] }[] = [];
+    const client: GmailClient = {
+      async list(query) {
+        queries.push(query);
+        return { ids };
+      },
+      async get(id) {
+        if (id === failOn) throw new GmailProblem('slow down', 15 * 60_000);
+        downloads.push(id);
+        return message(id, undefined, texts[id]?.text, texts[id]?.subject);
+      },
+      async historyId() {
+        return String(added.length);
+      },
+      async history(start) {
+        if (historyGone) throw new HistoryGone();
+        return { added: added.slice(Number(start)), historyId: String(added.length) };
+      },
+    };
+    return {
+      client,
+      queries,
+      downloads,
+      failOn: (id: string) => (failOn = id),
+      forgetHistory: () => (historyGone = true),
+      arrive: (id: string, text = rejection.text, labelIds = ['INBOX'], subject?: string) => {
+        texts[id] = { text, subject };
+        added.push({ id, labelIds });
+      },
+    };
+  }
+
+  beforeEach(async () => {
+    await saveAccount(db, 'me@example.com', 'refresh-token');
+  });
+
+  it('downloads each email once', async () => {
+    await add('Acme');
+    const gmail = fakeGmail(['m1']);
+    expect(await syncGmail(db, gmail.client, { ...quick, now: start })).toMatchObject({ downloaded: 1, filed: 1 });
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(5) })).toMatchObject({ listed: 0, downloaded: 0 });
+    expect(gmail.downloads).toEqual(['m1']);
+  });
+
+  it('downloads a few per run, so a backlog clears gradually', async () => {
+    const ids = Array.from({ length: DOWNLOADS_PER_RUN + 5 }, (_, i) => `m${i}`);
+    const gmail = fakeGmail(ids);
+    expect(await syncGmail(db, gmail.client, { ...quick, now: start })).toMatchObject({ downloaded: DOWNLOADS_PER_RUN, waiting: 5 });
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(5) })).toMatchObject({ downloaded: 5, waiting: 0 });
+  });
+
+  it('reads new mail from the history, without searching again', async () => {
+    await add('Acme');
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.arrive('m2');
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(1) })).toMatchObject({ listed: 1, filed: 1 });
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(2) })).toMatchObject({ listed: 0, downloaded: 0 });
+    expect(gmail.queries).toHaveLength(1);
+  });
+
+  it('reads new mail before older mail still waiting', async () => {
+    const ids = Array.from({ length: DOWNLOADS_PER_RUN + 5 }, (_, i) => `old${i}`);
+    const gmail = fakeGmail(ids);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.arrive('new');
+    await syncGmail(db, gmail.client, { ...quick, now: later(1) });
+    expect(gmail.downloads[DOWNLOADS_PER_RUN]).toBe('new');
+  });
+
+  it('skips sent, promotional and spam mail without downloading it', async () => {
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.arrive('sent', rejection.text, ['SENT']);
+    gmail.arrive('ad', rejection.text, ['INBOX', 'CATEGORY_PROMOTIONS']);
+    gmail.arrive('spam', rejection.text, ['SPAM']);
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(1) })).toMatchObject({ listed: 0 });
+    expect(gmail.downloads).toEqual([]);
+  });
+
+  it('keeps only the id of mail that is not about a job', async () => {
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.arrive('pizza', 'Your order is on its way.', ['INBOX'], 'Pizza Roma');
+    gmail.arrive('job', 'Thank you for your application.');
+    await syncGmail(db, gmail.client, { ...quick, now: later(1) });
+    const kept = Object.fromEntries((await db.select().from(schema.gmailMessages)).map((m) => [m.id, m]));
+    expect(kept.pizza).toMatchObject({ from: '', subject: '', text: '' });
+    expect(kept.pizza.fetchedAt).not.toBeNull();
+    expect(kept.job.text).toContain('Thank you');
+  });
+
+  it('searches from the last run when Gmail no longer has the history', async () => {
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    gmail.forgetHistory();
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(10 * 24 * 60) })).toMatchObject({ state: 'done' });
+    const after = (query: string) => Number(/after:(\d+)/.exec(query)![1]) * 1000;
+    expect(after(gmail.queries[0])).toBe(start.getTime() - 90 * 86_400_000);
+    expect(after(gmail.queries[1])).toBe(start.getTime() - 60 * 60_000);
+  });
+
+  it('moves on when an email was deleted before it was read', async () => {
+    const gmail = fakeGmail(['gone', 'm1']);
+    gmail.client.get = async (id) => (id === 'gone' ? null : message(id));
+    expect(await syncGmail(db, gmail.client, { ...quick, now: start })).toMatchObject({ state: 'done', waiting: 0 });
+  });
+
+  it('finds an email again when its company is added later, without asking Gmail', async () => {
+    const gmail = fakeGmail(['m1']);
+    expect(await syncGmail(db, gmail.client, { ...quick, now: start })).toMatchObject({ downloaded: 1, filed: 0 });
+    await add('Acme');
+    expect(await rematchCached(db, later(60))).toBe(1);
+    expect(await pendingEmails(db)).toHaveLength(1);
+    expect(gmail.downloads).toEqual(['m1']);
+  });
+
+  it('waits when Gmail asks to slow down, and keeps the queue', async () => {
+    const gmail = fakeGmail(['m1', 'm2', 'm3']);
+    gmail.failOn('m2');
+    expect(await syncGmail(db, gmail.client, { ...quick, now: start })).toMatchObject({ state: 'problem', downloaded: 1, waiting: 2 });
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(5) })).toMatchObject({ state: 'paused' });
+    gmail.failOn('');
+    expect(await syncGmail(db, gmail.client, { ...quick, now: later(16) })).toMatchObject({ state: 'done', downloaded: 2 });
+    expect(gmail.downloads).toEqual(['m1', 'm2', 'm3']);
+  });
+
+  it('forgets cached emails after 90 days', async () => {
+    const gmail = fakeGmail(['m1']);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    await syncGmail(db, fakeGmail([]).client, { ...quick, now: later(91 * 24 * 60) });
+    expect(await db.select().from(schema.gmailMessages)).toEqual([]);
+  });
+
+  it('stores the refresh token encrypted', async () => {
+    const [account] = await db.select().from(schema.gmailAccount);
+    expect(account.refreshToken).not.toContain('refresh-token');
+    expect(unseal(account.refreshToken)).toBe('refresh-token');
+    const [iv, tag, data] = seal('x').split('.');
+    expect(() => unseal([iv, tag, `A${data}`].join('.'))).toThrow();
+  });
+});
+
+describe('reading what an email means', () => {
+  it.each([
+    ['Leider müssen wir dir mitteilen, dass wir uns für einen anderen Bewerber entschieden haben.', 'rejected'],
+    ['Wir können Ihre Bewerbung leider nicht berücksichtigen.', 'rejected'],
+    ['Wir wünschen Dir für Deine weitere Suche alles Gute!', 'rejected'],
+    ['Thank you for applying. After the interview, we have decided to move forward with other candidates.', 'rejected'],
+    ['Unfortunately, we won’t be moving forward with your application.', 'rejected'],
+    ['Thank you for applying! We’d love to invite you to a first interview.', 'interview'],
+    ['Wir laden dich herzlich zu einem Gespräch mit unserem Team ein.', 'interview'],
+    ['We are thrilled and pleased to offer you the position.', 'offer'],
+    ['Anbei erhältst du deinen Arbeitsvertrag.', 'offer'],
+    ['We have received your application. Unfortunately we cannot reply to everyone individually.', 'received'],
+    ['Deine Bewerbung ist bei uns eingegangen.', 'received'],
+    ['Our office moved to a new address.', undefined],
+  ])('%s', (text, meaning) => {
+    expect(findMeaning(text)?.meaning).toBe(meaning);
   });
 });
 

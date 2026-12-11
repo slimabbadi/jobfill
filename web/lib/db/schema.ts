@@ -1,7 +1,7 @@
-import { index, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
+import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 
-export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'other', 'unsorted'] as const;
+export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
 export type EmailKind = (typeof EMAIL_KINDS)[number];
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
@@ -45,12 +45,49 @@ export const emails = pgTable(
     excerpt: text('excerpt').notNull(),
     receivedAt: at('received_at').notNull(),
     kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
-    confidence: real('confidence').notNull(),
+    /** The phrase that gave the kind away. Empty when unsorted. */
+    phrase: text('phrase').notNull(),
     jobId: text('job_id').references(() => jobs.id, { onDelete: 'set null' }),
     state: text('state', { enum: ['pending', 'accepted', 'ignored'] }).notNull(),
   },
   (t) => [index('emails_state').on(t.state), index('emails_job').on(t.jobId)],
 );
+
+/**
+ * Job emails read from Gmail, kept 90 days so a job added later still finds its emails.
+ * A row without fetchedAt is waiting to be downloaded.
+ */
+export const gmailMessages = pgTable(
+  'gmail_messages',
+  {
+    id: text('id').primaryKey(),
+    from: text('from').notNull().default(''),
+    subject: text('subject').notNull().default(''),
+    text: text('text').notNull().default(''),
+    receivedAt: at('received_at'),
+    queuedAt: at('queued_at').notNull().defaultNow(),
+    fetchedAt: at('fetched_at'),
+  },
+  (t) => [index('gmail_messages_queue').on(t.fetchedAt, t.queuedAt)],
+);
+
+/** The connected Gmail account and how far the sync got. At most one row. */
+export const gmailAccount = pgTable('gmail_account', {
+  id: text('id').primaryKey(),
+  email: text('email').notNull(),
+  /** Encrypted with a key derived from BETTER_AUTH_SECRET. */
+  refreshToken: text('refresh_token').notNull(),
+  /** Every job email received before this has been listed. */
+  listedUntil: at('listed_until'),
+  lastRunAt: at('last_run_at'),
+  /** Set when Gmail asks us to slow down. */
+  pausedUntil: at('paused_until'),
+  /** Where Gmail's change history was last read up to. Empty until the first search is done. */
+  historyId: text('history_id'),
+  /** When Gmail stops pushing new mail to the worker, unless the watch is renewed. */
+  watchExpiresAt: at('watch_expires_at'),
+  problem: text('problem').notNull().default(''),
+});
 
 export type Job = typeof jobs.$inferSelect;
 export type Email = typeof emails.$inferSelect;

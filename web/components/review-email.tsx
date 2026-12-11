@@ -7,7 +7,7 @@ import { acceptEmailAction, ignoreEmailAction } from '@/lib/actions';
 import type { EmailKind } from '@/lib/db/schema';
 
 interface Props {
-  email: { id: string; from: string; subject: string; excerpt: string; kind: EmailKind; jobId: string | null; unsure: boolean; when: string };
+  email: { id: string; from: string; subject: string; excerpt: string; kind: EmailKind; jobId: string | null; phrase: string; when: string };
   jobs: { id: string; label: string; status: Status }[];
 }
 
@@ -16,8 +16,7 @@ const READS_AS: Record<EmailKind, string> = {
   interview: 'Interview invitation',
   offer: 'Job offer',
   rejected: 'Rejection',
-  other: 'About an application',
-  unsorted: 'Not sorted yet',
+  unsorted: 'New email',
 };
 
 const SUGGESTED: Partial<Record<EmailKind, Status>> = {
@@ -51,11 +50,12 @@ export function ReviewEmail({ email, jobs }: Props) {
   return (
     <article className="reply">
       <header>
-        <h2>{READS_AS[email.kind]}{email.unsure && email.kind !== 'unsorted' ? ', probably' : ''}</h2>
+        <h2>{READS_AS[email.kind]}</h2>
         <span className="soft">{email.when}</span>
       </header>
       <p className="subject">{email.subject || 'No subject'}</p>
       <p className="soft from">{email.from}</p>
+      {email.phrase && <p className="soft">Found “{email.phrase.replace(' * ', ' … ')}”</p>}
       <blockquote>{email.excerpt}</blockquote>
       <div className="decide">
         <label className="field">

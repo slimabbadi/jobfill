@@ -8,7 +8,9 @@ import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { auth, requireOwner } from './auth';
 import { db } from './db';
-import { acceptEmail, ignoreEmail } from './emails';
+import { acceptEmail, ignoreEmail, rematchCached } from './emails';
+import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-account';
+import { CHANNEL, notify } from './live';
 import * as store from './jobs';
 
 // Actions are public endpoints: check who is calling, and what they sent, in each one.
@@ -43,6 +45,7 @@ export async function addJobAction(_: FormResult | null, form: FormData): Promis
   if (!input.data.company && !input.data.title) return { message: 'Add a company or a role.' };
   const result = await store.addJob(db, input.data, status.parse(form.get('status')));
   if (result.existed) return { message: 'You already track this job.', jobId: result.id };
+  await rematchCached(db);
   refresh();
   redirect(`/jobs/${result.id}`);
 }
@@ -52,6 +55,7 @@ export async function saveJobAction(jobId: string, _: FormResult | null, form: F
   const input = readJob(form);
   if (!input.success) return { message: BAD_FIELDS };
   await store.updateJob(db, id.parse(jobId), input.data);
+  await rematchCached(db);
   refresh();
   return { message: 'Saved.' };
 }
@@ -86,8 +90,28 @@ export async function importAction(jobs: unknown): Promise<string> {
   const parsed = store.backupJobs.safeParse(jobs);
   if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
   const { added, skipped } = await store.importJobs(db, parsed.data);
+  await rematchCached(db);
   refresh();
   return `Added ${added} ${added === 1 ? 'job' : 'jobs'}.${skipped ? ` ${skipped} already here.` : ''}`;
+}
+
+/** The worker checks and the page refreshes when it's done. */
+export async function syncGmailAction(): Promise<void> {
+  await requireOwner();
+  await notify(db, CHANNEL.sync);
+}
+
+export async function disconnectGmailAction(): Promise<void> {
+  await requireOwner();
+  const account = await getAccount(db);
+  if (account) {
+    await gmailClient(unseal(account.refreshToken))
+      .stop()
+      .catch(() => undefined);
+  }
+  const token = await forgetAccount(db);
+  if (token) await revoke(token);
+  refresh();
 }
 
 export async function signInAction(): Promise<void> {

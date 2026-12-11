@@ -1,5 +1,6 @@
 packages:
   - web
-# esbuild's binary arrives as a package; its install script isn't needed.
+# esbuild's binary arrives as a package, and protobufjs's script only prints version warnings.
 allowBuilds:
   esbuild: false
+  protobufjs: false

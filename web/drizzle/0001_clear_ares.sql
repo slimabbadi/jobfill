@@ -1,0 +1,1 @@
+ALTER TABLE "emails" ADD COLUMN "phrase" text NOT NULL;

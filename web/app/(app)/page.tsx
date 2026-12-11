@@ -67,7 +67,7 @@ export default async function Today() {
           {emails.map((e) => (
             <ReviewEmail
               key={e.id}
-              email={{ id: e.id, from: e.from, subject: e.subject, excerpt: e.excerpt, kind: e.kind, jobId: e.jobId, unsure: e.confidence < 0.75, when: ago(e.receivedAt) }}
+              email={{ id: e.id, from: e.from, subject: e.subject, excerpt: e.excerpt, kind: e.kind, jobId: e.jobId, phrase: e.phrase, when: ago(e.receivedAt) }}
               jobs={choices}
             />
           ))}

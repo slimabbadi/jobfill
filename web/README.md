@@ -11,27 +11,65 @@ cd web
 pnpm db:up         # Postgres in Docker, on port 5434
 pnpm db:migrate
 pnpm dev           # http://localhost:3400
+pnpm worker        # in a second terminal, for Gmail
 ```
 
 `pnpm test` runs against an in-memory Postgres, so it needs no Docker.
 
 ## Connect Gmail
 
-n8n reads Gmail every 10 minutes and posts job emails to `/api/ingest/email`. The web app
-sorts them, matches them to a job, and lists them on Today. It never changes a status until
-you confirm.
+A worker runs next to the web app and keeps it up to date with Gmail:
 
-1. Run `n8n/setup.sh` (Linux), then open http://localhost:5678 and create the n8n owner account.
-2. In [Google Cloud](https://console.cloud.google.com), create a project and enable the **Gmail API**.
-3. Under **Google Auth Platform**, set the audience to External and **publish the app**. Left in
-   Testing, Google disconnects it every 7 days.
-4. Create an OAuth client of type **Web application**. For the redirect address, copy the one shown
-   in n8n under Credentials, **Gmail, read only**.
-5. Paste the client ID and secret into that n8n credential and click **Sign in with Google**.
-   Google warns that the app is unverified, which is expected for your own app.
-6. In n8n, open **Jobfill: Gmail replies**, click **Run now** to test, then **Publish**.
+- Gmail pushes a note to a Pub/Sub topic whenever the inbox changes. The worker receives it over
+  a streaming connection, so nothing needs to reach your machine from the internet.
+- It then reads Gmail's change history for exactly the messages that arrived, downloads each one
+  once, and files job emails. Open pages refresh by themselves.
+- It checks hourly in case a note was missed. After more than a week offline, when Gmail no
+  longer has the history, it searches for job emails since the last check instead.
+- On first connect it reads the last 90 days, 20 emails at a time, newest mail first.
 
-Running `setup.sh` again reloads the workflow, so publish it again afterwards.
+Job emails are kept for 90 days, so adding or renaming a job matches its older replies without
+asking Gmail again. Other mail is remembered by id only. Matches appear on Today, and no status
+changes until you confirm.
 
-Keep the credential's scope at `gmail.readonly`. n8n's default would let it delete mail.
-Set `ANTHROPIC_API_KEY` to have emails sorted for you.
+Run it with `pnpm worker` in `web/`, next to `pnpm dev`. Settings says when it isn't running.
+
+### Google Cloud setup
+
+1. In [Google Cloud](https://console.cloud.google.com), create a project and enable the **Gmail API**.
+2. Under **Google Auth Platform**, choose External and add yourself as a test user. Then publish
+   the app: while it's in Testing, Google asks you to connect again every 7 days. Publishing needs
+   a home page and a privacy policy link; this repo's [PRIVACY.md](../PRIVACY.md) works.
+3. Create an OAuth client of type **Web application** with these redirect addresses:
+   `http://localhost:3400/api/gmail/callback` and `http://localhost:3400/api/auth/callback/google`.
+4. Put its ID and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `web/.env.local`.
+5. In Cloud Shell, create the topic, let Gmail publish to it, and give the worker its own account
+   that can only read the subscription:
+
+   ```sh
+   gcloud services enable pubsub.googleapis.com
+   gcloud pubsub topics create gmail-events
+   gcloud pubsub topics add-iam-policy-binding gmail-events \
+     --member=serviceAccount:gmail-api-push@system.gserviceaccount.com --role=roles/pubsub.publisher
+   gcloud pubsub subscriptions create jobfill-worker --topic=gmail-events --ack-deadline=60
+   gcloud iam service-accounts create jobfill-worker
+   gcloud pubsub subscriptions add-iam-policy-binding jobfill-worker \
+     --member=serviceAccount:jobfill-worker@PROJECT_ID.iam.gserviceaccount.com --role=roles/pubsub.subscriber
+   gcloud iam service-accounts keys create key.json \
+     --iam-account=jobfill-worker@PROJECT_ID.iam.gserviceaccount.com
+   ```
+
+6. Save `key.json` as `web/.secrets/pubsub-key.json` (ignored by git), delete it from Cloud Shell,
+   and set `GMAIL_TOPIC`, `PUBSUB_SUBSCRIPTION` and `GOOGLE_APPLICATION_CREDENTIALS` as in
+   `.env.example`.
+7. In the app, open Settings and click **Connect Gmail**. Google warns that the app is unverified,
+   which is expected for your own app.
+
+Jobfill asks only for `gmail.readonly`, and stores the refresh token encrypted with a key derived
+from `BETTER_AUTH_SECRET`. Changing that secret means connecting Gmail again.
+
+### How emails are matched
+
+An email has to mention a company on your list, in the sender, subject or text. Then the first
+phrase found in [lib/keywords.ts](lib/keywords.ts) decides whether it's a rejection, offer,
+interview or receipt. Add phrases there when one gets missed.

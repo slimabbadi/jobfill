@@ -12,3 +12,4 @@ next-env.d.ts
 *.tsbuildinfo
 jobfill-backup*.json
 .vercel
+.secrets/

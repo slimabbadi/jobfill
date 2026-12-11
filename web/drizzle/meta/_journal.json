@@ -8,6 +8,48 @@
       "when": 1796973436720,
       "tag": "0000_special_sentinels",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796976469950,
+      "tag": "0001_clear_ares",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796976470481,
+      "tag": "0002_many_infant_terrible",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796978229750,
+      "tag": "0003_rare_deathstrike",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796978733512,
+      "tag": "0004_uneven_bloodaxe",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796978737839,
+      "tag": "0005_melted_outlaw_kid",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796980132841,
+      "tag": "0006_confused_marvel_zombies",
+      "breakpoints": true
     }
   ]
 }

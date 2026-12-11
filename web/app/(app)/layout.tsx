@@ -1,3 +1,4 @@
+import { LiveRefresh } from '@/components/live-refresh';
 import { Nav } from '@/components/nav';
 import { requireOwner } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -9,6 +10,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <>
       <Nav waiting={(await pendingEmails(db)).length} />
       <main className="page">{children}</main>
+      <LiveRefresh />
     </>
   );
 }
