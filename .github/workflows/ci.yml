@@ -34,8 +34,8 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Extension typecheck, tests and build
-        run: pnpm typecheck && pnpm test && pnpm build
+      - name: Extension typecheck and tests
+        run: pnpm typecheck && pnpm test
       - name: Web app typecheck and tests
         working-directory: web
         run: pnpm typecheck && pnpm test
@@ -60,6 +60,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build
+      - name: Check extension JavaScript budgets
+        run: node scripts/check-extension-size.mjs
       - name: Extension and web app end to end
         env:
           E2E_CHROMIUM: ${{ runner.environment == 'self-hosted' && '/usr/bin/chromium' || '' }}
@@ -71,3 +73,12 @@ jobs:
           name: e2e-failure
           path: e2e/output
           retention-days: 7
+      - name: Check worker image size and migration tooling
+        run: |
+          image="jobfill-ci-worker:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          docker build --target worker --tag "$image" .
+          bytes=$(docker image inspect --format '{{.Size}}' "$image")
+          echo "Worker image: $bytes / 1400000000 bytes"
+          test "$bytes" -le 1400000000
+          docker run --rm "$image" pnpm db:migrate --help
