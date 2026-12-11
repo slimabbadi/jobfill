@@ -4,14 +4,7 @@ on:
   push:
     branches: ['**']
   pull_request:
-  # Pushes from the owner land on the laptop runner; queued jobs just wait while
-  # the laptop is off. Run manually with `hosted: true` to use GitHub's runners.
   workflow_dispatch:
-    inputs:
-      hosted:
-        description: Use GitHub-hosted runners instead of the local runner
-        type: boolean
-        default: false
   workflow_call:
 
 permissions:
@@ -19,11 +12,7 @@ permissions:
 
 jobs:
   test:
-    # Fork pull requests must never reach the self-hosted runner: on a public
-    # repo their code is untrusted and would run arbitrary commands on the
-    # owner's laptop. Direct pushes, tag pushes (release.yml) and manual runs
-    # without `hosted` use the local runner. Labels match deploy/local-runner.sh.
-    runs-on: ${{ (github.event_name == 'pull_request' || inputs.hosted) && 'ubuntu-24.04' || fromJSON('["self-hosted","linux","x64","jobfill"]') }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
