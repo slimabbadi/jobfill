@@ -280,3 +280,13 @@ a.stat:hover { background: var(--bg-hover); }
   .skeleton { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.45; } }
 }
+
+/* Shared with the extension's base.css, which the web app doesn't load. */
+.hint { font-size: 12.5px; color: var(--text-3); }
+.setting { gap: 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); overflow: hidden; }
+.setting-body { display: grid; gap: 8px; padding: 20px; }
+.setting > form { display: contents; }
+.setting .field { max-width: 340px; }
+.setting h2 { font-size: 15px; }
+.setting-body p { color: var(--text-2); }
+.setting-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 20px; background: rgb(255 255 255 / 0.02); border-top: 1px solid var(--line); }

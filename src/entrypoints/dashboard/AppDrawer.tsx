@@ -174,7 +174,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
             </label>
             <label className="field">
               <span>Applied on</span>
-              <input type="date" value={draft.appliedDate} onChange={(e) => set('appliedDate', e.target.value)} />
+              <input type="date" min="2000-01-01" value={draft.appliedDate} onChange={(e) => set('appliedDate', e.target.value)} />
             </label>
           </div>
           <label className="field">

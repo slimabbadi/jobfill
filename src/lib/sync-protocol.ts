@@ -7,17 +7,18 @@ const status = z.enum(STATUSES);
 
 export const syncApplication = z.object({
   id: syncId,
-  company: z.string(),
-  title: z.string(),
-  location: z.string(),
-  url: z.string(),
-  urlKey: z.string(),
-  source: z.string(),
+  // The same limits as the web app's job form.
+  company: z.string().max(200),
+  title: z.string().max(300),
+  location: z.string().max(200),
+  url: z.string().max(2000),
+  urlKey: z.string().max(2000),
+  source: z.string().max(100),
   status,
   appliedAt: time.optional(),
   createdAt: time,
   updatedAt: time,
-  notes: z.string(),
+  notes: z.string().max(20_000),
   history: z.array(z.object({ status, at: time })),
 });
 

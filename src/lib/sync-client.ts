@@ -99,6 +99,10 @@ function credentials(rawUrl: string, rawToken: string): Credentials {
   return { url: url.origin, token };
 }
 
+/** The server refused a change as invalid; sending it again can never succeed. */
+class Refused extends Error {}
+const SKIPPED = 'The server refused one change, so it was skipped. Edit that job again to resend it.';
+
 async function request(config: Credentials, cursor: number, mutation?: SyncMutation): Promise<unknown> {
   const url = new URL('/api/sync', config.url);
   if (!mutation) url.searchParams.set('cursor', String(cursor));
@@ -117,6 +121,8 @@ async function request(config: Credentials, cursor: number, mutation?: SyncMutat
     throw new Error('Couldn’t reach the server. Check the address and your connection.');
   }
   if (response.status === 401) throw new Error('The server rejected this token. Create a new device token and update sync.');
+  // Only for pushes: a 404 on a pull or connection test means a wrong address, not a bad change.
+  if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused(SKIPPED);
   if (!response.ok) throw new Error('The server couldn’t sync your jobs. Check that it is running the latest Jobfill version.');
   return response.json().catch(() => undefined);
 }
@@ -163,6 +169,16 @@ function applyChange(apps: Map<string, Application>, change: SyncChange) {
   else apps.delete(change.id);
 }
 
+async function dropRefused(generation: string, sent: SyncMutation) {
+  return write(async () => {
+    const state = await readState();
+    if (state?.generation !== generation || JSON.stringify(state.queue[0]) !== JSON.stringify(sent)) return false;
+    state.queue.shift();
+    await browser.storage.local.set({ syncState: state });
+    return true;
+  });
+}
+
 async function acceptPush(generation: string, sent: SyncMutation, change: SyncChange) {
   return write(async () => {
     const state = await readState();
@@ -199,11 +215,23 @@ async function syncOnce() {
     return;
   }
 
+  let skipped: string | undefined;
   try {
     while (state?.generation === generation) {
       const sent = state.queue[0];
       if (!sent) break;
-      const change = syncChange.safeParse(await request(config, 0, sent));
+      let reply: unknown;
+      try {
+        reply = await request(config, 0, sent);
+      } catch (error) {
+        // A refused change would block everything queued after it, so drop it and carry on.
+        if (!(error instanceof Refused)) throw error;
+        skipped = error.message;
+        if (!(await dropRefused(generation, sent))) return;
+        state = await readState();
+        continue;
+      }
+      const change = syncChange.safeParse(reply);
       if (!change.success) throw new Error('The server returned an invalid job. Check that it is running the latest Jobfill version.');
       if (!(await acceptPush(generation, sent, change.data))) return;
       state = await readState();
@@ -222,7 +250,10 @@ async function syncOnce() {
         for (const change of changes) {
           if (!pending.has(jobId(change))) applyChange(apps, change);
         }
-        Object.assign(current, { cursor, failures: undefined, retryAt: undefined, error: undefined });
+        // Follow-up runs have an empty queue, so they'd wipe the notice before anyone sees it. It lasts until a
+        // real error replaces it or sync is set up again.
+        const error = skipped ?? (current.error === SKIPPED ? SKIPPED : undefined);
+        Object.assign(current, { cursor, failures: undefined, retryAt: undefined, error });
         if (!more) current.lastSync = Date.now();
         await browser.storage.local.set({
           syncState: current,

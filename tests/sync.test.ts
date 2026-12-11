@@ -97,3 +97,31 @@ it('persists offline saves, statuses and deletes across worker restarts and retr
   await engine.kickSync();
   expect(fetchServer.mock.calls[0]?.[0].searchParams.get('cursor')).toBe('9');
 });
+
+it('skips a change the server refuses instead of blocking the changes after it', async () => {
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  const bad = await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'Bad' }, status: 'saved' });
+  const good = await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'Good' }, status: 'saved' });
+  if (!bad || !good) throw new Error('Expected both jobs to be saved');
+
+  now += 60_000;
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method !== 'POST') return Response.json({ changes: [], cursor: 1, more: false });
+    const sent: SyncMutation = JSON.parse(String(init.body));
+    if (sent.kind === 'upsert' && sent.job.company === 'Bad') return new Response(null, { status: 400 });
+    return Response.json(sent);
+  });
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: expect.stringContaining('skipped') });
+  expect(alarm).not.toHaveBeenCalledWith('job-sync-retry', { when: now + 30_000 });
+});
+
+it('treats a 404 on a pull as a server problem, not a skipped change', async () => {
+  fetchServer.mockResolvedValue(new Response(null, { status: 404 }));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ error: expect.stringContaining('couldn’t sync') });
+});
