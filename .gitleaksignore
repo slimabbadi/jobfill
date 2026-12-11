@@ -1,3 +1,11 @@
 # Gitleaks 8.30.1's linkedin-client-id rule matches the imported identifier
 # linkedInJobId in this line. It is code, not an OAuth client ID or credential.
 79a000fde06a18474e860c003e101c4cbc27734f:src/content/linkedin-highlights.ts:linkedin-client-id:1
+
+# Gitleaks 8.30.1's generic-api-key rule matches three synthetic values in commit ab5d17f
+# (the forwarding inbox). None is a credential: the first is the public address-token
+# alphabet, the others are fixture tokens in unit tests. They are pinned by fingerprint,
+# so a real secret added to the same files later is still reported.
+ab5d17f94a5dd4ae0c828d8177c8607a0a205be1:web/lib/inbound/protocol.ts:generic-api-key:10
+ab5d17f94a5dd4ae0c828d8177c8607a0a205be1:web/tests/inbound.test.ts:generic-api-key:9
+ab5d17f94a5dd4ae0c828d8177c8607a0a205be1:web/tests/inbound.test.ts:generic-api-key:36

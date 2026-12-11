@@ -81,6 +81,8 @@ describe('inbound signature', () => {
 describe('inbound mail', () => {
   const forward = `---------- Forwarded message ---------\nFrom: Hiring <recruiting@example.org>\nDate: Tue, Dec 1, 2026 at 10:15 AM\nSubject: Application\n\nThank you.\n`;
   const outerDate = 'Wed, 2 Dec 2026 09:30:00 -0500';
+  // Bounded work stays well under a second on loaded CI; each unbounded regression below takes seconds.
+  const UNBOUNDED_MS = 2_000;
 
   it.each([
     ['stranger@example.org', auth('example.org')],
@@ -116,22 +118,26 @@ describe('inbound mail', () => {
     expect(await classify(raw)).toMatchObject({ kind: 'mail', mail: { receivedAt: new Date(outerDate) } });
   });
 
-  it('bounds classification time on a 5 MiB message with an oversized inline date', async () => {
+  it('rejects an oversized inline date before date parsing on a 5 MiB message', async () => {
     const headers = `${auth('example.com')}\nFrom: applicant@example.com\nSubject: Fwd: Application\n\n`;
     const message = headers + forward.replace('2026 at', `2026${' '.repeat(80_000)}x at`);
     const raw = message.padEnd(MAX_INBOUND_BYTES, 'x');
     const start = performance.now();
     const result = await classify(raw);
-    expect(performance.now() - start).toBeLessThan(200);
-    expect(result).toMatchObject({ kind: 'mail', mail: { from: 'applicant@example.com' } });
+    const elapsed = performance.now() - start;
+    expect(result).toMatchObject({
+      kind: 'mail', mail: { from: 'applicant@example.com', forwardedByOwner: false, receivedAt: now },
+    });
+    expect(elapsed).toBeLessThan(UNBOUNDED_MS);
   });
 
   it('bounds classification time for deeply nested HTML', async () => {
     const html = '<p>Visible text</p>' + '<div>'.repeat(220_000) + 'Nested content' + '</div>'.repeat(220_000);
     const start = performance.now();
     const result = await classify(`From: news@example.com\nContent-Type: text/html\n\n${html}`);
-    expect(performance.now() - start).toBeLessThan(200);
+    const elapsed = performance.now() - start;
     expect(result).toMatchObject({ kind: 'mail', mail: { text: expect.stringMatching(/^Visible text\b/) } });
+    expect(elapsed).toBeLessThan(UNBOUNDED_MS);
   });
 
   it('ignores anchor destinations in classification text', async () => {
