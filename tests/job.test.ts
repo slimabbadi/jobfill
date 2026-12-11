@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractJob, looksLikeConfirmation, urlKey } from '../src/lib/job';
+import { detectAts, extractJob, looksLikeConfirmation, urlKey } from '../src/lib/job';
+import { WORKDAY_MATCHES } from '../src/lib/workday-hosts';
 import { createLinkedInMatcher, linkedInJobId, LINKEDIN_HOST } from '../src/lib/linkedin-match';
 
 function doc(html: string, title = ''): Document {
@@ -22,6 +23,16 @@ describe('urlKey', () => {
       'boards.greenhouse.io/embed/job_app?token=123&for=stripe',
     );
     expect(urlKey('https://stripe.com/jobs?gh_jid=1')).not.toBe(urlKey('https://stripe.com/jobs?gh_jid=2'));
+  });
+
+  it('loads the Workday content script on exactly the hosts detected as Workday', () => {
+    for (const pattern of WORKDAY_MATCHES) {
+      const host = /^\*:\/\/\*\.([^/]+)\/\*$/.exec(pattern)?.[1];
+      expect(host).toBeDefined();
+      expect(detectAts(new URL(`https://disney.wd5.${host}/en-US/careers`))?.ats.name).toBe('Workday');
+    }
+    expect(WORKDAY_MATCHES).toHaveLength(2);
+    expect(detectAts(new URL('https://jobs.lever.co/spotify/1234'))?.ats.name).not.toBe('Workday');
   });
 
   it('strips Workday apply steps', () => {

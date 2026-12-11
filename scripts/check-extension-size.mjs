@@ -6,6 +6,7 @@ const budgets = [
   { name: 'Dashboard and popup', files: ['chunks/*.js'], limit: 320_000 },
   // One budget per content script: each runs on its own pages, so a new script shouldn't eat the form filler's headroom.
   { name: 'Form filler content script', files: ['content-scripts/content.js'], limit: 65_000 },
+  { name: 'Workday form filler content script', files: ['content-scripts/workday.js'], limit: 75_000 },
   { name: 'LinkedIn highlighter content script', files: ['content-scripts/linkedin.js'], limit: 15_000 },
 ];
 

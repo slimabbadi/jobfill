@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { captureAnswers, collectTargets, describePage, documentFor, fillPage, looksLikeApplication } from '../src/lib/fill';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { captureAnswers, collectTargets, describePage, documentFor, fillPage, looksLikeApplication, useFlow } from '../src/lib/fill';
 import { classify } from '../src/lib/fields';
 import type { FillData } from '../src/lib/types';
+import { workdayFlow } from '../src/lib/workday-flow';
 import { workdayFixture } from './workday-fixture';
 
 const opts = { isVisible: () => true, optionTimeoutMs: 50 };
@@ -217,6 +218,9 @@ describe('Workday application wizard', () => {
     document.body.append(widgets);
   }
 
+  // The Workday content script registers this flow on Workday hosts; no other page loads it.
+  beforeAll(() => useFlow(workdayFlow));
+  afterAll(() => useFlow(null));
   afterEach(() => document.documentElement.removeAttribute('lang'));
 
   it.each([
