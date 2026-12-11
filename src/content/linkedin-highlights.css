@@ -11,6 +11,11 @@
   --jobfill-linkedin-color: #f2727f;
 }
 
+/* A bar on the left edge carries the color. An inset shadow draws it without shifting LinkedIn's layout. */
+[data-jobfill-linkedin-status] {
+  box-shadow: inset 4px 0 0 var(--jobfill-linkedin-color);
+}
+
 [data-jobfill-linkedin-status="applied"],
 [data-jobfill-linkedin-status="rejected"] {
   background-image: linear-gradient(
@@ -19,15 +24,27 @@
   );
 }
 
+/* Weaker evidence gets a fainter bar: a name match, or another role at the same company. */
+[data-jobfill-linkedin-status^="possible-"],
+[data-jobfill-linkedin-status^="company-"] {
+  box-shadow: inset 4px 0 0 color-mix(in srgb, var(--jobfill-linkedin-color) 45%, transparent);
+}
+
+[data-jobfill-linkedin-status][data-jobfill-linkedin-pad] {
+  padding-inline-start: 12px;
+  border-radius: 4px;
+}
+
 [data-jobfill-linkedin-badge] {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-block-start: 4px;
-  color: inherit;
+  /* Mixed with LinkedIn's text color: darker on light pages, lighter on dark ones, at least 5:1 contrast in both. */
+  color: color-mix(in srgb, var(--jobfill-linkedin-color) 60%, currentColor);
   font-size: 12px;
   line-height: 1.4;
-  font-weight: 500;
+  font-weight: 600;
   pointer-events: none;
 }
 

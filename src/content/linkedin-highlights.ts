@@ -22,6 +22,8 @@ const SELECTORS = {
 export const LINKEDIN_JOB_ATTRIBUTES = [...IDS, 'href', 'aria-label', 'data-view-name'];
 
 const MARK = 'data-jobfill-linkedin-status';
+// The new layout's header block has no padding of its own, so the color bar needs room.
+const PAD = 'data-jobfill-linkedin-pad';
 const BADGE = 'data-jobfill-linkedin-badge';
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
@@ -112,13 +114,15 @@ export function createLinkedInHighlights(doc: Document) {
   function remove(target: Element, label: HTMLSpanElement) {
     label.remove();
     target.removeAttribute(MARK);
+    target.removeAttribute(PAD);
     marks.delete(target);
   }
 
   return {
     render(page: URL, match: ReturnType<typeof createLinkedInMatcher>) {
       const marked = new Set<Element>();
-      const detail = doc.querySelector(SELECTORS.detail) ?? findNewDetail(doc);
+      const classicDetail = doc.querySelector(SELECTORS.detail);
+      const detail = classicDetail ?? findNewDetail(doc);
       const selectedId = linkedInJobId(page.href);
       let selectedCardName: string | undefined;
 
@@ -149,6 +153,7 @@ export function createLinkedInHighlights(doc: Document) {
           const routeIdentifiesHeader = page.pathname.startsWith('/jobs/view/')
             || (selectedCardName && selectedCardName === postingNameKey(posting));
           apply(detail, detail, { ...posting, id: posting.id ?? (routeIdentifiesHeader ? selectedId : undefined) });
+          if (!classicDetail && marked.has(detail) && !detail.hasAttribute(PAD)) detail.setAttribute(PAD, '');
         }
       }
 

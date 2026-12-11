@@ -52,6 +52,10 @@ test('LinkedIn highlighting follows the Tools preference, navigation, and job sy
   await expect(detail).toHaveText(/^Applied/);
   await expect(firstCard.locator(badge)).toHaveCSS('pointer-events', 'none');
   await expect(firstCard).toHaveCSS('background-image', /linear-gradient/);
+  await expect(firstCard).toHaveCSS('box-shadow', 'rgb(92, 157, 250) 4px 0px 0px 0px inset');
+  await expect(rejectedCard).toHaveCSS('box-shadow', 'rgb(242, 114, 127) 4px 0px 0px 0px inset');
+  await expect(companyCard).toHaveCSS('box-shadow', /4px 0px 0px 0px inset/);
+  await expect(firstCard.locator(badge)).not.toHaveCSS('color', await jobs.locator('body').evaluate((body) => getComputedStyle(body).color));
 
   await dashboard.screenshot({ path: 'e2e/output/tools/tools-page.png' });
   await jobs.emulateMedia({ colorScheme: 'light' });
