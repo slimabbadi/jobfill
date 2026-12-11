@@ -48,6 +48,13 @@
   pointer-events: none;
 }
 
+[data-jobfill-linkedin-badge] a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  pointer-events: auto;
+}
+
 [data-jobfill-linkedin-badge]::before {
   content: '';
   display: inline-block;

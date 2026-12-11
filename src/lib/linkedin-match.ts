@@ -21,7 +21,7 @@ interface Posting {
   title: string;
 }
 
-type TrackedJob = Pick<Application, 'url' | 'urlKey' | 'company' | 'title' | 'status' | 'appliedAt' | 'updatedAt' | 'history'>;
+export type TrackedJob = Pick<Application, 'id' | 'url' | 'urlKey' | 'company' | 'title' | 'status' | 'appliedAt' | 'updatedAt' | 'history'>;
 
 /** Statuses the highlighter shows: you applied (and maybe moved on) or were rejected. */
 const MARKED = new Set<Status>(['applied', 'interviewing', 'offer', 'rejected']);

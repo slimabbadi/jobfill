@@ -4,6 +4,11 @@ import type { SyncChange, SyncMutation } from './sync-protocol';
 import { editApplications, getApplications } from './store';
 import type { ApplicationEdit, Shape } from './store';
 import type { Application } from './types';
+import { jobId, readState, serverOrigin } from './sync-status';
+import type { SyncState, SyncStatus } from './sync-status';
+
+export { getSyncStatus, serverJobLink, serverLink } from './sync-status';
+export type { SyncStatus } from './sync-status';
 
 export const SYNC_ALARM = 'job-sync';
 export const SYNC_RETRY = 'job-sync-retry';
@@ -11,45 +16,6 @@ export const SYNC_RETRY = 'job-sync-retry';
 interface Credentials {
   url: string;
   token: string;
-}
-
-interface SyncState {
-  url: string;
-  token?: string;
-  generation: string;
-  cursor: number;
-  epoch?: string;
-  queue: SyncMutation[];
-  lastSync?: number;
-  error?: string;
-  failures?: number;
-  retryAt?: number;
-}
-
-export interface SyncStatus {
-  url: string;
-  enabled: boolean;
-  pending: number;
-  /** Jobs with a change still waiting to be sent. Their local id may not be the server's yet. */
-  pendingIds: string[];
-  lastSync?: number;
-  error?: string;
-}
-
-async function readState(): Promise<SyncState | undefined> {
-  return (await browser.storage.local.get('syncState')).syncState as SyncState | undefined;
-}
-
-export async function getSyncStatus(): Promise<SyncStatus> {
-  const state = await readState();
-  return {
-    url: state?.url ?? '',
-    enabled: !!state?.token,
-    pending: state?.queue.length ?? 0,
-    pendingIds: [...new Set(state?.queue.map(jobId))],
-    lastSync: state?.lastSync,
-    error: state?.error,
-  };
 }
 
 // A single background instance writes jobs and the queue together. Network waits stay outside this lock.
@@ -91,38 +57,12 @@ export async function restoreLocalBackup(data: Shape): Promise<void> {
   kickSync();
 }
 
-/** The server's origin when `raw` is an HTTPS (or localhost) address with no path, credentials, query or hash. */
-function serverOrigin(raw: string): string | undefined {
-  const url = URL.parse(raw.trim());
-  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (!url || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
-      url.username || url.password || url.pathname !== '/' || url.search || url.hash) return undefined;
-  return url.origin;
-}
-
 function credentials(rawUrl: string, rawToken: string): Credentials {
   const url = serverOrigin(rawUrl);
   if (!url) throw new Error('Enter the server’s HTTPS address, without a path.');
   const token = rawToken.trim();
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Copy a device token from the server’s Browser extension settings.');
   return { url, token };
-}
-
-/**
- * A page of the web app, built only from the stored server address. Undefined when sync is off or the stored
- * address fails the same check that setup applies.
- */
-export function serverLink(status: Pick<SyncStatus, 'url' | 'enabled'>, path: '/' | '/board' | `/jobs/${string}`): string | undefined {
-  const origin = status.enabled ? serverOrigin(status.url) : undefined;
-  return origin && new URL(path, origin).href;
-}
-
-/**
- * The job's page on the server, or undefined while its id may still be a local one. A job with a change waiting
- * to send can still carry a local id; the server swaps in its own when it accepts the change.
- */
-export function serverJobLink(status: SyncStatus, id: string): string | undefined {
-  return status.pendingIds.includes(id) ? undefined : serverLink(status, `/jobs/${encodeURIComponent(id)}`);
 }
 
 const UNREACHABLE = 'Couldn’t reach the server. Check the address and your connection.';
@@ -193,8 +133,6 @@ export async function pauseSync(): Promise<void> {
     });
   });
 }
-
-const jobId = (change: SyncMutation | SyncChange) => change.kind === 'upsert' ? change.job.id : change.id;
 
 function applyChange(apps: Map<string, Application>, change: SyncChange) {
   if (change.kind === 'upsert') apps.set(change.job.id, change.job);

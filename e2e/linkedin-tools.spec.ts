@@ -87,7 +87,11 @@ test('LinkedIn highlighting follows the Tools preference, navigation, and job sy
   await expect(syncedCard.locator(badge)).toHaveCount(0);
 
   await turnOnSync(dashboard, server, token);
-  await expect(syncedCard.locator(badge)).toHaveText('Possibly applied');
+  await expect(syncedCard.locator(badge)).toHaveText('Possibly applied · Open in Jobfill');
+  await expect(syncedCard.locator(badge).getByRole('link', { name: 'Open in Jobfill' }))
+    .toHaveAttribute('href', `${new URL(server).origin}/jobs/${seedJob.id}`);
+  await jobs.emulateMedia({ colorScheme: 'light' });
+  await syncedCard.screenshot({ path: 'e2e/output/tools/linkedin-highlight-link.png' });
 
   await dashboard.getByRole('link', { name: 'Tools', exact: true }).click();
   await expect(toggle).toBeChecked();

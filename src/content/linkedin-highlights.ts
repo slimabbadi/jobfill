@@ -1,5 +1,5 @@
 import { linkedInJobId, postingNameKey } from '@/lib/linkedin-match';
-import type { createLinkedInMatcher } from '@/lib/linkedin-match';
+import type { createLinkedInMatcher, TrackedJob } from '@/lib/linkedin-match';
 import { cleanLabel } from '@/lib/text';
 
 // LinkedIn's authenticated and public layouts differ. Prefer posting IDs and links.
@@ -108,8 +108,20 @@ function badgeFor(match: ReturnType<ReturnType<typeof createLinkedInMatcher>>) {
   return { status, text: date && Number.isFinite(date.getTime()) ? `${label} · ${DATE.format(date)}` : label };
 }
 
+/** A link to the job in Jobfill. LinkedIn's card is a button, so the click must not reach it. */
+function openLink(doc: Document, href: string) {
+  const link = doc.createElement('a');
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = 'Open in Jobfill';
+  for (const type of ['click', 'keydown']) link.addEventListener(type, (event) => event.stopPropagation());
+  return link;
+}
+
 export function createLinkedInHighlights(doc: Document) {
   const marks = new Map<Element, HTMLSpanElement>();
+  const shown = new WeakMap<HTMLSpanElement, string>();
 
   function remove(target: Element, label: HTMLSpanElement) {
     label.remove();
@@ -119,7 +131,8 @@ export function createLinkedInHighlights(doc: Document) {
   }
 
   return {
-    render(page: URL, match: ReturnType<typeof createLinkedInMatcher>) {
+    /** `jobLink` returns the job's page in Jobfill, when there is one to open. */
+    render(page: URL, match: ReturnType<typeof createLinkedInMatcher>, jobLink?: (job: TrackedJob) => string | undefined) {
       const marked = new Set<Element>();
       const classicDetail = doc.querySelector(SELECTORS.detail);
       const detail = classicDetail ?? findNewDetail(doc);
@@ -127,15 +140,21 @@ export function createLinkedInHighlights(doc: Document) {
       let selectedCardName: string | undefined;
 
       function apply(target: Element, slot: Element, posting: ReturnType<typeof readPosting>) {
-        const badge = badgeFor(match(posting));
-        if (!badge) return;
+        const found = match(posting);
+        const badge = badgeFor(found);
+        if (!found || !badge) return;
+        const href = jobLink?.(found.job);
         const label = marks.get(target) ?? doc.createElement('span');
         if (!marks.has(target)) {
           label.setAttribute(BADGE, '');
           marks.set(target, label);
         }
         if (target.getAttribute(MARK) !== badge.status) target.setAttribute(MARK, badge.status);
-        if (label.textContent !== badge.text) label.textContent = badge.text;
+        const content = `${badge.text}\0${href ?? ''}`;
+        if (shown.get(label) !== content) {
+          label.replaceChildren(badge.text, ...(href ? [' · ', openLink(doc, href)] : []));
+          shown.set(label, content);
+        }
         if (label.parentElement !== slot) slot.append(label);
         marked.add(target);
       }

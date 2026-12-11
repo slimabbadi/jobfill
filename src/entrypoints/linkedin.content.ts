@@ -3,12 +3,15 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { createLinkedInHighlights, LINKEDIN_JOB_ATTRIBUTES } from '@/content/linkedin-highlights';
 import { createLinkedInMatcher, isLinkedInJobsPage, LINKEDIN_HOST } from '@/lib/linkedin-match';
 import { getApplications } from '@/lib/store';
+import { getSyncStatus, serverJobLink } from '@/lib/sync-status';
+import type { TrackedJob } from '@/lib/linkedin-match';
 import { TOOLS, watchToolEnabled } from '@/lib/tools';
 import '@/content/linkedin-highlights.css';
 
 function startHighlighting() {
   const highlights = createLinkedInHighlights(document);
   let match: ReturnType<typeof createLinkedInMatcher> | undefined;
+  let jobLink: ((job: TrackedJob) => string | undefined) | undefined;
   let revision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let page: URL | undefined;
@@ -17,7 +20,7 @@ function startHighlighting() {
   function scan() {
     clearTimeout(timer);
     timer = undefined;
-    if (page && match) highlights.render(page, match);
+    if (page && match) highlights.render(page, match, jobLink);
     observer.takeRecords();
   }
 
@@ -29,9 +32,11 @@ function startHighlighting() {
 
   function reloadJobs() {
     const request = ++revision;
-    void getApplications().then((jobs) => {
+    void Promise.all([getApplications(), getSyncStatus()]).then(([jobs, sync]) => {
       if (revision !== request) return;
       match = createLinkedInMatcher(jobs);
+      // With sync on, each badge links to the job's page in the web app, where its emails are.
+      jobLink = (job) => serverJobLink(sync, job.id);
       scheduleScan();
     }, () => {
       if (revision !== request) return;
@@ -41,7 +46,7 @@ function startHighlighting() {
   }
 
   const onStorageChange: Parameters<typeof browser.storage.onChanged.addListener>[0] = (changes, area) => {
-    if (area === 'local' && changes.applications) reloadJobs();
+    if (area === 'local' && (changes.applications || changes.syncState)) reloadJobs();
   };
 
   function stopObservingJobs() {

@@ -82,6 +82,7 @@ describe('looksLikeConfirmation', () => {
 describe('matching a LinkedIn posting', () => {
   const origin = `https://www.${LINKEDIN_HOST}`;
   const job = {
+    id: 'job-1',
     company: 'Müller & Söhne',
     title: 'Platform Engineer',
     status: 'applied' as const,

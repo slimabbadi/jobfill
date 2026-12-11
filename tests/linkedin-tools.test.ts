@@ -224,3 +224,28 @@ it('marks cards and the header in the 2026 search-results layout', () => {
   expect(document.querySelector('.detail')?.hasAttribute('data-jobfill-linkedin-pad')).toBe(true);
   expect(document.querySelectorAll(badge)).toHaveLength(3);
 });
+
+it('links the badge to the job in Jobfill without selecting LinkedIn’s card', () => {
+  document.body.innerHTML = `
+    <div role="button" tabindex="0" componentkey="job-card-component-ref-101">
+      <div><p><span aria-hidden="true">Platform Engineer</span></p><p>Example Systems</p></div>
+    </div>
+  `;
+  const card = document.querySelector('[role="button"]');
+  const selected = vi.fn();
+  card?.addEventListener('click', selected);
+  const match = createLinkedInMatcher([application('101', { company: 'Example Systems', title: 'Platform Engineer' })]);
+  const highlights = createLinkedInHighlights(document);
+
+  highlights.render(new URL(`${origin}/jobs/search-results/`), match, (job) => `https://jobs.example.com/jobs/${job.id}`);
+  const link = card?.querySelector<HTMLAnchorElement>(`${badge} a`);
+  expect(card?.querySelector(badge)?.textContent).toBe('Applied · 12 Nov · Open in Jobfill');
+  expect(link?.href).toBe('https://jobs.example.com/jobs/101');
+  expect(link?.target).toBe('_blank');
+  link?.addEventListener('click', (event) => event.preventDefault());
+  link?.click();
+  expect(selected).not.toHaveBeenCalled();
+
+  highlights.render(new URL(`${origin}/jobs/search-results/`), match, () => undefined);
+  expect(card?.querySelector(`${badge} a`)).toBeNull();
+});
