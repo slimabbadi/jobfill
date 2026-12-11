@@ -112,6 +112,7 @@ export default async function globalSetup() {
 
     process.env.E2E_SERVER = server;
     process.env.E2E_TOKEN = token;
+    process.env.E2E_DATABASE_URL = env.DATABASE_URL;
   } catch (error) {
     await teardown();
     throw error;
