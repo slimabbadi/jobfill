@@ -3,6 +3,7 @@
   "description": "Open-source job application autofill and tracker. Local by default, with optional self-hosted sync.",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "wxt",

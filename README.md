@@ -72,3 +72,7 @@ pnpm typecheck
 The fill logic is in `src/lib/fill.ts` (finding fields, reading labels, setting values)
 and `src/lib/fields.ts` (which label means which profile field). To support a new
 wording, add to the rules in `fields.ts` and a case to `tests/fill.test.ts`.
+
+## License
+
+Jobfill is licensed under [AGPL-3.0-only](LICENSE). You can self-host it and modify it. If you run a modified version as a network service, you must offer its source code to the users of that service.
