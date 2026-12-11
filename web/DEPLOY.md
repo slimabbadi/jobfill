@@ -73,7 +73,8 @@ docker compose -f docker-compose.prod.yml ps -a
 docker compose -f docker-compose.prod.yml logs --tail=80 migrate web worker cloudflared
 ```
 
-The migration service should exit with code 0. The database, web app and worker should become
+The migration service runs `node dist/migrate.mjs`, a bundled copy of drizzle-orm's migrator, so the images
+carry no build tooling. It should exit with code 0. The database, web app and worker should become
 healthy. A healthy worker can query PostgreSQL. Settings → Gmail shows whether Gmail is connected
 and whether the Gmail watch is active. The tunnel health check indicates whether it has connected
 to Cloudflare.

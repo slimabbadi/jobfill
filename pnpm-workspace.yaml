@@ -1,5 +1,9 @@
 packages:
   - web
+  - worker-runtime
+# One version for the web app (type checking, local worker) and the worker image's node_modules.
+catalog:
+  '@google-cloud/pubsub': ^6.5.0
 # esbuild's binary arrives as a package, and protobufjs's script only prints version warnings.
 allowBuilds:
   esbuild: false

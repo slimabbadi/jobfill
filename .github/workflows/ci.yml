@@ -65,6 +65,16 @@ jobs:
           trap 'docker image rm "$image" >/dev/null 2>&1 || true' EXIT
           docker build --target worker --tag "$image" .
           bytes=$(docker image inspect --format '{{.Size}}' "$image")
-          echo "Worker image: $bytes / 1400000000 bytes"
-          test "$bytes" -le 1400000000
-          docker run --rm "$image" pnpm db:migrate --help
+          echo "Worker image: $bytes / 600000000 bytes"
+          test "$bytes" -le 600000000
+          # Migrations run from the bundle, and the image carries no build or migration tooling.
+          docker run --rm --entrypoint node "$image" -e "
+            const fs = require('node:fs');
+            if (!fs.existsSync('dist/worker.mjs') || !fs.existsSync('dist/migrate.mjs') || !fs.existsSync('drizzle/meta/_journal.json')) process.exit(1);
+            const tooling = fs.readdirSync('/jobfill/node_modules/.pnpm').filter((name) => /^(esbuild|@esbuild|tsx|drizzle-kit|typescript)[@+]/.test(name));
+            if (tooling.length) { console.error('Dev tooling in worker image:', tooling); process.exit(1); }
+          "
+          # Without DATABASE_URL the migration script must fail with its own message, not a missing module.
+          output=$(docker run --rm "$image" node dist/migrate.mjs 2>&1 || true)
+          echo "$output"
+          grep -q 'DATABASE_URL is not set' <<<"$output"

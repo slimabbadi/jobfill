@@ -29,10 +29,11 @@ Sources: [Google verification requirements](https://support.google.com/cloud/ans
 3. **Authentication hardening needs lab evidence.** Owner-only Google sign-in and encrypted sessions
    exist, but there is no app-enforced MFA, session revocation, or explicit idle/absolute lifetime
    policy. CSRF and cookie behavior are largely delegated to Better Auth and Next.js.
-4. **The worker image fails the new critical-vulnerability gate.** Trivy found three fixable critical
-   Go standard-library CVEs in esbuild binaries shipped in the worker image. They come from development
-   tooling, so runtime exploitability is unconfirmed, but the image must be cleaned up or the gate will
-   stay red.
+4. **The worker image no longer ships development tooling.** Trivy found three fixable critical
+   Go standard-library CVEs in esbuild binaries that `tsx` and `drizzle-kit` brought into the worker
+   image. The worker and the migration script are now bundled at build time and run with plain
+   `node`, and the runtime image holds only `@google-cloud/pubsub` and its dependencies. The same
+   Trivy gate now exits 0 on the worker image.
 5. **Abuse controls are incomplete.** The public waitlist has an in-memory rate limit; the sync API
    has authenticated requests but no application rate limit, request-body cap, or replay audit.
 
@@ -388,9 +389,8 @@ Scanning alerts. Keep an inventory of actual cloud/edge/database settings for th
 OSV-Scanner is intentionally report-only because its reusable action has no clean production-only,
 high/critical failure filter. Trivy checks only critical, fixable image vulnerabilities and does not
 scan the database/Cloudflare images. The `esbuild` and `css-what` paths are development tooling
-reachable from production manifests, so their runtime exposure needs confirmation. The worker image
-currently fails the critical gate on fixable esbuild Go-binary CVEs; rebuild without unnecessary
-development binaries or update the offending toolchain. Existing release actions remain tag-pinned.
+reachable from production manifests, so their runtime exposure needs confirmation. `tsx` and
+`drizzle-kit` are now development dependencies and the worker image no longer contains esbuild. Existing release actions remain tag-pinned.
 
 **Fix**
 
@@ -464,7 +464,7 @@ Run on 2026-12-11:
 | OSV-Scanner 2.7.1 on `pnpm-lock.yaml` | Exit 1; 484 packages scanned, four moderate advisories across `esbuild` and `css-what`, no high/critical |
 | Docker web and worker target builds | Both succeeded |
 | Trivy 0.69.3, web image, fixed critical vulnerabilities | Exit 0; no critical findings |
-| Trivy 0.69.3, worker image, fixed critical vulnerabilities | Exit 1; three critical findings in two esbuild Go binaries |
+| Trivy 0.69.3, worker image, fixed critical vulnerabilities | Exit 1 before the worker bundle (three critical findings in two esbuild Go binaries); exit 0 after |
 | `actionlint` 1.7.12 on `security.yml` | Exit 0 |
 | YAML parse of security workflow and Dependabot config | Passed |
 | Root `pnpm typecheck` | Exit 0 |
@@ -474,5 +474,4 @@ Run on 2026-12-11:
 
 Not verified locally: CodeQL execution/SARIF upload, OSV-Scanner action execution/SARIF upload, GitHub
 permissions on a real run, production proxy/TLS/headers, Google Cloud configuration, domain verification,
-deployed secret handling, backup restoration, and assessor-specific scope. The worker Trivy failure is
-expected until its image is remediated. CI must run on GitHub to close the remaining gaps.
+deployed secret handling, backup restoration, and assessor-specific scope. CI must run on GitHub to close the remaining gaps.

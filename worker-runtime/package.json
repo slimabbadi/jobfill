@@ -1,0 +1,10 @@
+{
+  "name": "jobfill-worker-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "description": "The one dependency the bundled worker loads from node_modules. Everything else is bundled into web/dist.",
+  "dependencies": {
+    "@google-cloud/pubsub": "catalog:"
+  }
+}

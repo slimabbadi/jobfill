@@ -39,7 +39,7 @@ services:
   migrate:
     image: *worker-image
     build: *worker-build
-    command: ["pnpm", "db:migrate"]
+    command: ["node", "dist/migrate.mjs"]
     environment:
       DATABASE_URL: *database-url
     depends_on:
