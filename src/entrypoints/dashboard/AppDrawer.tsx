@@ -57,8 +57,10 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
       const stops = [...panel.current.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea')].filter((el) => !el.hasAttribute('disabled'));
       const [first, last] = [stops[0], stops[stops.length - 1]];
       if (!first || !last) return;
-      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
-      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+      const wrapTo = e.shiftKey && document.activeElement === first ? last : !e.shiftKey && document.activeElement === last ? first : null;
+      if (!wrapTo) return;
+      e.preventDefault();
+      wrapTo.focus();
     };
     addEventListener('keydown', onKey);
     return () => {

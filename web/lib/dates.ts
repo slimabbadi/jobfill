@@ -22,14 +22,16 @@ export function ago(d: Date, now = new Date()): string {
   if (days === 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 14) return `${days} days ago`;
-  return yearOf(d) === yearOf(now) ? shortDate(d, false) : shortDate(d);
+  return yearOf(d) === yearOf(now) ? dayAndMonth(d) : shortDate(d);
 }
 
 /** `ago` for the middle of a sentence: "last yesterday" reads wrong, but "last 24 Nov" must keep its capital. */
 export const agoInline = (d: Date, now = new Date()) => ago(d, now).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
 
-export const shortDate = (d: Date, withYear = true) =>
-  new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' as const } : {}) }).format(d);
+export const shortDate = (d: Date) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+
+const dayAndMonth = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short' }).format(d);
 
 export const longDate = (d: Date) =>
   new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long' }).format(d);
