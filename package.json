@@ -1,6 +1,6 @@
 {
   "name": "jobfill",
-  "description": "Local, open-source job application autofill and tracker. No AI, no account, no limits.",
+  "description": "Open-source job application autofill and tracker. Local by default, with optional self-hosted sync.",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -18,7 +18,8 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.7",

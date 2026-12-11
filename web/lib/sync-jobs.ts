@@ -1,0 +1,137 @@
+import { asc, eq, gt, inArray } from 'drizzle-orm';
+import type { SyncChange, SyncMutation } from '@shared/sync-protocol';
+import type { Application } from '@shared/types';
+import { urlKey } from '@shared/job';
+import type { Db } from './db';
+import { jobAliases, jobs, statusEvents } from './db/schema';
+import type { Job } from './db/schema';
+import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, writeJobs } from './jobs';
+
+type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
+
+function toChange(job: Job, events: Event[]): SyncChange {
+  if (job.deletedAt) return { kind: 'delete', id: job.id };
+  const { appliedAt, createdAt, updatedAt, deletedAt, revision, ...fields } = job;
+  return {
+    kind: 'upsert',
+    job: {
+      ...fields,
+      appliedAt: appliedAt?.getTime(),
+      createdAt: createdAt.getTime(),
+      updatedAt: updatedAt.getTime(),
+      history: events.map(({ status, at }) => ({ status, at: at.getTime() })),
+    },
+  };
+}
+
+function history(db: Db, ids: string[]) {
+  return db.select().from(statusEvents)
+    .where(inArray(statusEvents.jobId, ids))
+    .orderBy(asc(statusEvents.at), asc(statusEvents.id));
+}
+
+export function pullChanges(db: Db, cursor: number) {
+  const size = 100;
+  return db.transaction(async (tx) => {
+    const rows = await tx.select().from(jobs).where(gt(jobs.revision, cursor)).orderBy(asc(jobs.revision)).limit(size + 1);
+    const page = rows.slice(0, size);
+    const events = await history(tx, page.filter((job) => !job.deletedAt).map((job) => job.id));
+    const byJob = Map.groupBy(events, (event) => event.jobId);
+    return {
+      changes: page.map((job) => toChange(job, byJob.get(job.id) ?? [])),
+      cursor: page.at(-1)?.revision ?? cursor,
+      more: rows.length > size,
+    };
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
+async function mergeHistory(db: Db, id: string, known: Event[], incoming: Application['history']) {
+  const seen = new Set(known.map(({ status, at }) => `${status}:${at.getTime()}`));
+  const added: Event[] = [];
+  for (const { status, at } of incoming) {
+    const key = `${status}:${at}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    added.push({ status, at: new Date(at) });
+  }
+  if (added.length) {
+    await db.insert(statusEvents).values(added.map((event) => ({ id: crypto.randomUUID(), jobId: id, ...event })));
+  }
+  return added.length > 0;
+}
+
+async function upsert(db: Db, id: string, previous: Job | undefined, incoming: Application) {
+  const url = jobInput.shape.url.safeParse(incoming.url);
+  const fields = {
+    company: incoming.company,
+    title: incoming.title,
+    location: incoming.location,
+    url: url.success ? url.data : '',
+    urlKey: url.success && url.data ? urlKey(url.data) : '',
+    source: incoming.source,
+    status: incoming.status,
+    notes: incoming.notes,
+    appliedAt: incoming.appliedAt === undefined ? null : new Date(incoming.appliedAt),
+    updatedAt: new Date(incoming.updatedAt),
+    deletedAt: null,
+  };
+  if (!previous) {
+    previous = await findDuplicate(db, fields.urlKey, fields.company, fields.title);
+    if (previous) {
+      await db.insert(jobAliases).values({ id, jobId: previous.id });
+      id = previous.id;
+    }
+  }
+
+  const wins = !previous || incoming.updatedAt > previous.updatedAt.getTime();
+  const timeline = previous ? await history(db, [id]) : [];
+  const createdAt = new Date(Math.min(incoming.createdAt, previous?.createdAt.getTime() ?? incoming.createdAt));
+  if (!previous) {
+    [previous] = await db.insert(jobs).values({ id, ...fields, createdAt }).returning();
+  } else if (wins) {
+    [previous] = await db.update(jobs).set({ ...fields, createdAt }).where(eq(jobs.id, id)).returning();
+  }
+  const events = [...incoming.history];
+  if (!events.some((event) => event.status === incoming.status)) {
+    events.push({ status: incoming.status, at: incoming.updatedAt });
+  }
+  if (await mergeHistory(db, id, timeline, events) && !wins) {
+    await db.update(jobs).set({ updatedAt: previous.updatedAt }).where(eq(jobs.id, id));
+  }
+  return previous;
+}
+
+export function mutateJob(db: Db, mutation: SyncMutation): Promise<SyncChange | undefined> {
+  return writeJobs(db, async (tx) => {
+    const id = await resolveJobId(tx, mutation.kind === 'upsert' ? mutation.job.id : mutation.id);
+    let [job] = await tx.select().from(jobs).where(eq(jobs.id, id));
+
+    if (mutation.kind === 'upsert') {
+      job = await upsert(tx, id, job, mutation.job);
+    } else {
+      const newer = !job || mutation.updatedAt > job.updatedAt.getTime();
+      const at = new Date(mutation.updatedAt);
+      if (mutation.kind === 'delete' && newer) {
+        if (job) {
+          job = await markDeleted(tx, id, at);
+        } else {
+          [job] = await tx.insert(jobs).values({
+            id, company: '', title: '', location: '', url: '', urlKey: '', source: '', notes: '',
+            status: 'saved', createdAt: at, updatedAt: at, deletedAt: at,
+          }).returning();
+        }
+      } else if (mutation.kind === 'status' && job && !job.deletedAt) {
+        if (newer && job.status !== mutation.status) {
+          job = await changeStatus(tx, job, mutation.status, at);
+        } else if (newer) {
+          [job] = await tx.update(jobs).set({ updatedAt: at }).where(eq(jobs.id, id)).returning();
+        } else if (job.status !== mutation.status &&
+          await mergeHistory(tx, id, await history(tx, [id]), [{ status: mutation.status, at: mutation.updatedAt }])) {
+          await tx.update(jobs).set({ updatedAt: job.updatedAt }).where(eq(jobs.id, id));
+        }
+      }
+    }
+
+    return job && toChange(job, job.deletedAt ? [] : await history(tx, [job.id]));
+  });
+}

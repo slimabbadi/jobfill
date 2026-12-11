@@ -84,7 +84,6 @@ option { background: var(--bg-raised); color: var(--text); }
 /* Groups and lists */
 .group { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .group-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
-.hint { font-size: 12.5px; color: var(--text-3); }
 .list { border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--bg-raised); overflow: hidden; }
 .list li + li { border-top: 1px solid var(--line); }
 .list a { display: flex; align-items: center; gap: 20px; min-height: 52px; padding: 8px 16px; color: inherit; text-decoration: none; transition: background-color 120ms; }
@@ -216,13 +215,6 @@ a.stat:hover { background: var(--bg-hover); }
 .form-actions p { margin-right: auto; color: var(--text-2); font-size: 13px; }
 
 /* Settings */
-.setting { gap: 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); overflow: hidden; }
-.setting-body { display: grid; gap: 8px; padding: 20px; }
-.setting > form { display: contents; }
-.setting .field { max-width: 340px; }
-.setting h2 { font-size: 15px; }
-.setting-body p { color: var(--text-2); }
-.setting-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 20px; background: rgb(255 255 255 / 0.02); border-top: 1px solid var(--line); }
 .file-status { margin-right: auto; font-size: 13px; color: var(--text-2); }
 .file-status:empty { display: none; }
 

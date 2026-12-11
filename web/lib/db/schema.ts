@@ -1,10 +1,12 @@
-import { index, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
+import { bigint, index, pgSequence, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
 export type EmailKind = (typeof EMAIL_KINDS)[number];
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
+
+export const jobSyncRevision = pgSequence('job_sync_revision');
 
 export const jobs = pgTable('jobs', {
   /** Same id as in the extension, so both sides agree on which job is which. */
@@ -22,6 +24,20 @@ export const jobs = pgTable('jobs', {
   updatedAt: at('updated_at').notNull(),
   /** Deleted jobs stay as markers so a later sync can't bring them back. */
   deletedAt: at('deleted_at'),
+  revision: bigint('revision', { mode: 'number' }).notNull().default(0),
+}, (t) => [index('jobs_revision').on(t.revision)]);
+
+export const jobAliases = pgTable('job_aliases', {
+  id: text('id').primaryKey(),
+  jobId: text('job_id').notNull().references(() => jobs.id),
+});
+
+export const deviceTokens = pgTable('device_tokens', {
+  id: text('id').primaryKey(),
+  hash: text('hash').notNull().unique(),
+  name: text('name').notNull(),
+  createdAt: at('created_at').notNull().defaultNow(),
+  lastUsedAt: at('last_used_at'),
 });
 
 export const statusEvents = pgTable(

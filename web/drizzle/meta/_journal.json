@@ -71,6 +71,13 @@
       "when": 1796982178883,
       "tag": "0009_robust_fenris",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796983433751,
+      "tag": "0010_extension_sync",
+      "breakpoints": true
     }
   ]
 }

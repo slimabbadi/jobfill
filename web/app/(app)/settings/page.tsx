@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { CreateDeviceToken } from '@/components/create-device-token';
 import { ImportBackup } from '@/components/import-backup';
-import { chooseJudgeAction, disconnectGmailAction, signOutAction, syncGmailAction } from '@/lib/actions';
+import { chooseJudgeAction, disconnectGmailAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
-import { ago, clockTime } from '@/lib/dates';
+import { ago, clockTime, shortDate } from '@/lib/dates';
 import { db } from '@/lib/db';
+import { listDeviceTokens } from '@/lib/device-tokens';
 import { getAccount } from '@/lib/gmail-account';
 import { waitingCount } from '@/lib/gmail-sync';
 import { availableJudges, chosenJudge } from '@/lib/judge';
@@ -19,10 +21,11 @@ const RETURNED: Record<string, string> = {
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ gmail?: string }> }) {
   await requireOwner();
-  const [account, waiting, chosen, { gmail }] = await Promise.all([
+  const [account, waiting, chosen, devices, { gmail }] = await Promise.all([
     getAccount(db),
     waitingCount(db),
     chosenJudge(db),
+    listDeviceTokens(db),
     searchParams,
   ]);
   const judges = availableJudges().map(({ name, label }) => ({ name, label }));
@@ -35,6 +38,27 @@ export default async function Settings({ searchParams }: { searchParams: Promise
         <h1 className="crumb">Settings</h1>
       </div>
       <div className="content narrow">
+        <section className="setting" aria-labelledby="devices-h">
+          <div className="setting-body">
+            <h2 id="devices-h">Browser extension</h2>
+            <p>Create a token for each browser you want to sync. Paste the token and this site’s URL into the extension’s settings.</p>
+            {devices.map((device) => (
+              <div className="row" key={device.id}>
+                <div>
+                  <strong>{device.name}</strong>
+                  <p className="hint">
+                    Created {shortDate(device.createdAt)}. {device.lastUsedAt ? `Last used ${shortDate(device.lastUsedAt)}.` : 'Never used.'}
+                  </p>
+                </div>
+                <form action={revokeDeviceTokenAction}>
+                  <input type="hidden" name="id" value={device.id} />
+                  <button type="submit" className="btn danger" aria-label={`Revoke token for ${device.name}`}>Revoke</button>
+                </form>
+              </div>
+            ))}
+          </div>
+          <CreateDeviceToken />
+        </section>
         <section className="setting" aria-labelledby="import-h">
           <div className="setting-body">
             <h2 id="import-h">Import from the extension</h2>

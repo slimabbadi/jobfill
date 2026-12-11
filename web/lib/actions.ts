@@ -6,8 +6,9 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
-import { auth, requireOwner } from './auth';
+import { getAuth, requireOwner } from './auth';
 import { db } from './db';
+import { createDeviceToken, revokeDeviceToken } from './device-tokens';
 import { acceptEmail, addFound, ignoreFound, ignoreEmail, rematchCached } from './emails';
 import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-account';
 import { JUDGES } from './db/schema';
@@ -97,6 +98,21 @@ export async function importAction(jobs: unknown): Promise<string> {
   return `Added ${added} ${added === 1 ? 'job' : 'jobs'}.${skipped ? ` ${skipped} already here.` : ''}`;
 }
 
+export async function createDeviceTokenAction(_: { token: string } | { message: string } | null, form: FormData) {
+  await requireOwner();
+  const name = z.string().trim().min(1).max(80).safeParse(form.get('name'));
+  if (!name.success) return { message: 'Enter a device name of up to 80 characters.' };
+  const token = await createDeviceToken(db, name.data);
+  revalidatePath('/settings');
+  return { token };
+}
+
+export async function revokeDeviceTokenAction(form: FormData): Promise<void> {
+  await requireOwner();
+  await revokeDeviceToken(db, z.uuid().parse(form.get('id')));
+  revalidatePath('/settings');
+}
+
 /** The worker checks and the page refreshes when it's done. */
 export async function syncGmailAction(): Promise<void> {
   await requireOwner();
@@ -143,11 +159,11 @@ export async function disconnectGmailAction(): Promise<void> {
 }
 
 export async function signInAction(): Promise<void> {
-  const { url } = await auth.api.signInSocial({ body: { provider: 'google', callbackURL: '/' } });
+  const { url } = await getAuth().api.signInSocial({ body: { provider: 'google', callbackURL: '/' } });
   if (url) redirect(url);
 }
 
 export async function signOutAction(): Promise<void> {
-  await auth.api.signOut({ headers: await headers() });
+  await getAuth().api.signOut({ headers: await headers() });
   redirect('/sign-in');
 }

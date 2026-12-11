@@ -14,6 +14,8 @@ import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
 import { addJob, backupJobs, deleteJob, getJob, importJobs, jobInput, listJobs, setStatus } from '@/lib/jobs';
+import { mutateJob, pullChanges } from '@/lib/sync-jobs';
+import type { Application } from '@shared/types';
 
 let db: Db;
 beforeEach(async () => {
@@ -61,6 +63,72 @@ describe('jobs', () => {
     await deleteJob(db, 'b1');
     expect(await importJobs(db, backup)).toEqual({ added: 0, skipped: 1 });
     expect(await listJobs(db)).toEqual([]);
+  });
+});
+
+describe('job sync', () => {
+  const posting: Application = {
+    id: 'device-job', company: 'Acme', title: 'Developer', location: '', url: 'https://example.com/jobs/1',
+    urlKey: '', source: '', status: 'applied', notes: '', appliedAt: 20, createdAt: 10, updatedAt: 20,
+    history: [{ status: 'saved', at: 10 }, { status: 'applied', at: 20 }],
+  };
+  const upsert = (job = posting) => mutateJob(db, { kind: 'upsert', job });
+
+  it('replays an upsert without repeating events or advancing the cursor', async () => {
+    expect(await upsert()).toMatchObject({ kind: 'upsert', job: { id: posting.id } });
+    const first = await pullChanges(db, 0);
+    expect(first.changes).toMatchObject([{ kind: 'upsert', job: { history: posting.history } }]);
+    await upsert();
+    expect(await pullChanges(db, first.cursor)).toEqual({ changes: [], cursor: first.cursor, more: false });
+  });
+
+  it('matches posting URLs and normalized company and role, including jobs imported before sync', async () => {
+    const old = backupJobs.parse([{ ...posting, id: 'backup-job', urlKey: 'old-format' }]);
+    await importJobs(db, old);
+    expect(await upsert({ ...posting, url: 'https://www.example.com/jobs/1/apply', company: 'Other' }))
+      .toMatchObject({ kind: 'upsert', job: { id: 'backup-job' } });
+    expect(await upsert({ ...posting, id: 'second-browser', url: '', company: 'acME' }))
+      .toMatchObject({ kind: 'upsert', job: { id: 'backup-job' } });
+    expect(await listJobs(db)).toHaveLength(1);
+    // The alias still works after the response that assigned it was lost and the posting changes.
+    await mutateJob(db, { kind: 'status', id: 'second-browser', status: 'interviewing', updatedAt: 30 });
+    expect(await mutateJob(db, { kind: 'delete', id: posting.id, updatedAt: 40 }))
+      .toEqual({ kind: 'delete', id: 'backup-job' });
+    expect(await listJobs(db)).toEqual([]);
+  });
+
+  it('pulls confirmed Gmail statuses and deletions after the last cursor', async () => {
+    await upsert();
+    const initial = await pullChanges(db, 0);
+    await fileEmail(db, rejection);
+    await acceptEmail(db, rejection.id, posting.id, 'rejected');
+    const changed = await pullChanges(db, initial.cursor);
+    expect(changed.cursor).toBeGreaterThan(initial.cursor);
+    expect(changed.changes).toMatchObject([{ kind: 'upsert', job: { status: 'rejected' } }]);
+    await deleteJob(db, posting.id);
+    expect((await pullChanges(db, changed.cursor)).changes).toEqual([{ kind: 'delete', id: posting.id }]);
+  });
+
+  it('keeps the newest edit and all distinct status events when older edits arrive late', async () => {
+    await upsert();
+    await mutateJob(db, { kind: 'status', id: posting.id, status: 'offer', updatedAt: 50 });
+    await upsert({ ...posting, updatedAt: 30, status: 'interviewing', history: [{ status: 'interviewing', at: 30 }] });
+    const current = await mutateJob(db, { kind: 'delete', id: posting.id, updatedAt: 40 });
+    expect(current).toMatchObject({ kind: 'upsert', job: {
+      status: 'offer',
+      history: [...posting.history, { status: 'interviewing', at: 30 }, { status: 'offer', at: 50 }],
+    } });
+    await mutateJob(db, { kind: 'delete', id: posting.id, updatedAt: 60 });
+    expect(await upsert()).toEqual({ kind: 'delete', id: posting.id });
+  });
+
+  it('lets a newer web edit survive replay from a browser whose clock is ahead', async () => {
+    const ahead = { ...posting, updatedAt: Date.now() + 60_000 };
+    await upsert(ahead);
+    await setStatus(db, posting.id, 'offer');
+    expect(await upsert(ahead)).toMatchObject({ kind: 'upsert', job: { status: 'offer' } });
+    await deleteJob(db, posting.id);
+    expect(await upsert(ahead)).toEqual({ kind: 'delete', id: posting.id });
   });
 });
 

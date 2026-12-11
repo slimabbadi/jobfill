@@ -1,0 +1,62 @@
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { migrate } from 'drizzle-orm/pglite/migrator';
+import { GET, POST } from '@/app/api/sync/route';
+import { createDeviceToken, listDeviceTokens, revokeDeviceToken } from '@/lib/device-tokens';
+import * as schema from '@/lib/db/schema';
+
+const { getDb, viewer } = vi.hoisted(() => ({ getDb: vi.fn(), viewer: vi.fn() }));
+vi.mock('@/lib/db', () => ({ get db() { return getDb(); } }));
+vi.mock('@/lib/auth', () => ({ viewer }));
+
+const memory = new PGlite();
+const db = drizzle(memory, { schema });
+beforeAll(async () => {
+  await migrate(db, { migrationsFolder: 'drizzle' });
+  getDb.mockReturnValue(db);
+});
+afterAll(() => memory.close());
+
+const api = 'https://jobs.example.com/api/sync';
+const mutation = { kind: 'delete', id: 'api-job', updatedAt: 1 };
+
+function send(authorization?: string, body?: unknown) {
+  const headers = new Headers();
+  if (authorization) headers.set('authorization', authorization);
+  if (body === undefined) return GET(new Request(api, { headers }));
+  headers.set('content-type', 'application/json');
+  return POST(new Request(api, { method: 'POST', headers, body: JSON.stringify(body) }));
+}
+
+it('authenticates every request and stops accepting a revoked device token', async () => {
+  viewer.mockResolvedValue('nobody');
+  expect((await send()).status).toBe(401);
+  expect((await send(undefined, mutation)).status).toBe(401);
+  viewer.mockResolvedValue('stranger');
+  expect((await send()).status).toBe(401);
+
+  const plain = await createDeviceToken(db, 'Test browser');
+  const [stored] = await db.select().from(schema.deviceTokens);
+  expect(stored.hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(stored.hash).not.toBe(plain);
+  expect(stored.lastUsedAt).toBeNull();
+  const auth = `Bearer ${plain}`;
+  expect((await send(auth, { kind: 'delete', updatedAt: 1 })).status).toBe(400);
+  expect((await send(auth, mutation)).status).toBe(200);
+  expect(await (await send(auth)).json()).toMatchObject({ changes: [{ kind: 'delete', id: 'api-job' }] });
+  expect((await listDeviceTokens(db))[0].lastUsedAt).toBeInstanceOf(Date);
+  await revokeDeviceToken(db, stored.id);
+  expect((await send(auth)).status).toBe(401);
+  expect((await send(auth, mutation)).status).toBe(401);
+});
+
+it('also accepts an owner session and validates cursor and content type', async () => {
+  viewer.mockResolvedValue('owner');
+  expect((await GET(new Request(`${api}?cursor=-1`))).status).toBe(400);
+  expect((await POST(new Request(api, { method: 'POST', body: JSON.stringify(mutation) }))).status).toBe(415);
+  expect((await send(undefined, mutation)).status).toBe(200);
+  const response = await send();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+});

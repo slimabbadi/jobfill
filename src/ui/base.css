@@ -168,6 +168,7 @@ a {
 
 input[type='text'],
 input[type='email'],
+input[type='password'],
 input[type='tel'],
 input[type='url'],
 input[type='number'],
@@ -282,3 +283,13 @@ textarea:focus {
     animation: none !important;
   }
 }
+
+.hint { font-size: 12.5px; color: var(--text-3); }
+
+.setting { gap: 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); overflow: hidden; }
+.setting-body { display: grid; gap: 8px; padding: 20px; }
+.setting > form { display: contents; }
+.setting .field { max-width: 340px; }
+.setting h2 { font-size: 15px; }
+.setting-body p { color: var(--text-2); }
+.setting-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 20px; background: rgb(255 255 255 / 0.02); border-top: 1px solid var(--line); }

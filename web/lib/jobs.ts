@@ -1,14 +1,34 @@
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
 import type { Db } from './db';
-import { emails, jobs, statusEvents } from './db/schema';
+import { emails, jobAliases, jobs, statusEvents } from './db/schema';
 
 const newId = () => crypto.randomUUID();
 const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
+
+export function writeJobs<T>(db: Db, write: (tx: Db) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    // Keep revision order equal to commit order, so a pull cannot skip an uncommitted write.
+    await tx.execute(sql`select pg_advisory_xact_lock(45121, 1)`);
+    return write(tx);
+  });
+}
+
+export async function resolveJobId(db: Db, id: string): Promise<string> {
+  const [alias] = await db.select({ id: jobAliases.jobId }).from(jobAliases).where(eq(jobAliases.id, id));
+  return alias?.id ?? id;
+}
+
+export async function findDuplicate(db: Db, key: string, company: string, title: string) {
+  return (await listJobs(db)).find(
+    (j) => (key && j.urlKey === key) ||
+      (company && title && norm(j.company) === norm(company) && norm(j.title) === norm(title)),
+  );
+}
 
 export const jobInput = z.object({
   company: z.string().trim().max(200),
@@ -36,18 +56,13 @@ export async function getJob(db: Db, id: string) {
 }
 
 /** Returns the id of a job already tracked under this link or company and role, if there is one. */
-export async function addJob(db: Db, input: JobInput, status: Status): Promise<{ id: string; existed: boolean }> {
+export function addJob(db: Db, input: JobInput, status: Status): Promise<{ id: string; existed: boolean }> {
   const key = input.url ? urlKey(input.url) : '';
-  const twin = (await listJobs(db)).find(
-    (j) =>
-      (key && j.urlKey === key) ||
-      (input.company && input.title && norm(j.company) === norm(input.company) && norm(j.title) === norm(input.title)),
-  );
-  if (twin) return { id: twin.id, existed: true };
-
-  const id = newId();
-  const now = new Date();
-  await db.transaction(async (tx) => {
+  return writeJobs(db, async (tx) => {
+    const twin = await findDuplicate(tx, key, input.company, input.title);
+    if (twin) return { id: twin.id, existed: true };
+    const id = newId();
+    const now = new Date();
     await tx.insert(jobs).values({
       ...input,
       id,
@@ -59,30 +74,50 @@ export async function addJob(db: Db, input: JobInput, status: Status): Promise<{
       updatedAt: now,
     });
     await tx.insert(statusEvents).values({ id: newId(), jobId: id, status, at: now });
+    return { id, existed: false };
   });
-  return { id, existed: false };
 }
 
 export async function updateJob(db: Db, id: string, input: JobInput): Promise<void> {
-  await db
-    .update(jobs)
-    .set({ ...input, urlKey: input.url ? urlKey(input.url) : '', updatedAt: new Date() })
-    .where(eq(jobs.id, id));
-}
-
-export async function setStatus(db: Db, id: string, status: Status, at = new Date()): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [job] = await tx.select().from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt))).for('update');
-    if (!job || job.status === status) return;
-    const appliedAt = isSent(status) ? (job.appliedAt ?? at) : null;
-    await tx.update(jobs).set({ status, appliedAt, updatedAt: new Date() }).where(eq(jobs.id, id));
-    await tx.insert(statusEvents).values({ id: newId(), jobId: id, status, at });
+  await writeJobs(db, async (tx) => {
+    await tx.update(jobs)
+      .set({
+        ...input,
+        urlKey: input.url ? urlKey(input.url) : '',
+        updatedAt: sql`greatest(clock_timestamp(), ${jobs.updatedAt} + interval '1 millisecond')`,
+      })
+      .where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
   });
 }
 
+export async function setStatus(db: Db, id: string, status: Status, at?: Date): Promise<void> {
+  await writeJobs(db, async (tx) => {
+    const [job] = await tx.select().from(jobs).where(eq(jobs.id, id));
+    if (!job || job.deletedAt || job.status === status) return;
+    const now = new Date();
+    const updatedAt = new Date(Math.max(now.getTime(), job.updatedAt.getTime() + 1));
+    await changeStatus(tx, job, status, updatedAt, at ?? now);
+  });
+}
+
+export async function changeStatus(db: Db, job: typeof jobs.$inferSelect, status: Status, updatedAt: Date, at = updatedAt) {
+  const appliedAt = isSent(status) ? (job.appliedAt ?? at) : null;
+  const [changed] = await db.update(jobs).set({ status, appliedAt, updatedAt }).where(eq(jobs.id, job.id)).returning();
+  await db.insert(statusEvents).values({ id: newId(), jobId: job.id, status, at });
+  return changed;
+}
+
 export async function deleteJob(db: Db, id: string): Promise<void> {
-  const now = new Date();
-  await db.update(jobs).set({ deletedAt: now, updatedAt: now }).where(eq(jobs.id, id));
+  await writeJobs(db, async (tx) => {
+    const [job] = await tx.select({ updatedAt: jobs.updatedAt }).from(jobs)
+      .where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    if (job) await markDeleted(tx, id, new Date(Math.max(Date.now(), job.updatedAt.getTime() + 1)));
+  });
+}
+
+export async function markDeleted(db: Db, id: string, at: Date) {
+  const [deleted] = await db.update(jobs).set({ deletedAt: at, updatedAt: at }).where(eq(jobs.id, id)).returning();
+  return deleted;
 }
 
 const time = z.number().transform((ms) => new Date(ms));
@@ -107,12 +142,22 @@ export const backupJobs = z.array(
 /** Adds jobs from an extension backup. Jobs already here are left alone, so importing twice is safe. */
 export async function importJobs(db: Db, backup: z.infer<typeof backupJobs>): Promise<{ added: number; skipped: number }> {
   let added = 0;
-  await db.transaction(async (tx) => {
+  await writeJobs(db, async (tx) => {
     for (const { history, appliedAt, ...job } of backup) {
       const safeUrl = /^https?:\/\//i.test(job.url) ? job.url : '';
+      const key = safeUrl ? urlKey(safeUrl) : '';
+      const knownId = await resolveJobId(tx, job.id);
+      if (knownId !== job.id) continue;
+      const [existing] = await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, job.id));
+      if (existing) continue;
+      const twin = await findDuplicate(tx, key, job.company, job.title);
+      if (twin) {
+        await tx.insert(jobAliases).values({ id: job.id, jobId: twin.id });
+        continue;
+      }
       const inserted = await tx
         .insert(jobs)
-        .values({ ...job, url: safeUrl, appliedAt: appliedAt ?? null })
+        .values({ ...job, url: safeUrl, urlKey: key, appliedAt: appliedAt ?? null })
         .onConflictDoNothing()
         .returning({ id: jobs.id });
       if (!inserted.length) continue;
