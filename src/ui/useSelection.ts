@@ -73,11 +73,12 @@ export function useSelection(scope: string, order: readonly string[]) {
   const onKeyDown = useCallback((event: KeyboardEvent) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && !isTyping(event.target) && order.length) {
       event.preventDefault();
+      event.stopPropagation();
       selectAll();
     }
   }, [order.length, selectAll]);
 
-  return { ids, count: ids.length, has: (id: string) => picked.has(id), toggle, set, clear, selectAll, onKeyDown };
+  return { ids, count: ids.length, has: (id: string) => ids.includes(id), toggle, set, clear, selectAll, onKeyDown };
 }
 
 export type Selection = ReturnType<typeof useSelection>;

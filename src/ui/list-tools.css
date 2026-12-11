@@ -1,0 +1,33 @@
+.list-tools { display: grid; gap: 8px; margin-bottom: 12px; }
+.list-toolbar, .list-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.list-search { display: flex; align-items: center; position: relative; flex: 1 1 220px; max-width: 320px; min-width: 0; }
+.list-search > .icon { position: absolute; left: 10px; color: var(--text-3); pointer-events: none; }
+.list-search input[type='search'] { padding-inline: 32px 38px; }
+.list-search input::-webkit-search-cancel-button { display: none; }
+.list-search button { position: absolute; right: 2px; min-width: 30px; height: 30px; font-size: 19px; }
+.list-toolbar .list-sort { width: auto; max-width: 100%; }
+.list-count { color: var(--text-2); font-size: 12.5px; }
+.list-filter-panel {
+  background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius);
+  display: grid; gap: 12px; padding: 12px;
+}
+.list-filter-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.list-filter-panel legend { color: var(--text-2); font-size: 12.5px; font-weight: 500; padding: 0; }
+.list-checks { display: flex; flex-wrap: wrap; column-gap: 14px; }
+.list-checks label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; font-size: 13px; }
+.list-checks input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.list-status { display: inline-flex; align-items: center; gap: 6px; }
+.list-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--s, var(--text-3)); }
+.list-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+.list-fields input[type='date'] { color-scheme: dark; }
+.list-chips .list-chip { border: 1px solid var(--line-strong); min-height: 28px; height: auto; border-radius: 99px; white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+.list-chips .list-chip span { flex: none; }
+.list-empty { color: var(--text-2); font-size: 13px; }
+.list-empty .btn { color: var(--accent-text); }
+.list-match { background: var(--bg-active); color: inherit; border-radius: 2px; }
+@media (max-width: 500px) { .list-search { flex-basis: 100%; max-width: none; } }
+@media (pointer: coarse) {
+  .list-search input[type='search'], .list-search button, .list-checks label, .list-chips .btn { min-height: 44px; }
+  .list-search button { min-width: 44px; }
+  .list-search input[type='search'] { padding-right: 48px; }
+}
