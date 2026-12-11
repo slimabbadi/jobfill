@@ -1,0 +1,39 @@
+/* LinkedIn supplies the text color and theme. These dots match Jobfill's status tokens. */
+[data-jobfill-linkedin-status="applied"],
+[data-jobfill-linkedin-status="possible-applied"] {
+  --jobfill-linkedin-color: #5c9dfa;
+}
+
+[data-jobfill-linkedin-status="rejected"],
+[data-jobfill-linkedin-status="possible-rejected"] {
+  --jobfill-linkedin-color: #f2727f;
+}
+
+[data-jobfill-linkedin-status="applied"],
+[data-jobfill-linkedin-status="rejected"] {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--jobfill-linkedin-color) 9%, transparent),
+    color-mix(in srgb, var(--jobfill-linkedin-color) 9%, transparent)
+  );
+}
+
+[data-jobfill-linkedin-badge] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 4px;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+[data-jobfill-linkedin-badge]::before {
+  content: '';
+  display: inline-block;
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--jobfill-linkedin-color);
+}
