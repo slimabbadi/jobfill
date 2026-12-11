@@ -7,7 +7,20 @@ import { acceptEmailAction, ignoreEmailAction } from '@/lib/actions';
 import type { EmailKind } from '@/lib/db/schema';
 
 interface Props {
-  email: { id: string; from: string; subject: string; excerpt: string; kind: EmailKind; jobId: string | null; phrase: string; when: string };
+  email: {
+    id: string;
+    from: string;
+    subject: string;
+    excerpt: string;
+    kind: EmailKind;
+    jobId: string | null;
+    /** The model wasn't sure. */
+    unsure: boolean;
+    reason: string;
+    /** What word matching found, when it disagrees with the model. */
+    contradicts: { kind: EmailKind; phrase: string } | null;
+    when: string;
+  };
   jobs: { id: string; label: string; status: Status }[];
 }
 
@@ -46,16 +59,26 @@ export function ReviewEmail({ email, jobs }: Props) {
 
   const job = jobs.find((j) => j.id === jobId);
   const changes = job && status && job.status !== status;
+  const suggested = SUGGESTED[email.kind];
 
   return (
-    <article className="reply">
+    <article className="reply" aria-busy={busy || undefined} data-flagged={email.contradicts ? true : undefined}>
       <header>
-        <h2>{READS_AS[email.kind]}</h2>
-        <span className="soft">{email.when}</span>
+        <h4 className={suggested ? `status s-${suggested}` : 'status s-saved'}>
+          {READS_AS[email.kind]}
+          {email.unsure && email.kind !== 'unsorted' ? ', probably' : ''}
+        </h4>
+        <span className="when">{email.when}</span>
       </header>
       <p className="subject">{email.subject || 'No subject'}</p>
-      <p className="soft from">{email.from}</p>
-      {email.phrase && <p className="soft">Found “{email.phrase.replace(' * ', ' … ')}”</p>}
+      <p className="from">{email.from}</p>
+      {email.contradicts && (
+        <p className="flag">
+          Word matching reads this as {READS_AS[email.contradicts.kind].toLowerCase()}, from “
+          {email.contradicts.phrase.replace(' * ', ' … ')}”. Check the email before deciding.
+        </p>
+      )}
+      {email.reason && <p className="hint">{email.reason}</p>}
       <blockquote>{email.excerpt}</blockquote>
       <div className="decide">
         <label className="field">
@@ -72,12 +95,14 @@ export function ReviewEmail({ email, jobs }: Props) {
             {OUTCOMES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
         </label>
-        <button type="button" className="btn primary" disabled={busy || !jobId} onClick={() => run(() => acceptEmailAction(email.id, jobId, status || null))}>
-          {changes ? `Mark as ${STATUS_LABEL[status].toLowerCase()}` : 'Add to job'}
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => run(() => ignoreEmailAction(email.id))}>
-          Ignore
-        </button>
+        <div className="decide-actions">
+          <button type="button" className="btn" disabled={busy} onClick={() => run(() => ignoreEmailAction(email.id))}>
+            Ignore
+          </button>
+          <button type="button" className="btn primary" disabled={busy || !jobId} onClick={() => run(() => acceptEmailAction(email.id, jobId, status || null))}>
+            {changes ? `Mark as ${STATUS_LABEL[status].toLowerCase()}` : 'Add to job'}
+          </button>
+        </div>
       </div>
       {failed && <p role="alert" className="problem">That didn’t save. Check your connection and try again.</p>}
     </article>

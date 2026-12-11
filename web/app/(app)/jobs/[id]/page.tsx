@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { STATUS_LABEL } from '@shared/types';
+import { Icon } from '@shared-ui/icons';
 import { JobForm } from '@/components/job-form';
 import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
@@ -23,41 +24,54 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
 
   return (
     <>
-      <p><Link href="/board">Back to jobs</Link></p>
-      <header className="opening job-head">
-        <div>
+      <div className="topbar">
+        <nav aria-label="Breadcrumb" className="crumbs">
+          <Link href="/board">Jobs</Link>
+          <Icon name="chevron" />
+          <span aria-current="page">{job.company || job.title || 'Job'}</span>
+        </nav>
+        {job.url && (
+          <div className="topbar-actions">
+            <a className="btn" href={job.url} target="_blank" rel="noreferrer">Open posting<Icon name="external" /></a>
+          </div>
+        )}
+      </div>
+
+      <div className="content">
+        <header className="job-head">
           <h1>{job.title || 'Untitled role'}</h1>
           <p>{[job.company, job.location].filter(Boolean).join(', ')}</p>
+        </header>
+        <StatusPicker jobId={job.id} status={job.status} />
+        <div className="job">
+          <section className="panel" aria-labelledby="history-h">
+            <h2 id="history-h" className="panel-title">What’s happened</h2>
+            <ol className="timeline">
+              {timeline.map((t) => (
+                <li key={t.id} className={t.status ? `s-${t.status}` : 'is-email'}>
+                  {t.email ? (
+                    <details>
+                      <summary><Icon name="mail" />{t.email.subject || 'Email'}</summary>
+                      <p className="from">{t.email.from}</p>
+                      <p>{t.email.excerpt}</p>
+                    </details>
+                  ) : (
+                    <strong>{t.status && STATUS_LABEL[t.status]}</strong>
+                  )}
+                  <time dateTime={t.at.toISOString()}>{shortDate(t.at)}</time>
+                </li>
+              ))}
+              {timeline.length === 0 && <li><strong>Added</strong><time>{shortDate(job.createdAt)}</time></li>}
+            </ol>
+          </section>
+          <section className="panel" aria-labelledby="details-h">
+            <h2 id="details-h" className="panel-title">Details</h2>
+            <JobForm job={{ id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, notes: job.notes, appliedOn: job.appliedAt ? dayOf(job.appliedAt) : '' }} />
+            <div className="panel-foot">
+              <DeleteJob jobId={job.id} name={job.title || job.company} />
+            </div>
+          </section>
         </div>
-        {job.url && <a className="btn" href={job.url} target="_blank" rel="noreferrer">Open posting</a>}
-      </header>
-      <StatusPicker jobId={job.id} status={job.status} />
-      <div className="job">
-        <section>
-          <h2>What’s happened</h2>
-          <ol className="timeline">
-            {timeline.map((t) => (
-              <li key={t.id} className={t.status ? `s-${t.status}` : undefined}>
-                <time dateTime={t.at.toISOString()} className="soft">{shortDate(t.at)}</time>
-                {t.email ? (
-                  <details>
-                    <summary>{t.email.subject || 'Email'}</summary>
-                    <p className="soft">{t.email.from}</p>
-                    <p>{t.email.excerpt}</p>
-                  </details>
-                ) : (
-                  <strong>{t.status && STATUS_LABEL[t.status]}</strong>
-                )}
-              </li>
-            ))}
-            {timeline.length === 0 && <li><time className="soft">{shortDate(job.createdAt)}</time><strong>Added</strong></li>}
-          </ol>
-        </section>
-        <section>
-          <h2>Details</h2>
-          <JobForm job={{ id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, notes: job.notes, appliedOn: job.appliedAt ? dayOf(job.appliedAt) : '' }} />
-          <DeleteJob jobId={job.id} name={job.title || job.company} />
-        </section>
       </div>
     </>
   );

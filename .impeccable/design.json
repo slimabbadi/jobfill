@@ -1,0 +1,539 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T09:18:56+00:00",
+  "title": "Design System: Jobfill",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#5c7cfa",
+        "tonalRamp": [
+          "#0d1430",
+          "#03196d",
+          "#05249e",
+          "#062fd0",
+          "#204cf8",
+          "#6180fa",
+          "#a6b7fc",
+          "#e3e7f7"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Signal Blue Lifted",
+        "canonical": "#6f8bff",
+        "tonalRamp": [
+          "#0c1331",
+          "#001670",
+          "#0020a3",
+          "#002ad6",
+          "#1a46ff",
+          "#5c7cff",
+          "#a3b5ff",
+          "#e2e7f8"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Signal Blue Text",
+        "canonical": "#a5b6ff",
+        "tonalRamp": [
+          "#0c1331",
+          "#001570",
+          "#001fa3",
+          "#0028d6",
+          "#1a45ff",
+          "#5c7bff",
+          "#a3b5ff",
+          "#e2e6f8"
+        ]
+      },
+      "attention": {
+        "role": "secondary",
+        "displayName": "Attention Amber",
+        "canonical": "#f5b544",
+        "tonalRamp": [
+          "#2f230e",
+          "#6b4606",
+          "#9b6608",
+          "#cb860b",
+          "#f3a925",
+          "#f7c264",
+          "#fadda8",
+          "#f7f0e4"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Danger Coral",
+        "canonical": "#f2727f",
+        "tonalRamp": [
+          "#2e0f12",
+          "#670913",
+          "#950e1c",
+          "#c41224",
+          "#ec2d40",
+          "#f16a77",
+          "#f7abb3",
+          "#f6e4e6"
+        ]
+      },
+      "success": {
+        "role": "tertiary",
+        "displayName": "Success Green",
+        "canonical": "#4cc38a",
+        "tonalRamp": [
+          "#15281f",
+          "#1c5439",
+          "#297a53",
+          "#36a06d",
+          "#53c58f",
+          "#85d6af",
+          "#bae8d2",
+          "#e8f2ed"
+        ]
+      },
+      "ground-sidebar": {
+        "role": "neutral",
+        "displayName": "Sidebar Black",
+        "canonical": "#08090a",
+        "tonalRamp": [
+          "#1d1f21",
+          "#32383e",
+          "#49525b",
+          "#5f6b77",
+          "#808c99",
+          "#a4adb6",
+          "#ccd1d6",
+          "#ecedee"
+        ]
+      },
+      "ground-canvas": {
+        "role": "neutral",
+        "displayName": "Canvas Graphite",
+        "canonical": "#0d0e10",
+        "tonalRamp": [
+          "#1d1e20",
+          "#32363e",
+          "#494f5a",
+          "#606776",
+          "#808898",
+          "#a5abb6",
+          "#ccd0d6",
+          "#ecedee"
+        ]
+      },
+      "ground-raised": {
+        "role": "neutral",
+        "displayName": "Raised Graphite",
+        "canonical": "#15161a",
+        "tonalRamp": [
+          "#1d1d21",
+          "#32353e",
+          "#494c5a",
+          "#606476",
+          "#808598",
+          "#a5a8b6",
+          "#ccced6",
+          "#ececee"
+        ]
+      },
+      "ground-hover": {
+        "role": "neutral",
+        "displayName": "Hover Graphite",
+        "canonical": "#1b1c21",
+        "tonalRamp": [
+          "#1d1d20",
+          "#32343e",
+          "#494c5a",
+          "#606476",
+          "#818598",
+          "#a5a8b6",
+          "#cdced6",
+          "#ececee"
+        ]
+      },
+      "ground-active": {
+        "role": "neutral",
+        "displayName": "Active Graphite",
+        "canonical": "#22232a",
+        "tonalRamp": [
+          "#1d1d21",
+          "#32343e",
+          "#494b5a",
+          "#606376",
+          "#808398",
+          "#a5a7b6",
+          "#cccdd6",
+          "#ececee"
+        ]
+      },
+      "ground-input": {
+        "role": "neutral",
+        "displayName": "Input Well",
+        "canonical": "#0a0b0d",
+        "tonalRamp": [
+          "#1c1e21",
+          "#31363f",
+          "#474e5c",
+          "#5d6679",
+          "#7d879b",
+          "#a3aab8",
+          "#cbcfd7",
+          "#ecedef"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#ececef",
+        "tonalRamp": [
+          "#1d1d20",
+          "#33333d",
+          "#4b4b59",
+          "#626274",
+          "#828296",
+          "#a6a6b4",
+          "#cdcdd5",
+          "#ececee"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Text Muted",
+        "canonical": "#a0a3ad",
+        "tonalRamp": [
+          "#1d1e20",
+          "#34363c",
+          "#4c4e58",
+          "#636773",
+          "#848895",
+          "#a7aab3",
+          "#cecfd4",
+          "#ecedee"
+        ]
+      },
+      "text-faint": {
+        "role": "neutral",
+        "displayName": "Text Faint",
+        "canonical": "#7d818c",
+        "tonalRamp": [
+          "#1d1e20",
+          "#35363c",
+          "#4d4f57",
+          "#656872",
+          "#858993",
+          "#a8abb2",
+          "#ced0d4",
+          "#ecedee"
+        ]
+      },
+      "status-saved": {
+        "role": "status",
+        "displayName": "Status Saved",
+        "canonical": "#8b8f9a",
+        "tonalRamp": [
+          "#1d1e20",
+          "#34363c",
+          "#4c4f57",
+          "#646873",
+          "#848994",
+          "#a8abb3",
+          "#ced0d4",
+          "#ecedee"
+        ]
+      },
+      "status-filled": {
+        "role": "status",
+        "displayName": "Status Filled",
+        "canonical": "#a48bfa",
+        "tonalRamp": [
+          "#150e2f",
+          "#1c056c",
+          "#28079c",
+          "#3509cd",
+          "#5223f6",
+          "#8463f8",
+          "#baa7fb",
+          "#e8e3f7"
+        ]
+      },
+      "status-applied": {
+        "role": "status",
+        "displayName": "Status Applied",
+        "canonical": "#5c9dfa",
+        "tonalRamp": [
+          "#0d1c30",
+          "#032f6d",
+          "#05449e",
+          "#0659d0",
+          "#2079f8",
+          "#61a0fa",
+          "#a6c9fc",
+          "#e3ebf7"
+        ]
+      },
+      "status-interviewing": {
+        "role": "status",
+        "displayName": "Status Interviewing",
+        "canonical": "#4cc0d9",
+        "tonalRamp": [
+          "#2f230e",
+          "#6b4606",
+          "#9b6608",
+          "#cb860b",
+          "#f3a925",
+          "#f7c264",
+          "#fadda8",
+          "#f7f0e4"
+        ]
+      },
+      "status-offer": {
+        "role": "status",
+        "displayName": "Status Offer",
+        "canonical": "#4cc38a",
+        "tonalRamp": [
+          "#15281f",
+          "#1c5439",
+          "#297a53",
+          "#36a06d",
+          "#53c58f",
+          "#85d6af",
+          "#bae8d2",
+          "#e8f2ed"
+        ]
+      },
+      "status-rejected": {
+        "role": "status",
+        "displayName": "Status Rejected",
+        "canonical": "#f2727f",
+        "tonalRamp": [
+          "#2e0f12",
+          "#670913",
+          "#950e1c",
+          "#c41224",
+          "#ec2d40",
+          "#f16a77",
+          "#f7abb3",
+          "#f6e4e6"
+        ]
+      },
+      "status-withdrawn": {
+        "role": "status",
+        "displayName": "Status Withdrawn",
+        "canonical": "#5d616b",
+        "tonalRamp": [
+          "#1d1e20",
+          "#34363c",
+          "#4c4f57",
+          "#646873",
+          "#848994",
+          "#a8abb3",
+          "#ced0d4",
+          "#ecedee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Today sentence and job title; one per screen."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings, wordmark, reply subject."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default reading text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons, nav, status labels."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Field labels, hints, timestamps."
+      },
+      "stat": {
+        "displayName": "Stat",
+        "purpose": "Mono values in the stat strip."
+      },
+      "count": {
+        "displayName": "Count",
+        "purpose": "Mono counts in nav and column heads."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pop",
+        "value": "0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.35)",
+        "purpose": "Toast and drawer."
+      },
+      {
+        "name": "card-lift",
+        "value": "0 4px 14px -6px rgb(0 0 0 / 0.6)",
+        "purpose": "Board card hover."
+      },
+      {
+        "name": "primary-inset",
+        "value": "inset 0 1px 0 rgb(255 255 255 / 0.14)",
+        "purpose": "Top highlight on primary button."
+      },
+      {
+        "name": "focus-glow",
+        "value": "0 0 0 3px rgb(92 124 250 / 0.14)",
+        "purpose": "Field focus."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state",
+        "value": "120ms",
+        "purpose": "Background, border, colour transitions."
+      },
+      {
+        "name": "ease-out-expo",
+        "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Toast rise and drawer slide-in; off under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "board-two-up",
+        "value": "1100px"
+      },
+      {
+        "name": "phone",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single main action in a view.",
+      "html": "<button class=\"ds-btn-primary\"><svg class=\"ds-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 3v10M3 8h10\"/></svg>Add job</button>",
+      "css": ".ds-btn-primary{font:500 13px/1 var(--font,'Geist Variable',system-ui,sans-serif);display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 12px;border-radius:6px;cursor:pointer;transition:background-color 120ms,border-color 120ms;background:#5c7cfa;color:#fff;border:1px solid transparent;box-shadow:inset 0 1px 0 rgb(255 255 255/.14)}.ds-btn-primary:hover{background:#6f8bff}.ds-btn-primary:focus-visible{outline:2px solid #5c7cfa;outline-offset:2px}.ds-btn-primary:active{background:#5c7cfa}"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "Secondary actions on raised graphite.",
+      "html": "<button class=\"ds-btn\">Import backup</button>",
+      "css": ".ds-btn{font:500 13px/1 var(--font,'Geist Variable',system-ui,sans-serif);display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 12px;border-radius:6px;cursor:pointer;transition:background-color 120ms,border-color 120ms;background:#15161a;color:#ececef;border:1px solid rgb(255 255 255/.13)}.ds-btn:hover{background:#1b1c21;border-color:rgb(255 255 255/.24)}.ds-btn:active{background:#22232a}.ds-btn:focus-visible{outline:2px solid #5c7cfa;outline-offset:2px}"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Low-emphasis action; danger variant tints on hover.",
+      "html": "<button class=\"ds-btn-quiet\">Delete</button>",
+      "css": ".ds-btn-quiet{font:500 13px/1 var(--font,'Geist Variable',system-ui,sans-serif);display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 12px;border-radius:6px;cursor:pointer;transition:background-color 120ms,border-color 120ms;background:none;color:#f2727f;border:1px solid transparent;padding:0 8px}.ds-btn-quiet:hover{background:rgb(242 114 127/.12)}.ds-btn-quiet:focus-visible{outline:2px solid #5c7cfa;outline-offset:2px}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Inset input well with blue focus glow.",
+      "html": "<label class=\"ds-field\"><span>Company</span><input class=\"ds-input\" type=\"text\" placeholder=\"Acme GmbH\"></label>",
+      "css": ".ds-field{display:grid;gap:6px;width:240px}.ds-field span{font:500 12.5px 'Geist Variable',system-ui,sans-serif;color:#a0a3ad}.ds-input{font:inherit;font-size:14px;color:#ececef;background:#0a0b0d;border:1px solid rgb(255 255 255/.13);border-radius:6px;height:34px;padding:0 10px;transition:border-color 120ms,box-shadow 120ms}.ds-input::placeholder{color:#7d818c}.ds-input:hover{border-color:rgb(255 255 255/.24)}.ds-input:focus{outline:none;border-color:#5c7cfa;box-shadow:0 0 0 3px rgb(92 124 250/.14)}"
+    },
+    {
+      "name": "Sidebar Nav",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Sidebar items with current state and amber attention badge.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item\" aria-current=\"page\" href=\"#\">Today<span class=\"ds-badge\">3</span></a><a class=\"ds-nav-item\" href=\"#\">Jobs<span class=\"ds-count\">24</span></a><a class=\"ds-nav-item\" href=\"#\">Settings</a></nav>",
+      "css": ".ds-nav{display:grid;gap:1px;width:212px;padding:10px;background:#08090a;border-radius:8px;font:500 14px 'Geist Variable',system-ui,sans-serif}.ds-nav-item{display:flex;align-items:center;gap:10px;height:32px;padding:0 8px;border-radius:6px;color:#a0a3ad;text-decoration:none;transition:background-color 120ms,color 120ms}.ds-nav-item:hover{background:#1b1c21;color:#ececef}.ds-nav-item[aria-current]{background:#22232a;color:#ececef}.ds-nav-item:focus-visible{outline:2px solid #5c7cfa;outline-offset:2px}.ds-badge{margin-left:auto;min-width:20px;height:18px;padding:0 6px;display:inline-grid;place-items:center;border-radius:99px;background:rgb(245 181 68/.12);color:#f5b544;font:600 11.5px/1 'Geist Mono Variable',ui-monospace,monospace}.ds-count{margin-left:auto;font:500 12px/1 'Geist Mono Variable',ui-monospace,monospace;color:#7d818c}"
+    },
+    {
+      "name": "Status",
+      "kind": "chip",
+      "refersTo": "status",
+      "description": "Coloured dot plus label; never a filled badge.",
+      "html": "<span class=\"ds-status\" style=\"--s:#5c9dfa\">Applied</span> <span class=\"ds-status\" style=\"--s:#4cc0d9\">Interviewing</span>",
+      "css": ".ds-status{display:inline-flex;align-items:center;gap:8px;font:500 13px 'Geist Variable',system-ui,sans-serif;color:#a0a3ad}.ds-status::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--s);box-shadow:0 0 0 3px color-mix(in srgb,var(--s) 18%,transparent)}"
+    },
+    {
+      "name": "Stat Strip",
+      "kind": "custom",
+      "refersTo": "panel",
+      "description": "Four-cell summary; a cell goes amber when it needs action.",
+      "html": "<dl class=\"ds-stats\"><div class=\"ds-stat\"><dt>To check</dt><dd data-loud>3</dd></div><div class=\"ds-stat\"><dt>Waiting</dt><dd>7</dd></div><div class=\"ds-stat\"><dt>In conversation</dt><dd>2</dd></div><div class=\"ds-stat\"><dt>Not sent</dt><dd>4</dd></div></dl>",
+      "css": ".ds-stats{margin:0;display:grid;grid-template-columns:repeat(4,1fr);width:480px;border:1px solid rgb(255 255 255/.07);border-radius:12px;background:#15161a;overflow:hidden}.ds-stat{display:flex;flex-direction:column-reverse;gap:4px;padding:14px 16px}.ds-stat+.ds-stat{border-left:1px solid rgb(255 255 255/.07)}.ds-stat dt{font:400 12.5px 'Geist Variable',system-ui,sans-serif;color:#7d818c}.ds-stat dd{margin:0;font:500 22px/1.2 'Geist Mono Variable',ui-monospace,monospace;letter-spacing:-.02em;color:#ececef;font-variant-numeric:tabular-nums}.ds-stat dd[data-loud]{color:#f5b544}"
+    },
+    {
+      "name": "Board Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Draggable job card with inline status select.",
+      "html": "<div class=\"ds-card\"><a href=\"#\"><strong>Acme GmbH</strong><span>Frontend Engineer</span><small>Berlin</small></a><div class=\"ds-card-foot\"><span class=\"ds-status\" style=\"--s:#5c9dfa\">Applied</span></div></div>",
+      "css": ".ds-card{width:260px;background:#15161a;border:1px solid rgb(255 255 255/.07);border-radius:8px;font:14px/1.4 'Geist Variable',system-ui,sans-serif;color:#ececef;transition:border-color 120ms,box-shadow 160ms}.ds-card:hover{border-color:rgb(255 255 255/.13);box-shadow:0 4px 14px -6px rgb(0 0 0/.6)}.ds-card a{display:grid;gap:1px;padding:11px 12px 6px;color:inherit;text-decoration:none}.ds-card strong{font-weight:500}.ds-card span{color:#a0a3ad;font-size:13px}.ds-card small{color:#7d818c;font-size:12.5px}.ds-card-foot{padding:2px 8px 8px 12px}.ds-status{display:inline-flex;align-items:center;gap:8px;font:500 12.5px 'Geist Variable',system-ui,sans-serif;color:#a0a3ad}.ds-status::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--s)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Command Surface",
+    "overview": "Jobfill is one person's job-search desk rendered as a dark SaaS app, finished to the Linear and Vercel dashboard bar. It is an Operate-mode product: daily, short sessions, many repeats. The interface stays calm and dense so the only loud thing on screen is whatever needs the owner now. Everything else recedes into graphite grounds and hairline borders.\n\nThe system is dark only (an owner decision, not a theme toggle waiting to happen) and is shared verbatim by the private web app and the browser extension's dashboard and popup through one token file (`src/ui/tokens.css`) and one base stylesheet (`src/ui/base.css`). Depth comes from three stepped grounds and white-alpha hairlines, not from shadows or gradients. Status is never a filled badge: it is a coloured dot plus a text label.\n\nIt refuses the marketing-dashboard template: no hero metrics, no gradient cards, no decorative colour. Anything coloured is carrying meaning.",
+    "keyCharacteristics": [
+      "Near-black graphite grounds in steps (sidebar, canvas, raised, hover, active); hairline `rgb(255 255 255 / 0.07)` borders.",
+      "One brand blue for actions and selection; amber reserved for \"needs you\".",
+      "Geist Variable for all UI text; Geist Mono Variable only for numeric counts and stats.",
+      "6px controls, 8px cards, 12px panels; 32px control height.",
+      "Status as a coloured dot plus label, never a filled pill.",
+      "232px sidebar shell with a sticky 52px topbar; bottom tab bar on phones."
+    ],
+    "rules": [
+      {
+        "name": "The One Blue Rule",
+        "body": "Blue means \"you can act on this\" or \"this is selected\". Never use it for decoration, status, or emphasis.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Is Attention Rule",
+        "body": "Amber means the owner has to do something. If it is not an unread reply, a quiet application, or a count of them, it is not amber.",
+        "section": "colors"
+      },
+      {
+        "name": "The Dot And Label Rule",
+        "body": "Status is a coloured dot beside a text label. Never a solid filled badge, never colour alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mono Is For Numbers Rule",
+        "body": "Geist Mono is used only for counts and stats. Names, dates in prose, and labels stay in Geist; use `font-variant-numeric: tabular-nums` for dates and day tallies.",
+        "section": "typography"
+      },
+      {
+        "name": "The Weight Ladder Rule",
+        "body": "Only 400, 500, and 600 are used. 600 for headings and emphasis, 500 for controls and labels, 400 for reading text.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat At Rest Rule",
+        "body": "Surfaces carry no shadow at rest. A shadow appears only when something floats (toast, drawer) or is being lifted (card hover).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** step ground colour (sidebar, canvas, raised, hover, active) and use hairline borders to create depth.",
+      "**Do** keep amber for items that need the owner; keep blue for actions and selection.",
+      "**Do** show status as a coloured dot plus a text label, and keep mono for counts and stats.",
+      "**Do** keep controls at 32px (34px inputs), radii at 6/8/12px, and transitions at 120ms.",
+      "**Do** honour `prefers-reduced-motion` and the 44px coarse-pointer target size.",
+      "**Do** put new shared colour, radius, and font values in `src/ui/tokens.css` so the extension and the web app stay identical."
+    ],
+    "donts": [
+      "**Don't** add a light theme, a theme toggle, or any light-ground surface.",
+      "**Don't** use gradient cards, hero metrics, big decorative numbers, or coloured card backgrounds.",
+      "**Don't** fill status badges with solid colour or rely on colour alone.",
+      "**Don't** use blue or amber for decoration, or introduce a second accent.",
+      "**Don't** use shadows on resting surfaces, or side-stripe borders as accents.",
+      "**Don't** set Geist Mono on prose, names, or labels."
+    ]
+  }
+}

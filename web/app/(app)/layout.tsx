@@ -7,10 +7,10 @@ import { pendingEmails } from '@/lib/emails';
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireOwner();
   return (
-    <>
+    <div className="shell">
       <Nav waiting={(await pendingEmails(db)).length} />
-      <main className="page">{children}</main>
+      <main className="main">{children}</main>
       <LiveRefresh />
-    </>
+    </div>
   );
 }

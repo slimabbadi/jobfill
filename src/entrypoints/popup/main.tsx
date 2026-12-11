@@ -1,5 +1,5 @@
-import '@fontsource-variable/bricolage-grotesque';
-import '@fontsource-variable/public-sans';
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import '@/ui/base.css';
 import './popup.css';
 import { createRoot } from 'react-dom/client';

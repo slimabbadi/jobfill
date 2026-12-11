@@ -23,7 +23,7 @@ export function StatusPicker({ jobId, status }: { jobId: string; status: Status 
     <>
       <div className="picker" role="group" aria-label="Status">
         {STATUSES.map((s) => (
-          <button key={s} type="button" className={shown === s ? `s-${s}` : undefined} aria-pressed={shown === s} onClick={() => pick(s)}>
+          <button key={s} type="button" className={`s-${s}`} aria-pressed={shown === s} onClick={() => pick(s)}>
             {STATUS_LABEL[s]}
           </button>
         ))}

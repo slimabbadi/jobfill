@@ -24,6 +24,7 @@ export function ImportBackup() {
 
   return (
     <>
+      <p role="status" className="file-status">{message}</p>
       <label className="btn primary file">
         {busy ? 'Importing…' : 'Choose backup file'}
         <input
@@ -37,7 +38,6 @@ export function ImportBackup() {
           }}
         />
       </label>
-      <p role="status">{message}</p>
     </>
   );
 }

@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import { ImportBackup } from '@/components/import-backup';
-import { disconnectGmailAction, signOutAction, syncGmailAction } from '@/lib/actions';
+import { chooseJudgeAction, disconnectGmailAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
 import { ago, clockTime } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { getAccount } from '@/lib/gmail-account';
 import { waitingCount } from '@/lib/gmail-sync';
+import { availableJudges, chosenJudge } from '@/lib/judge';
 
 export const metadata: Metadata = { title: 'Settings' };
 
@@ -18,60 +19,105 @@ const RETURNED: Record<string, string> = {
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ gmail?: string }> }) {
   await requireOwner();
-  const [account, waiting, { gmail }] = await Promise.all([getAccount(db), waitingCount(db), searchParams]);
+  const [account, waiting, chosen, { gmail }] = await Promise.all([
+    getAccount(db),
+    waitingCount(db),
+    chosenJudge(db),
+    searchParams,
+  ]);
+  const judges = availableJudges().map(({ name, label }) => ({ name, label }));
   const returned = gmail ? RETURNED[gmail] : undefined;
   // The worker renews the watch daily, so an expired one means it isn't running.
   const live = !!account?.watchExpiresAt && account.watchExpiresAt > new Date();
   return (
-    <div className="narrow">
-      <header className="opening"><h1>Settings</h1></header>
-      <section>
-        <h2>Import from the extension</h2>
-        <p>
-          In the extension, open Backup and settings, then Export backup. Choose that file here. Only your job list is
-          uploaded. Your profile and resume stay on your device.
-        </p>
-        <ImportBackup />
-      </section>
-      <section>
-        <h2>Gmail</h2>
-        {returned && <p role="status">{returned}</p>}
-        {account ? (
-          <>
+    <>
+      <div className="topbar">
+        <h1 className="crumb">Settings</h1>
+      </div>
+      <div className="content narrow">
+        <section className="setting" aria-labelledby="import-h">
+          <div className="setting-body">
+            <h2 id="import-h">Import from the extension</h2>
             <p>
-              {live
-                ? `Watching ${account.email} for job emails. Replies appear on Today as they arrive.`
-                : `Reading job emails in ${account.email}. Replies appear on Today after each check.`}{' '}
-              {account.lastRunAt
-                ? `Last checked ${ago(account.lastRunAt).toLowerCase()} at ${clockTime(account.lastRunAt)}.`
-                : 'Waiting for the first check.'}
-              {waiting > 0 && ` ${waiting} older ${waiting === 1 ? 'email' : 'emails'} left to read, a few at a time.`}
+              In the extension, open Backup and settings, then Export backup. Choose that file here. Only your job list is
+              uploaded. Your profile and resume stay on your device.
             </p>
-            {!live && (
-              <p className="problem">
-                New mail isn’t arriving live. Start the worker with <code>pnpm worker</code>.
+          </div>
+          <div className="setting-foot">
+            <ImportBackup />
+          </div>
+        </section>
+        <section className="setting" aria-labelledby="gmail-h">
+          <div className="setting-body">
+            <h2 id="gmail-h">Gmail</h2>
+            {returned && <p role="status">{returned}</p>}
+            {account ? (
+              <>
+                <p className={`status ${live ? 's-offer' : 's-withdrawn'}`}>
+                  {live ? `Watching ${account.email}` : `Connected to ${account.email}, not watching`}
+                </p>
+                <p>
+                  {live
+                    ? 'Replies appear on Today as they arrive.'
+                    : 'New mail isn’t arriving live. Start the worker with pnpm worker.'}{' '}
+                  {account.lastRunAt
+                    ? `Last checked ${ago(account.lastRunAt).toLowerCase()} at ${clockTime(account.lastRunAt)}.`
+                    : 'Waiting for the first check.'}
+                  {waiting > 0 && ` ${waiting} older ${waiting === 1 ? 'email' : 'emails'} left to read, a few at a time.`}
+                </p>
+                {account.problem && <p role="alert" className="problem">{account.problem}</p>}
+              </>
+            ) : (
+              <p>
+                Connect Gmail so replies to your applications show up on Today. Jobfill can only read mail, and keeps job
+                emails for 90 days.
               </p>
             )}
-            {account.problem && <p role="alert" className="problem">{account.problem}</p>}
-            <div className="row">
-              <form action={syncGmailAction}><button type="submit" className="btn">Check now</button></form>
-              <form action={disconnectGmailAction}><button type="submit" className="btn danger">Disconnect</button></form>
+          </div>
+          <div className="setting-foot">
+            {account ? (
+              <>
+                <form action={disconnectGmailAction}><button type="submit" className="btn danger">Disconnect</button></form>
+                <form action={syncGmailAction}><button type="submit" className="btn">Check now</button></form>
+              </>
+            ) : (
+              <a className="btn primary" href="/api/gmail/connect">Connect Gmail</a>
+            )}
+          </div>
+        </section>
+        <section className="setting" aria-labelledby="judge-h">
+          <form action={chooseJudgeAction}>
+            <div className="setting-body">
+              <h2 id="judge-h">Sorting replies</h2>
+              <p>
+                A model reads each email that names a company on your list and decides what it is. Its text is sent to
+                the model’s provider. Word matching checks every answer, and flags the reply when it reads it
+                differently. If the model can’t be reached, word matching decides.
+              </p>
+              <label className="field">
+                <span>Sort with</span>
+                <select name="judge" defaultValue={judges.some((j) => j.name === chosen) ? chosen : 'words'}>
+                  {judges.map((j) => <option key={j.name} value={j.name}>{j.label}</option>)}
+                </select>
+              </label>
+              {judges.length === 1 && (
+                <p className="hint">To use Jev, add TYPESAFE_API_KEY to web/.env.local and restart.</p>
+              )}
             </div>
-          </>
-        ) : (
-          <>
-            <p>
-              Connect Gmail so replies to your applications show up on Today. Jobfill can only read mail, and keeps job
-              emails for 90 days.
-            </p>
-            <a className="btn primary" href="/api/gmail/connect">Connect Gmail</a>
-          </>
-        )}
-      </section>
-      <section>
-        <h2>Account</h2>
-        <form action={signOutAction}><button type="submit" className="btn">Sign out</button></form>
-      </section>
-    </div>
+            <div className="setting-foot">
+              <button type="submit" className="btn">Save</button>
+            </div>
+          </form>
+        </section>
+        <section className="setting" aria-labelledby="account-h">
+          <div className="setting-body">
+            <h2 id="account-h">Account</h2>
+          </div>
+          <div className="setting-foot">
+            <form action={signOutAction}><button type="submit" className="btn">Sign out</button></form>
+          </div>
+        </section>
+      </div>
+    </>
   );
 }

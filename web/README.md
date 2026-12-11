@@ -70,6 +70,16 @@ from `BETTER_AUTH_SECRET`. Changing that secret means connecting Gmail again.
 
 ### How emails are matched
 
-An email has to mention a company on your list, in the sender, subject or text. Then the first
-phrase found in [lib/keywords.ts](lib/keywords.ts) decides whether it's a rejection, offer,
-interview or receipt. Add phrases there when one gets missed.
+An email has to mention a company on your list, in the sender, subject or text. Then the sorter
+chosen in Settings decides whether it's a rejection, offer, interview or receipt:
+
+- **Word matching** (default): the first phrase found in [lib/keywords.ts](lib/keywords.ts)
+  decides. Add phrases there when one gets missed.
+- **Jev**, [TypeSafe's](https://docs.typesafe.ai) decision model: picks one kind and says how
+  sure it is. Set `TYPESAFE_API_KEY`. An `OPENCODE_API_KEY` from OpenCode Go works too.
+- **A chat model** from any OpenAI-compatible API: set `AI_MODEL`, and `AI_BASE_URL` and
+  `AI_API_KEY` unless you use OpenCode Go.
+
+A model also sets aside emails that only mention the company, such as newsletters. Those are
+kept as ignored, so they aren't sent to the model again. When the model can't be reached, word
+matching takes over for that email. Only emails naming a company on your list are sent to it.

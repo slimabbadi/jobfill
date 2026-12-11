@@ -33,9 +33,9 @@ export function JobForm({ job }: { job?: Values }) {
         </label>
       )}
       <label className="field wide"><span>Notes</span><textarea name="notes" rows={6} defaultValue={job?.notes} placeholder="Recruiter’s name, salary range, follow-up dates" /></label>
-      <div className="row wide">
-        <button type="submit" className="btn primary" disabled={busy}>{job ? (busy ? 'Saving…' : 'Save changes') : busy ? 'Adding…' : 'Add job'}</button>
+      <div className="form-actions wide">
         <p role="status">{result?.message} {result?.jobId && <Link href={`/jobs/${result.jobId}`}>Open it</Link>}</p>
+        <button type="submit" className="btn primary" disabled={busy}>{job ? (busy ? 'Saving…' : 'Save changes') : busy ? 'Adding…' : 'Add job'}</button>
       </div>
     </form>
   );

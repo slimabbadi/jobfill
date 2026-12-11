@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Icon, Mark } from '@/ui/icons';
 import { useStore } from '@/ui/useStore';
 import { isStale } from '@/lib/dates';
 import { backupFileName, backupJson, downloadText, markBackedUp } from '@/lib/backup';
@@ -8,10 +9,10 @@ import { AnswersPage } from './AnswersPage';
 import { SettingsPage } from './SettingsPage';
 
 const PAGES = [
-  { id: 'applications', label: 'Applications' },
-  { id: 'profile', label: 'Profile' },
-  { id: 'answers', label: 'Saved answers' },
-  { id: 'settings', label: 'Backup and settings' },
+  { id: 'applications', label: 'Applications', icon: 'board' },
+  { id: 'profile', label: 'Profile', icon: 'user' },
+  { id: 'answers', label: 'Saved answers', icon: 'answers' },
+  { id: 'settings', label: 'Backup and settings', icon: 'settings' },
 ] as const;
 type PageId = (typeof PAGES)[number]['id'];
 
@@ -51,17 +52,15 @@ export function App() {
     <div className="shell">
       <nav className="rail" aria-label="Sections">
         <div className="wordmark">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2" y="2" width="20" height="20" rx="5" />
-            <path d="M7 8h10M7 12h7M7 16h4" />
-          </svg>
+          <Mark />
           Jobfill
         </div>
         <ul>
           {PAGES.map((p) => (
             <li key={p.id}>
               <a href={`#${p.id}`} aria-current={page === p.id ? 'page' : undefined}>
-                {p.label}
+                <Icon name={p.icon} />
+                <span>{p.label}</span>
                 {counts[p.id] ? <span className="count">{counts[p.id]}</span> : null}
               </a>
             </li>

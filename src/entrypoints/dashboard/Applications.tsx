@@ -1,10 +1,10 @@
+import type { CSSProperties } from 'react';
 import { useMemo, useState } from 'react';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { updateApplication } from '@/lib/store';
 import { norm } from '@/lib/text';
-import { Tally } from '@/ui/Tally';
 import { statusColor } from '@/ui/status';
 import type { StoreData } from '@/ui/useStore';
 import { AppDrawer } from './AppDrawer';
@@ -50,17 +50,19 @@ export function Applications({ data }: { data: StoreData }) {
               : 'Applications you submit show up here on their own.'}
           </p>
         </div>
-        <div className="week-tally">
-          <Tally count={week} today={today} />
-          <div className="week-numbers">
-            <p>
-              <strong className="big">{week}</strong> sent this week
-            </p>
-            <p className="muted small">
-              {today} of {settings.dailyGoal} today
-            </p>
+        <dl className="stats">
+          <div className="stat">
+            <dt>Sent this week</dt>
+            <dd>{week}</dd>
           </div>
-        </div>
+          <div className="stat">
+            <dt>Today</dt>
+            <dd>
+              {today}
+              <span>of {settings.dailyGoal}</span>
+            </dd>
+          </div>
+        </dl>
       </header>
 
       <div className="toolbar">
@@ -186,18 +188,19 @@ function List({ apps, onOpen }: { apps: Application[]; onOpen: (id: string) => v
               </td>
               <td>{a.title}</td>
               <td>
-                <select
-                  aria-label={`Status for ${a.company}`}
-                  value={a.status}
-                  onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
-                  style={{ borderLeft: `4px solid ${statusColor(a.status)}` }}
-                >
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {STATUS_LABEL[s]}
-                    </option>
-                  ))}
-                </select>
+                <span className="status-select" style={{ '--s': statusColor(a.status) } as CSSProperties}>
+                  <select
+                    aria-label={`Status for ${a.company}`}
+                    value={a.status}
+                    onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
+                  >
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {STATUS_LABEL[s]}
+                      </option>
+                    ))}
+                  </select>
+                </span>
               </td>
               <td className="nowrap">{a.appliedAt ? relativeDay(a.appliedAt) : ''}</td>
               <td>{a.source}</td>

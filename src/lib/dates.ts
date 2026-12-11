@@ -22,7 +22,11 @@ export function relativeDay(t: number, now = Date.now()): string {
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 7) return `${days} days ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: days > 300 ? 'numeric' : undefined });
+  return new Date(t).toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: days > 300 ? 'numeric' : undefined });
 }
+
+/** "20 Nov 2026": the same day format as the web app. */
+export const shortDate = (t: number) =>
+  new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export const isStale = (lastBackupAt: number | undefined, days = 7) => !lastBackupAt || Date.now() - lastBackupAt > days * DAY;

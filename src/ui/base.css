@@ -1,31 +1,4 @@
-:root {
-  --paper: #eef2f6;
-  --surface: #ffffff;
-  --ink: #17233a;
-  --muted: #5b6880;
-  --line: #d3dae4;
-  --line-strong: #b9c3d1;
-  --accent: #2450c8;
-  --accent-ink: #1b3c99;
-  --graphite: #4a5468;
-  --danger: #a8404a;
-
-  --s-saved: #7a8699;
-  --s-filled: #7d61c4;
-  --s-applied: #2450c8;
-  --s-interviewing: #c98a10;
-  --s-offer: #2f9461;
-  --s-rejected: #b5535b;
-  --s-withdrawn: #9aa3b2;
-
-  --display: 'Bricolage Grotesque Variable', 'Segoe UI', system-ui, sans-serif;
-  --body: 'Public Sans Variable', 'Segoe UI', system-ui, sans-serif;
-
-  color-scheme: light;
-  font: 15px/1.5 var(--body);
-  color: var(--ink);
-  background: var(--paper);
-}
+@import './tokens.css';
 
 *,
 *::before,
@@ -36,31 +9,32 @@
 /* Chrome gives extension pages its own body font (Segoe UI at 75%); override it. */
 body {
   margin: 0;
-  font-family: var(--body);
-  font-size: 1rem;
+  font-family: var(--font);
+  font-size: 14px;
   line-height: 1.5;
+  background: var(--bg);
 }
 
 h1,
 h2,
 h3 {
-  font-family: var(--display);
-  font-weight: 650;
-  line-height: 1.15;
+  font-weight: 600;
+  line-height: 1.25;
   margin: 0;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.011em;
 }
 
 h1 {
-  font-size: 1.75rem;
+  font-size: 22px;
+  letter-spacing: -0.02em;
 }
 
 h2 {
-  font-size: 1.2rem;
+  font-size: 15px;
 }
 
 h3 {
-  font-size: 1rem;
+  font-size: 14px;
 }
 
 p {
@@ -68,7 +42,8 @@ p {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
+  text-underline-offset: 3px;
 }
 
 :focus-visible {
@@ -77,83 +52,118 @@ a {
 }
 
 .muted {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .small {
-  font-size: 0.85rem;
+  font-size: 12.5px;
+}
+
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mark {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 /* Controls */
 
 .btn {
   font: inherit;
-  font-weight: 600;
-  font-size: 0.93rem;
+  font-size: 13px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: 6px;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-s);
   border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
+  background: var(--bg-raised);
+  color: var(--text);
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
 }
 
 .btn:hover {
-  border-color: var(--graphite);
+  background: var(--bg-hover);
+  border-color: var(--line-focus);
+}
+
+.btn:active {
+  background: var(--bg-active);
 }
 
 .btn.primary {
-  background: var(--ink);
-  border-color: var(--ink);
+  background: var(--accent);
+  border-color: transparent;
   color: #fff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
 }
 
 .btn.primary:hover {
-  background: #24324d;
+  background: var(--accent-hover);
 }
 
 .btn.quiet {
   border-color: transparent;
   background: none;
-  color: var(--accent);
-  padding-inline: 6px;
+  color: var(--text-2);
+  padding-inline: 8px;
 }
 
 .btn.quiet:hover {
-  color: var(--accent-ink);
-  text-decoration: underline;
+  color: var(--text);
+  background: var(--bg-hover);
 }
 
 .btn.danger {
   color: var(--danger);
 }
 
+.btn.quiet.danger:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .btn:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: default;
+  pointer-events: none;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .field > span {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--graphite);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
 }
 
 .field small {
-  color: var(--muted);
-  font-size: 0.8rem;
+  color: var(--text-3);
+  font-size: 12px;
 }
 
 input[type='text'],
@@ -166,26 +176,58 @@ input[type='search'],
 select,
 textarea {
   font: inherit;
-  color: var(--ink);
-  background: var(--surface);
+  color: var(--text);
+  background: var(--bg-input);
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  padding: 7px 10px;
+  border-radius: var(--radius-s);
+  padding: 0 10px;
+  height: 34px;
   width: 100%;
   min-width: 0;
+  transition:
+    border-color 120ms,
+    box-shadow 120ms;
+}
+
+select {
+  appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%237d818c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 6.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+}
+
+option {
+  background: var(--bg-raised);
+  color: var(--text);
 }
 
 textarea {
+  height: auto;
+  padding: 8px 10px;
   resize: vertical;
   min-height: 72px;
+  line-height: 1.55;
+}
+
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--line-focus);
 }
 
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
+  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+::placeholder {
+  color: var(--text-3);
+  opacity: 1;
 }
 
 .check {
@@ -196,10 +238,9 @@ textarea:focus {
 }
 
 .check input {
-  margin-top: 4px;
-  accent-color: var(--accent);
-  width: 16px;
-  height: 16px;
+  margin-top: 3px;
+  width: 15px;
+  height: 15px;
 }
 
 .dot {
@@ -208,6 +249,31 @@ textarea:focus {
   height: 8px;
   border-radius: 50%;
   flex: none;
+}
+
+/* A select that shows a status as dot and label; set --s on the wrapper. */
+.status-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.status-select::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--s);
+  pointer-events: none;
+}
+
+.status-select select {
+  width: auto;
+  height: 28px;
+  padding: 0 28px 0 21px;
+  font-size: 13px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -5,6 +5,8 @@ import { gmailAccount, gmailMessages } from './db/schema';
 import type { IncomingEmail } from './emails';
 import { fileEmail } from './emails';
 import { gmailMessage, readGmail } from './gmail';
+import type { Judge } from './judge';
+import { byWords } from './judge';
 import { findMeaning } from './keywords';
 
 /** What the sync needs from Gmail. Tests pass a fake. */
@@ -65,6 +67,8 @@ export interface SyncResult {
 
 interface Options {
   now?: Date;
+  /** Decides what each email is. Word matching unless given. */
+  judge?: Judge;
   /** Wait between downloads, so Gmail sees a trickle, not a burst. */
   pause?: () => Promise<void>;
 }
@@ -78,6 +82,7 @@ const wait = (ms: number) => () => new Promise<void>((done) => setTimeout(done, 
 export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {}): Promise<SyncResult> {
   const now = options.now ?? new Date();
   const pause = options.pause ?? wait(250);
+  const judge = options.judge ?? byWords;
   const result: SyncResult = { state: 'done', listed: 0, downloaded: 0, filed: 0, waiting: 0 };
   const [account] = await db.select().from(gmailAccount).limit(1);
   if (!account) return { ...result, state: 'not_connected' };
@@ -145,16 +150,14 @@ export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {
       }
       const email = readGmail(parsed.data);
       const cached = { from: email.from, subject: email.subject, text: email.text.slice(0, TEXT_CHARS) };
-      const outcome = await db.transaction(async (tx) => {
-        const filed = await fileEmail(tx, { ...email, ...cached });
-        // Other mail is remembered by id only, so it's never downloaded twice and never kept.
-        const keep = filed !== 'no_match' || mentionsJob(cached);
-        await tx
-          .update(gmailMessages)
-          .set({ ...(keep ? cached : {}), receivedAt: email.receivedAt, fetchedAt: now })
-          .where(eq(gmailMessages.id, id));
-        return filed;
-      });
+      // Filed first: if the run stops in between, the email is read again and filing it twice is harmless.
+      const outcome = await fileEmail(db, { ...email, ...cached }, judge);
+      // Other mail is remembered by id only, so it's never downloaded twice and never kept.
+      const keep = outcome !== 'no_match' || mentionsJob(cached);
+      await db
+        .update(gmailMessages)
+        .set({ ...(keep ? cached : {}), receivedAt: email.receivedAt, fetchedAt: now })
+        .where(eq(gmailMessages.id, id));
       result.downloaded++;
       if (outcome === 'linked' || outcome === 'needs_review') result.filed++;
     }

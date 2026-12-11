@@ -20,7 +20,10 @@ If you connect Gmail to your own copy of the web app:
   keeps only the message id, so it doesn't download the same message twice.
 - The Google refresh token is stored encrypted. Disconnecting Gmail in Settings revokes it and
   deletes the kept emails. Emails you filed under a job stay with that job until you delete it.
-- Nothing is sold, shared, used for advertising, or used to train AI models.
+- If you choose a model to sort replies in Settings, emails that name a company on your list are
+  sent to that model's provider (for example TypeSafe or OpenCode) to be classified. Word
+  matching, the default, sends nothing.
+- Nothing is sold, used for advertising, or used by Jobfill to train AI models.
 
 Jobfill's use and transfer of information received from Google APIs adheres to the
 [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),

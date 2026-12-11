@@ -5,6 +5,7 @@ import { useEffect, useOptimistic, useState, useTransition } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL, STATUSES } from '@shared/types';
 import { norm } from '@shared/text';
+import { Icon } from '@shared-ui/icons';
 import { setStatusAction } from '@/lib/actions';
 import { isClosed, STAGES } from '@/lib/stages';
 
@@ -55,54 +56,61 @@ export function Board({ jobs }: { jobs: Card[] }) {
 
   return (
     <>
-      <header className="opening">
-        <h1>Jobs</h1>
-        <input type="search" aria-label="Search jobs" placeholder="Search company, role or place" value={query} onChange={(e) => setQuery(e.target.value)} />
-      </header>
-
-      <div className="stage-tabs" role="group" aria-label="Stage">
-        {STAGES.map((s, i) => (
-          <button key={s.label} type="button" aria-pressed={stage === i} onClick={() => setStage(i)}>
-            {s.label} <span>{found.filter((j) => s.statuses.includes(j.status)).length}</span>
-          </button>
-        ))}
+      <div className="topbar">
+        <h1 className="crumb">Jobs <span className="count">{shown.length}</span></h1>
+        <div className="topbar-actions">
+          <label className="search">
+            <Icon name="search" />
+            <input type="search" aria-label="Search jobs" placeholder="Search company, role or place" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+        </div>
       </div>
 
-      <div className="board">
-        {STAGES.map((s, i) => {
-          const cards = found.filter((j) => s.statuses.includes(j.status));
-          return (
-            <section
-              key={s.label}
-              aria-label={s.label}
-              data-current={stage === i || undefined}
-              data-over={over === i || undefined}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setOver(i);
-              }}
-              onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setOver(null);
-                const job = shown.find((j) => j.id === e.dataTransfer.getData('text/plain'));
-                if (job && !s.statuses.includes(job.status)) change(job, s.drop);
-              }}
-            >
-              <h2>{s.label} <span className="soft">{cards.length}</span></h2>
-              {cards.length === 0 && <p className="soft">{q ? 'No matches.' : s.empty}</p>}
-              <ul>{cards.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
-            </section>
-          );
-        })}
-      </div>
+      <div className="content wide">
+        <div className="stage-tabs" role="group" aria-label="Stage">
+          {STAGES.map((s, i) => (
+            <button key={s.label} type="button" aria-pressed={stage === i} onClick={() => setStage(i)}>
+              {s.label} <span className="count">{found.filter((j) => s.statuses.includes(j.status)).length}</span>
+            </button>
+          ))}
+        </div>
 
-      {closed.length > 0 && (
-        <details className="closed" open={q ? true : undefined}>
-          <summary>Closed ({closed.length})</summary>
-          <ul>{closed.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
-        </details>
-      )}
+        <div className="board">
+          {STAGES.map((s, i) => {
+            const cards = found.filter((j) => s.statuses.includes(j.status));
+            return (
+              <section
+                key={s.label}
+                aria-label={s.label}
+                data-current={stage === i || undefined}
+                data-over={over === i || undefined}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setOver(i);
+                }}
+                onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setOver(null);
+                  const job = shown.find((j) => j.id === e.dataTransfer.getData('text/plain'));
+                  if (job && !s.statuses.includes(job.status)) change(job, s.drop);
+                }}
+              >
+                <h2 className={`column-head s-${s.drop}`}>{s.label} <span className="count">{cards.length}</span></h2>
+                {cards.length === 0 && <p className="column-empty">{q ? 'No matches.' : s.empty}</p>}
+                <ul>{cards.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
+              </section>
+            );
+          })}
+        </div>
+
+        {closed.length > 0 && (
+          <details className="closed" open={q ? true : undefined}>
+            <summary><Icon name="chevron" />Closed <span className="count">{closed.length}</span></summary>
+            <ul>{closed.map((j) => <JobCard key={j.id} job={j} onChange={change} />)}</ul>
+          </details>
+        )}
+      </div>
 
       <div role="status" className="toast-area">
         {notice && (
@@ -122,12 +130,15 @@ function JobCard({ job, onChange }: { job: Card; onChange: (job: Card, status: S
       <Link href={`/jobs/${job.id}`} draggable={false}>
         <strong>{job.company || 'Unknown company'}</strong>
         <span>{job.title || 'Untitled role'}</span>
+        {job.location && <span className="card-place">{job.location}</span>}
       </Link>
       <div className="card-foot">
-        <span className="soft">{job.when}</span>
-        <select className={`pill s-${job.status}`} aria-label={`Status of ${job.company || job.title}`} value={job.status} onChange={(e) => onChange(job, e.target.value as Status)}>
-          {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-        </select>
+        <span className={`status-select s-${job.status}`}>
+          <select aria-label={`Status of ${job.company || job.title}`} value={job.status} onChange={(e) => onChange(job, e.target.value as Status)}>
+            {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+          </select>
+        </span>
+        <span className="when">{job.when}</span>
       </div>
     </li>
   );

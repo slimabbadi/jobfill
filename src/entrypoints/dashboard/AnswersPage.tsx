@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { SavedAnswer } from '@/lib/types';
 import { id, saveAnswers } from '@/lib/store';
+import { shortDate } from '@/lib/dates';
 import { norm } from '@/lib/text';
 
 export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
@@ -83,7 +84,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
               <div className="answer-foot small muted">
                 <span>
                   {a.learnedFrom ? `Learned from ${a.learnedFrom}, ` : ''}
-                  updated {new Date(a.updatedAt).toLocaleDateString()}
+                  updated {shortDate(a.updatedAt)}
                 </span>
                 <button className="btn quiet danger" type="button" onClick={() => void remove(a.id)}>
                   Delete

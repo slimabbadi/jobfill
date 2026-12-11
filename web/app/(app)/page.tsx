@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Tally } from '@shared-ui/Tally';
+import { STATUS_LABEL } from '@shared/types';
+import { Icon } from '@shared-ui/icons';
 import { ReviewEmail } from '@/components/review-email';
 import { requireOwner } from '@/lib/auth';
 import { ago, daysSince, isThisWeek, longDate } from '@/lib/dates';
 import { db } from '@/lib/db';
-import { pendingEmails } from '@/lib/emails';
+import { contradicts, pendingEmails } from '@/lib/emails';
 import { listJobs } from '@/lib/jobs';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 
@@ -37,95 +38,138 @@ export default async function Today() {
         ? 'You’re all caught up'
         : 'Start your job list';
 
+  const stats = [
+    { label: 'In conversation', value: interviewing.length, href: '#talking' },
+    { label: 'Waiting to hear', value: waiting.length, href: '#waiting' },
+    { label: `Quiet for ${QUIET_DAYS}+ days`, value: quiet, loud: quiet > 0, href: '#waiting' },
+    { label: 'Sent this week', value: thisWeek, note: today ? `${today} today` : undefined },
+  ];
+
   return (
     <>
-      <header className="opening">
-        <div>
-          <h1>{headline}</h1>
-          <p className="soft">{longDate(new Date())}</p>
-        </div>
-        {jobs.length > 0 && (
-          <div className="week">
-            {thisWeek > 0 && <Tally count={thisWeek} today={today} />}
-            <p>{thisWeek ? `${thisWeek} sent this week` : 'None sent yet this week'}</p>
-          </div>
+      <div className="topbar">
+        <h1 className="crumb">Today</h1>
+        <span className="topbar-meta">{longDate(new Date())}</span>
+      </div>
+
+      <div className="content">
+        <header className="lede">
+          <h2 className="headline">{headline}</h2>
+          {jobs.length > 0 && (
+            <dl className="stats">
+              {stats.map((s) => {
+                const body = (
+                  <>
+                    <dt>{s.label}</dt>
+                    <dd data-loud={s.loud || undefined}>
+                      {s.value}
+                      {s.note && <span>{s.note}</span>}
+                    </dd>
+                  </>
+                );
+                return s.href && s.value ? (
+                  <a key={s.label} href={s.href} className="stat">{body}</a>
+                ) : (
+                  <div key={s.label} className="stat">{body}</div>
+                );
+              })}
+            </dl>
+          )}
+        </header>
+
+        {jobs.length === 0 && (
+          <section className="empty">
+            <p>Bring over the jobs you track in the extension, or add your first one.</p>
+            <div className="row">
+              <Link href="/settings" className="btn primary"><Icon name="upload" />Import a backup</Link>
+              <Link href="/jobs/new" className="btn"><Icon name="plus" />Add job</Link>
+            </div>
+          </section>
         )}
-      </header>
 
-      {jobs.length === 0 && (
-        <section className="start">
-          <p>Bring over the jobs you track in the extension, or add your first one.</p>
-          <div className="row">
-            <Link href="/settings" className="btn primary">Import a backup</Link>
-            <Link href="/jobs/new" className="btn">Add job</Link>
-          </div>
-        </section>
-      )}
+        {emails.length > 0 && (
+          <section id="replies" aria-labelledby="replies-h">
+            <h3 id="replies-h" className="group">Replies to check <span className="count">{emails.length}</span></h3>
+            <div className="replies">
+              {emails.map((e) => (
+                <ReviewEmail
+                  key={e.id}
+                  email={{
+                    id: e.id,
+                    from: e.from,
+                    subject: e.subject,
+                    excerpt: e.excerpt,
+                    kind: e.kind,
+                    jobId: e.jobId,
+                    unsure: e.confidence !== null && e.confidence < 0.75,
+                    reason: e.reason,
+                    contradicts: contradicts(e) ? { kind: e.wordsKind!, phrase: e.phrase } : null,
+                    when: ago(e.receivedAt),
+                  }}
+                  jobs={choices}
+                />
+              ))}
+            </div>
+          </section>
+        )}
 
-      {emails.length > 0 && (
-        <section aria-label="Replies to check" className="replies">
-          {emails.map((e) => (
-            <ReviewEmail
-              key={e.id}
-              email={{ id: e.id, from: e.from, subject: e.subject, excerpt: e.excerpt, kind: e.kind, jobId: e.jobId, phrase: e.phrase, when: ago(e.receivedAt) }}
-              jobs={choices}
-            />
-          ))}
-        </section>
-      )}
+        {waiting.length > 0 && (
+          <section id="waiting" aria-labelledby="waiting-h">
+            <div className="group-head">
+              <h3 id="waiting-h" className="group">Waiting to hear <span className="count">{waiting.length}</span></h3>
+              <p className="hint">Each line grows with every day of silence. Past {QUIET_DAYS} days, it’s worth a follow-up.</p>
+            </div>
+            <ul className="list waiting" style={{ '--due': `${(QUIET_DAYS / longest) * 100}%` } as React.CSSProperties}>
+              {waiting.slice(0, SHOWN).map((j) => (
+                <li key={j.id}>
+                  <Link href={`/jobs/${j.id}`} className="wait" data-quiet={j.days >= QUIET_DAYS || undefined}>
+                    <span className="who"><strong>{j.company || 'Unknown company'}</strong><span>{j.title}</span></span>
+                    <span className="track" aria-hidden="true">
+                      <span style={{ width: `${Math.max(1, (j.days / longest) * 100)}%` }} />
+                    </span>
+                    <span className="days">{j.days === 0 ? 'Today' : `${j.days} ${j.days === 1 ? 'day' : 'days'}`}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            {waiting.length > SHOWN && <Link href="/board" className="more">See all {waiting.length}<Icon name="chevron" /></Link>}
+          </section>
+        )}
 
-      {interviewing.length > 0 && (
-        <section>
-          <h2>In conversation</h2>
-          <ul className="lines">
-            {interviewing.map((j) => (
-              <li key={j.id}>
-                <Link href={`/jobs/${j.id}`} className="plain-line">
-                  <span><strong>{j.company || 'Unknown company'}</strong> {j.title}</span>
-                  <span className={`pill s-${j.status}`}>{j.status === 'offer' ? 'Offer' : 'Interviewing'}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        <div className="split">
+          {interviewing.length > 0 && (
+            <section id="talking" aria-labelledby="talking-h">
+              <h3 id="talking-h" className="group">In conversation <span className="count">{interviewing.length}</span></h3>
+              <ul className="list">
+                {interviewing.map((j) => (
+                  <li key={j.id}>
+                    <Link href={`/jobs/${j.id}`} className="line">
+                      <span className="who"><strong>{j.company || 'Unknown company'}</strong><span>{j.title}</span></span>
+                      <span className={`status s-${j.status}`}>{STATUS_LABEL[j.status]}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-      {waiting.length > 0 && (
-        <section>
-          <h2>Waiting to hear</h2>
-          <p className="soft">Each line grows with every day of silence. Past {QUIET_DAYS} days, it’s worth a follow-up.</p>
-          <ul className="lines waiting" style={{ '--due': `${(QUIET_DAYS / longest) * 100}%` } as React.CSSProperties}>
-            {waiting.slice(0, SHOWN).map((j) => (
-              <li key={j.id}>
-                <Link href={`/jobs/${j.id}`} className="wait" data-quiet={j.days >= QUIET_DAYS || undefined}>
-                  <span className="who"><strong>{j.company || 'Unknown company'}</strong> <span>{j.title}</span></span>
-                  <span className="track" aria-hidden="true">
-                    <span style={{ width: `${Math.max(1, (j.days / longest) * 100)}%` }} />
-                  </span>
-                  <span className="days">{j.days === 0 ? 'Today' : `${j.days} ${j.days === 1 ? 'day' : 'days'}`}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {waiting.length > SHOWN && <p><Link href="/board">See all {waiting.length}</Link></p>}
-        </section>
-      )}
-
-      {toSend.length > 0 && (
-        <section>
-          <h2>Not sent yet</h2>
-          <ul className="lines">
-            {toSend.slice(0, 5).map((j) => (
-              <li key={j.id}>
-                <Link href={`/jobs/${j.id}`} className="plain-line">
-                  <span><strong>{j.company || 'Unknown company'}</strong> {j.title}</span>
-                  <span className="soft">{j.status === 'filled' ? 'Form filled, not sent' : 'Saved'}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+          {toSend.length > 0 && (
+            <section aria-labelledby="unsent-h">
+              <h3 id="unsent-h" className="group">Not sent yet <span className="count">{toSend.length}</span></h3>
+              <ul className="list">
+                {toSend.slice(0, 5).map((j) => (
+                  <li key={j.id}>
+                    <Link href={`/jobs/${j.id}`} className="line">
+                      <span className="who"><strong>{j.company || 'Unknown company'}</strong><span>{j.title}</span></span>
+                      <span className={`status s-${j.status}`}>{j.status === 'filled' ? 'Form filled, not sent' : 'Saved'}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
     </>
   );
 }

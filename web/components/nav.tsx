@@ -2,32 +2,39 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Icon, Mark } from '@shared-ui/icons';
 
 export function Nav({ waiting }: { waiting: number }) {
   const path = usePathname();
   const links = [
-    { href: '/', label: 'Today', on: path === '/', count: waiting },
-    { href: '/board', label: 'Jobs', on: path.startsWith('/board') || (path.startsWith('/jobs') && path !== '/jobs/new') },
-    { href: '/settings', label: 'Settings', on: path === '/settings' },
-  ];
+    { href: '/', label: 'Today', icon: 'today', on: path === '/', count: waiting },
+    { href: '/board', label: 'Jobs', icon: 'board', on: path.startsWith('/board') || (path.startsWith('/jobs') && path !== '/jobs/new') },
+    { href: '/jobs/new', label: 'Add job', icon: 'plus', on: path === '/jobs/new', phoneOnly: true },
+    { href: '/settings', label: 'Settings', icon: 'settings', on: path === '/settings' },
+  ] as const;
   return (
-    <header className="bar">
+    <header className="sidebar">
       <Link href="/" className="wordmark">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M5 4v16M10 4v16M15 4v16M2 17 18 7" />
-        </svg>
+        <Mark />
         Jobfill
+      </Link>
+      <Link href="/jobs/new" className="btn add-job" aria-current={path === '/jobs/new' ? 'page' : undefined}>
+        <Icon name="plus" />
+        Add job
       </Link>
       <nav aria-label="Main">
         {links.map((l) => (
-          <Link key={l.href} href={l.href} aria-current={l.on ? 'page' : undefined}>
-            {l.label}
-            {l.count ? <span className="badge" aria-label={`${l.count} to check`}>{l.count}</span> : null}
+          <Link
+            key={l.href}
+            href={l.href}
+            aria-current={l.on ? 'page' : undefined}
+            className={'phoneOnly' in l ? 'phone-only' : undefined}
+          >
+            <Icon name={l.icon} />
+            <span>{l.label}</span>
+            {'count' in l && l.count ? <span className="badge" aria-label={`${l.count} to check`}>{l.count}</span> : null}
           </Link>
         ))}
-        <Link href="/jobs/new" className="add" aria-current={path === '/jobs/new' ? 'page' : undefined}>
-          Add job
-        </Link>
       </nav>
     </header>
   );

@@ -4,11 +4,13 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import type { Db } from '@/lib/db';
 import * as schema from '@/lib/db/schema';
-import { acceptEmail, fileEmail, pendingEmails, rematchCached } from '@/lib/emails';
+import { acceptEmail, contradicts, fileEmail, pendingEmails, rematchCached } from '@/lib/emails';
 import { saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
 import { DOWNLOADS_PER_RUN, GmailProblem, HistoryGone, syncGmail } from '@/lib/gmail-sync';
 import { gmailMessage, readGmail } from '@/lib/gmail';
+import type { Judge, Verdict } from '@/lib/judge';
+import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
 import { addJob, backupJobs, deleteJob, getJob, importJobs, jobInput, listJobs, setStatus } from '@/lib/jobs';
 
@@ -110,6 +112,80 @@ describe('incoming email', () => {
     await add('Acm');
     await add('Senior Engineer', 'Senior Engineer – Backend');
     expect(await fileEmail(db, { ...rejection, subject: 'Senior Engineer' })).toBe('no_match');
+  });
+});
+
+describe('judging emails with a model', () => {
+  const asked: string[] = [];
+  const model = (verdict: Partial<Verdict> | Error): Judge => async (email) => {
+    asked.push(email.subject);
+    if (verdict instanceof Error) throw verdict;
+    return { kind: 'rejected', phrase: '', judgedBy: 'test-model', confidence: 0.9, reason: '', ...verdict };
+  };
+  beforeEach(() => {
+    asked.length = 0;
+  });
+
+  it('files what the model decided, and how sure it was', async () => {
+    await add('Acme');
+    const plain = { ...rejection, text: 'Thanks for your time. We went with someone else.' };
+    expect(await fileEmail(db, plain, model({ reason: 'Went with someone else.' }))).toBe('needs_review');
+    expect((await pendingEmails(db))[0]).toMatchObject({ kind: 'rejected', judgedBy: 'test-model', confidence: 0.9 });
+  });
+
+  it('only asks the model about emails that name a company on the list', async () => {
+    await add('Globex');
+    expect(await fileEmail(db, rejection, model({}))).toBe('no_match');
+    expect(asked).toEqual([]);
+  });
+
+  it('sets aside emails the model calls unrelated, and does not ask again', async () => {
+    await add('Acme');
+    const newsletter = { ...rejection, subject: 'Acme news', text: 'Our product update for December.' };
+    expect(await fileEmail(db, newsletter, model({ kind: 'unrelated' }))).toBe('dismissed');
+    expect(await pendingEmails(db)).toEqual([]);
+    expect(await fileEmail(db, newsletter, model({}))).toBe('duplicate');
+    expect(asked).toHaveLength(1);
+  });
+
+  it('flags a reply when word matching reads it differently, and never files it quietly', async () => {
+    await add('Acme');
+    expect(await fileEmail(db, rejection, model({ kind: 'received' }))).toBe('needs_review');
+    const [email] = await pendingEmails(db);
+    expect(email).toMatchObject({ kind: 'received', wordsKind: 'rejected', phrase: 'für andere * entschieden' });
+    expect(contradicts(email)).toBe(true);
+  });
+
+  it('shows a reply the model calls unrelated when word matching found a meaning in it', async () => {
+    await add('Acme');
+    expect(await fileEmail(db, rejection, model({ kind: 'unrelated' }))).toBe('needs_review');
+    expect(contradicts((await pendingEmails(db))[0])).toBe(true);
+  });
+
+  it('does not flag a reply when word matching found nothing', async () => {
+    await add('Acme');
+    const plain = { ...rejection, text: 'We went with someone else.' };
+    await fileEmail(db, plain, model({}));
+    expect(contradicts((await pendingEmails(db))[0])).toBe(false);
+  });
+
+  it('uses word matching when the model cannot be reached', async () => {
+    await add('Acme');
+    expect(await fileEmail(db, rejection, model(new Error('offline')))).toBe('needs_review');
+    expect((await pendingEmails(db))[0]).toMatchObject({ kind: 'rejected', judgedBy: '', phrase: 'für andere * entschieden' });
+  });
+
+  it('offers a model only when its key is set', () => {
+    expect(availableJudges({}).map((j) => j.name)).toEqual(['words']);
+    const withKey = availableJudges({ TYPESAFE_API_KEY: 'k' });
+    expect(withKey.map((j) => j.name)).toEqual(['words', 'jev']);
+    expect(availableJudges({ OPENCODE_API_KEY: 'k', AI_MODEL: 'some-model' }).map((j) => j.name)).toEqual(['words', 'jev', 'chat']);
+  });
+
+  it('remembers the choice made in Settings', async () => {
+    expect(await chosenJudge(db)).toBe('words');
+    await chooseJudge(db, 'jev');
+    expect(await chosenJudge(db)).toBe('jev');
   });
 });
 

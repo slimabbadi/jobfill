@@ -10,6 +10,8 @@ import { auth, requireOwner } from './auth';
 import { db } from './db';
 import { acceptEmail, ignoreEmail, rematchCached } from './emails';
 import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-account';
+import { JUDGES } from './db/schema';
+import { availableJudges, chooseJudge, currentJudge } from './judge';
 import { CHANNEL, notify } from './live';
 import * as store from './jobs';
 
@@ -45,7 +47,7 @@ export async function addJobAction(_: FormResult | null, form: FormData): Promis
   if (!input.data.company && !input.data.title) return { message: 'Add a company or a role.' };
   const result = await store.addJob(db, input.data, status.parse(form.get('status')));
   if (result.existed) return { message: 'You already track this job.', jobId: result.id };
-  await rematchCached(db);
+  await rematchCached(db, undefined, await currentJudge(db));
   refresh();
   redirect(`/jobs/${result.id}`);
 }
@@ -55,7 +57,7 @@ export async function saveJobAction(jobId: string, _: FormResult | null, form: F
   const input = readJob(form);
   if (!input.success) return { message: BAD_FIELDS };
   await store.updateJob(db, id.parse(jobId), input.data);
-  await rematchCached(db);
+  await rematchCached(db, undefined, await currentJudge(db));
   refresh();
   return { message: 'Saved.' };
 }
@@ -90,7 +92,7 @@ export async function importAction(jobs: unknown): Promise<string> {
   const parsed = store.backupJobs.safeParse(jobs);
   if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
   const { added, skipped } = await store.importJobs(db, parsed.data);
-  await rematchCached(db);
+  await rematchCached(db, undefined, await currentJudge(db));
   refresh();
   return `Added ${added} ${added === 1 ? 'job' : 'jobs'}.${skipped ? ` ${skipped} already here.` : ''}`;
 }
@@ -99,6 +101,15 @@ export async function importAction(jobs: unknown): Promise<string> {
 export async function syncGmailAction(): Promise<void> {
   await requireOwner();
   await notify(db, CHANNEL.sync);
+}
+
+export async function chooseJudgeAction(form: FormData): Promise<void> {
+  await requireOwner();
+  const name = z.enum(JUDGES).parse(form.get('judge'));
+  // Only a judge this install has a key for.
+  if (!availableJudges().some((j) => j.name === name)) return;
+  await chooseJudge(db, name);
+  refresh();
 }
 
 export async function disconnectGmailAction(): Promise<void> {

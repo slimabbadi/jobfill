@@ -7,7 +7,8 @@ import type { Db } from './db';
 import type { EmailKind, Job } from './db/schema';
 import { emails, gmailMessages } from './db/schema';
 import { listJobs, setStatus } from './jobs';
-import { findMeaning } from './keywords';
+import type { Judge, JudgedEmail, Verdict } from './judge';
+import { byWords } from './judge';
 import { isClosed } from './stages';
 
 export interface IncomingEmail {
@@ -61,20 +62,50 @@ const isLater = (next: Status, current: Status) => STATUSES.indexOf(next) > STAT
 
 const EXCERPT_CHARS = 600;
 
-export type Outcome = 'duplicate' | 'no_match' | 'linked' | 'needs_review';
+export type Outcome = 'duplicate' | 'no_match' | 'dismissed' | 'linked' | 'needs_review';
 
-/** Stores an email about a tracked job as a suggestion. Never changes a job's status by itself. */
-export async function fileEmail(db: Db, email: IncomingEmail): Promise<Outcome> {
+/** Asks the judge, and falls back to word matching when the model can't be reached. */
+async function judgeEmail(judge: Judge, input: JudgedEmail): Promise<Verdict> {
+  try {
+    return await judge(input);
+  } catch (error) {
+    console.error('The AI judge failed, using word matching:', error instanceof Error ? error.message : error);
+    return byWords(input);
+  }
+}
+
+/** Word matching found a phrase that means something else than what was filed. */
+export function contradicts(email: { kind: EmailKind; wordsKind: EmailKind | null }): boolean {
+  return email.wordsKind !== null && email.wordsKind !== email.kind;
+}
+
+/**
+ * Stores an email about a tracked job as a suggestion. Never changes a job's status by itself.
+ * Only emails that name a company on the list reach the judge.
+ */
+export async function fileEmail(db: Db, email: IncomingEmail, judge: Judge = byWords): Promise<Outcome> {
   const { found, isSender } = jobsMentioned(await listJobs(db), email);
-  const meaning = findMeaning(`${email.subject}\n${email.text}`);
-  // Without a known phrase, only the company's own emails are worth showing.
-  if (!found.length || (!meaning && !isSender)) return 'no_match';
+  if (!found.length) return 'no_match';
+  if (await db.$count(emails, eq(emails.id, email.id))) return 'duplicate';
 
   const job = pickJob(found, email);
-  const kind: EmailKind = meaning?.meaning ?? 'unsorted';
+  const named = job ?? found[0];
+  const input = { from: email.from, subject: email.subject, text: email.text, job: named.title ? `${named.company}, ${named.title}` : named.company };
+  // Word matching always runs, to check the model's answer.
+  const words = await byWords(input);
+  const verdict = judge === byWords ? words : await judgeEmail(judge, input);
+  const wordsKind = words.phrase ? (words.kind as EmailKind) : null;
+  // Without a known phrase, only the company's own emails are worth showing. A model decides itself.
+  if (!verdict.judgedBy && verdict.kind === 'unsorted' && !isSender) return 'no_match';
+
+  // Set aside only when word matching agrees there's nothing in it.
+  const dismissed = verdict.kind === 'unrelated' && !wordsKind;
+  const kind: EmailKind = verdict.kind === 'unrelated' ? 'unsorted' : verdict.kind;
   const next = KIND_STATUS[kind];
-  // A receipt or rejection the job's status already covers has nothing to decide, so file it.
-  const settled = !!job && (kind === 'received' || kind === 'rejected') && !!next && !isLater(next, job.status);
+  // A receipt or rejection the job's status already covers has nothing to decide, so file it,
+  // unless word matching reads it differently.
+  const settled =
+    !!job && !contradicts({ kind, wordsKind }) && (kind === 'received' || kind === 'rejected') && !!next && !isLater(next, job.status);
   const inserted = await db
     .insert(emails)
     .values({
@@ -84,14 +115,19 @@ export async function fileEmail(db: Db, email: IncomingEmail): Promise<Outcome> 
       excerpt: email.text.replace(/\s+/g, ' ').trim().slice(0, EXCERPT_CHARS),
       receivedAt: email.receivedAt,
       kind,
-      phrase: meaning?.phrase ?? '',
+      phrase: words.phrase,
+      wordsKind,
+      judgedBy: verdict.judgedBy,
+      confidence: verdict.confidence,
+      reason: verdict.reason,
       jobId: job?.id ?? null,
-      state: settled ? 'accepted' : 'pending',
+      // A dismissed email is kept as ignored, so it isn't judged again each time a job changes.
+      state: dismissed ? 'ignored' : settled ? 'accepted' : 'pending',
     })
     .onConflictDoNothing()
     .returning({ id: emails.id });
   if (!inserted.length) return 'duplicate';
-  return settled ? 'linked' : 'needs_review';
+  return dismissed ? 'dismissed' : settled ? 'linked' : 'needs_review';
 }
 
 const KEEP_DAYS = 90;
@@ -100,7 +136,7 @@ const KEEP_DAYS = 90;
  * Matches cached emails that no job claimed yet against the current job list, without asking
  * Gmail again. Run after jobs are added or renamed. Returns how many were filed.
  */
-export async function rematchCached(db: Db, now = new Date()): Promise<number> {
+export async function rematchCached(db: Db, now = new Date(), judge: Judge = byWords): Promise<number> {
   const since = new Date(now.getTime() - KEEP_DAYS * 86_400_000);
   const unclaimed = await db
     .select({ message: gmailMessages })
@@ -109,7 +145,7 @@ export async function rematchCached(db: Db, now = new Date()): Promise<number> {
     .where(and(isNull(emails.id), isNotNull(gmailMessages.fetchedAt), gte(gmailMessages.receivedAt, since)));
   let filed = 0;
   for (const { message } of unclaimed) {
-    const outcome = await fileEmail(db, { ...message, receivedAt: message.receivedAt! });
+    const outcome = await fileEmail(db, { ...message, receivedAt: message.receivedAt! }, judge);
     if (outcome === 'linked' || outcome === 'needs_review') filed++;
   }
   return filed;

@@ -1,0 +1,62 @@
+/* Jobfill's colour, type and shape, shared by the extension and the web app. Dark only. */
+:root {
+  /* Grounds, darkest to lightest */
+  --bg-sidebar: #08090a;
+  --bg: #0d0e10;
+  --bg-raised: #15161a;
+  --bg-hover: #1b1c21;
+  --bg-active: #22232a;
+  --bg-input: #0a0b0d;
+
+  /* Lines */
+  --line: rgb(255 255 255 / 0.07);
+  --line-strong: rgb(255 255 255 / 0.13);
+  --line-focus: rgb(255 255 255 / 0.24);
+
+  /* Text */
+  --text: #ececef;
+  --text-2: #a0a3ad;
+  --text-3: #7d818c;
+
+  /* One accent for actions and selection; amber means "needs you" */
+  --accent: #5c7cfa;
+  --accent-hover: #6f8bff;
+  --accent-soft: rgb(92 124 250 / 0.14);
+  --accent-text: #a5b6ff;
+  --attention: #f5b544;
+  --attention-soft: rgb(245 181 68 / 0.12);
+  --danger: #f2727f;
+  --danger-soft: rgb(242 114 127 / 0.12);
+  --success: #4cc38a;
+
+  /* Status: a dot and a label */
+  --s-saved: #8b8f9a;
+  --s-filled: #a48bfa;
+  --s-applied: #5c9dfa;
+  --s-interviewing: #4cc0d9;
+  --s-offer: #4cc38a;
+  --s-rejected: #f2727f;
+  --s-withdrawn: #5d616b;
+
+  --radius-s: 6px;
+  --radius: 8px;
+  --radius-l: 12px;
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.35);
+
+  --font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', monospace;
+
+  color-scheme: dark;
+  font: 14px/1.5 var(--font);
+  font-feature-settings: 'ss01', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  color: var(--text);
+  background: var(--bg);
+  scrollbar-color: #2b2d34 transparent;
+  accent-color: var(--accent);
+}
+
+::selection {
+  background: rgb(92 124 250 / 0.35);
+  color: #fff;
+}

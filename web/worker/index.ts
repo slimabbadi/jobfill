@@ -11,6 +11,7 @@ import { gmailAccount } from '../lib/db/schema';
 import type { LiveGmailClient } from '../lib/gmail-account';
 import { getAccount, gmailClient, unseal } from '../lib/gmail-account';
 import { syncGmail } from '../lib/gmail-sync';
+import { currentJudge } from '../lib/judge';
 import { CHANNEL, notify } from '../lib/live';
 
 const MINUTE = 60_000;
@@ -55,7 +56,8 @@ async function checkOnce(reason: string): Promise<void> {
   await keepWatching(account, gmail).catch((error) =>
     console.error('Could not watch the inbox:', error instanceof Error ? error.message : error),
   );
-  const result = await syncGmail(db, gmail);
+  // Read each time, so a change in Settings applies to the next email.
+  const result = await syncGmail(db, gmail, { judge: await currentJudge(db) });
   console.log(
     `${new Date().toISOString()} ${reason}: ${result.state}, ${result.listed} new, ` +
       `${result.downloaded} read, ${result.filed} filed, ${result.waiting} waiting`,

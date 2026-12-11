@@ -50,6 +50,20 @@
       "when": 1796980132841,
       "tag": "0006_confused_marvel_zombies",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796981029868,
+      "tag": "0007_cuddly_alice",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796981506700,
+      "tag": "0008_clear_elektra",
+      "breakpoints": true
     }
   ]
 }

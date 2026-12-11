@@ -1,4 +1,4 @@
-import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { index, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
@@ -45,8 +45,16 @@ export const emails = pgTable(
     excerpt: text('excerpt').notNull(),
     receivedAt: at('received_at').notNull(),
     kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
-    /** The phrase that gave the kind away. Empty when unsorted. */
+    /** The phrase word matching found. Empty when it found none. */
     phrase: text('phrase').notNull(),
+    /** What word matching read the email as, when it found a phrase. Differs from kind when it disagrees with the model. */
+    wordsKind: text('words_kind', { enum: EMAIL_KINDS }),
+    /** The model that judged the kind. Empty for word matching. */
+    judgedBy: text('judged_by').notNull().default(''),
+    /** How sure the model was, from 0 to 1. */
+    confidence: real('confidence'),
+    /** The model's one-line reason, when it gives one. */
+    reason: text('reason').notNull().default(''),
     jobId: text('job_id').references(() => jobs.id, { onDelete: 'set null' }),
     state: text('state', { enum: ['pending', 'accepted', 'ignored'] }).notNull(),
   },
@@ -91,3 +99,13 @@ export const gmailAccount = pgTable('gmail_account', {
 
 export type Job = typeof jobs.$inferSelect;
 export type Email = typeof emails.$inferSelect;
+
+export const JUDGES = ['words', 'jev', 'chat'] as const;
+export type JudgeName = (typeof JUDGES)[number];
+
+/** Choices made in Settings. At most one row. */
+export const appSettings = pgTable('app_settings', {
+  id: text('id').primaryKey(),
+  /** What decides whether an email is a rejection, offer, interview or receipt. */
+  judge: text('judge', { enum: JUDGES }).notNull().default('words'),
+});
