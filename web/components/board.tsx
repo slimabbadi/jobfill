@@ -39,7 +39,8 @@ export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRej
   const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
 
   useEffect(() => {
-    if (!notice) return;
+    // A failure stays until it's dismissed, so it can't vanish before it's read.
+    if (!notice?.undo) return;
     const timer = setTimeout(() => setNotice(null), 8000);
     return () => clearTimeout(timer);
   }, [notice]);
@@ -134,7 +135,7 @@ export function Board({ jobs, rejections }: { jobs: Card[]; rejections: FoundRej
         {notice && (
           <div className="toast">
             {notice.text}
-            {notice.undo && <button type="button" onClick={notice.undo}>Undo</button>}
+            {notice.undo ? <button type="button" onClick={notice.undo}>Undo</button> : <button type="button" onClick={() => setNotice(null)}>Dismiss</button>}
           </div>
         )}
       </div>
