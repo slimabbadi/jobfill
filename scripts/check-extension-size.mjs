@@ -4,7 +4,9 @@ const dist = new URL('../dist/chrome-mv3/', import.meta.url);
 const budgets = [
   { name: 'Background', files: ['background.js'], limit: 50_000 },
   { name: 'Dashboard and popup', files: ['chunks/*.js'], limit: 320_000 },
-  { name: 'Content scripts', files: ['content-scripts/*.js'], limit: 65_000 },
+  // One budget per content script: each runs on its own pages, so a new script shouldn't eat the form filler's headroom.
+  { name: 'Form filler content script', files: ['content-scripts/content.js'], limit: 65_000 },
+  { name: 'LinkedIn highlighter content script', files: ['content-scripts/linkedin.js'], limit: 15_000 },
 ];
 
 for (const { name, files, limit } of budgets) {
