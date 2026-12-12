@@ -120,7 +120,7 @@ test('a version 2 export imports back through Settings, posting text, contacts a
     await card().getByRole('button', { name: 'Remove contact 1' }).click();
     await card().getByRole('button', { name: 'Save details' }).click();
     await expect(card().getByRole('status')).toContainText('Saved.');
-    page.once('dialog', (dialog) => void dialog.accept());
+    page.once('dialog', (dialog) => { dialog.accept().catch((error) => console.error('Could not accept the dialog:', error)); });
     await schedule().getByRole('button', { name: 'Delete' }).click();
     await expect(schedule()).toContainText('Nothing scheduled yet.');
 

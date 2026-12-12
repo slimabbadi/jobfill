@@ -13,6 +13,44 @@ export async function backupJson(): Promise<string> {
 /** From a page. The background records its own weekly backups with `updateLocalSettings`. */
 export const markBackedUp = () => updateSettings({ lastBackupAt: Date.now() });
 
+export type ExportOutcome = { downloaded: false } | { downloaded: true; reminderSaved: boolean };
+
+interface ExportSteps {
+  build: () => Promise<string>;
+  download: (text: string, filename: string, type: string) => void;
+  remember: () => Promise<unknown>;
+}
+
+/**
+ * Starts the backup download, then records the date for the reminder. They are separate outcomes: once the
+ * file has started downloading, a failed reminder write must not read as a failed export, or a retry would
+ * download a second copy.
+ */
+export async function exportBackupFile(
+  steps: ExportSteps = { build: backupJson, download: downloadText, remember: markBackedUp },
+): Promise<ExportOutcome> {
+  try {
+    steps.download(await steps.build(), backupFileName(), 'application/json');
+  } catch (error) {
+    console.error('Jobfill: could not export the backup:', error);
+    return { downloaded: false };
+  }
+  try {
+    await steps.remember();
+    return { downloaded: true, reminderSaved: true };
+  } catch (error) {
+    console.error('Jobfill: could not record the backup date:', error);
+    return { downloaded: true, reminderSaved: false };
+  }
+}
+
+/** What to tell the owner after an export; empty when nothing needs saying. */
+export function exportMessage(outcome: ExportOutcome): string {
+  if (!outcome.downloaded) return 'Couldn’t export the backup. Try again.';
+  if (!outcome.reminderSaved) return 'Backup downloaded. Jobfill couldn’t record the date, so the backup reminder may stay. Don’t export again.';
+  return '';
+}
+
 export function backupFileName(date = new Date()): string {
   return `jobfill-backup-${date.toISOString().slice(0, 10)}.json`;
 }

@@ -48,9 +48,13 @@ try {
 }
 
 const transport = new StdioServerTransport();
-transport.onclose = () => void shutdown('client disconnected');
-process.once('SIGINT', () => void shutdown('SIGINT'));
-process.once('SIGTERM', () => void shutdown('SIGTERM'));
+const stopFailed = (error: unknown) => {
+  console.error('Jobfill MCP server could not stop cleanly:', errorLabel(error));
+  process.exit(1);
+};
+transport.onclose = () => { shutdown('client disconnected').catch(stopFailed); };
+process.once('SIGINT', () => { shutdown('SIGINT').catch(stopFailed); });
+process.once('SIGTERM', () => { shutdown('SIGTERM').catch(stopFailed); });
 
 try {
   await server.connect(transport);

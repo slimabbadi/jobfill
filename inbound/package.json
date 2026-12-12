@@ -5,7 +5,8 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "typecheck": "mkdir -p .wrangler && wrangler types .wrangler/runtime.d.ts --include-env=false && tsc --noEmit",
+    "types": "mkdir -p .wrangler && wrangler types .wrangler/runtime.d.ts --include-env=false",
+    "typecheck": "pnpm types && tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {

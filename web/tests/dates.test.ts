@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { formatCalendarDay } from '@shared/calendar-day';
 import { ago, agoInline, dayLabel, dayPlus } from '@/lib/dates';
 
 const now = new Date('2026-12-11T10:00:00Z');
@@ -53,3 +54,20 @@ it('keeps a real far-east timestamp and a same-day edit straight', () => {
   );
   expect(run.status, run.stderr).toBe(0);
 }, 120_000);
+
+it('shows a stored calendar day as itself where the clock is ahead of UTC', () => {
+  const previous = process.env.TZ;
+  process.env.TZ = 'Pacific/Auckland';
+  try {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe('Pacific/Auckland');
+    const options = { day: 'numeric', month: 'long', year: 'numeric' } as const;
+    // The job timeline used to format UTC noon in the owner's zone. In Auckland (UTC+13) that is the next morning.
+    const old = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'Pacific/Auckland' }).format(new Date('2026-12-12T12:00:00Z'));
+    expect(old).toBe('13 December 2026');
+    expect(formatCalendarDay('2026-12-12', options)).toBe('12 December 2026');
+    expect(formatCalendarDay('2026-01-01', options)).toBe('1 January 2026');
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});

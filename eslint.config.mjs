@@ -1,77 +1,43 @@
 // A bug-catching linter, not a formatter. It exists for the failure class that review kept finding in
-// agent-written PRs: promise errors that vanish. Type-aware rules need the TypeScript project of
-// each workspace (root extension, web/, inbound/), which projectService discovers per file.
+// agent-written PRs: promise errors that vanish, and a few project rules that agents keep breaking.
+// Type-aware rules need the TypeScript project of each workspace (root extension, web/, inbound/), which
+// projectService discovers per file. The local rules live in eslint-rules/ and have RuleTester fixtures
+// in tests/lint/. tests/lint-probes.test.mjs proves the typed rules still fire in every workspace.
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
-import fetchChecksOk from './eslint-rules/fetch-checks-ok.mjs';
-import noRawErrorToClient from './eslint-rules/no-raw-error-to-client.mjs';
+import jobfill from './eslint-rules/index.mjs';
 
-// `.catch(() => undefined)` and friends throw the error away. Handle it, log it
-// (`.catch(console.error)`), or add `// eslint-disable-next-line no-restricted-syntax -- <why it is safe>`.
-const HANDLER = '/^(ArrowFunctionExpression|FunctionExpression)$/';
-const DISCARDS = [
-  ['an empty function body', (arg) => `[${arg}.body.type='BlockStatement'][${arg}.body.body.length=0]`],
-  ['undefined', (arg) => `[${arg}.body.type='Identifier'][${arg}.body.name='undefined']`],
-  ['null', (arg) => `[${arg}.body.type='Literal'][${arg}.body.raw='null']`],
-  ['void', (arg) => `[${arg}.body.type='UnaryExpression'][${arg}.body.operator='void']`],
-];
-// `.catch(handler)` and the rejection handler of `.then(onFulfilled, handler)`.
-const CALLS = [
-  ['catch', 'arguments.0', ''],
-  ['then', 'arguments.1', '[arguments.length=2]'],
-];
-const swallowedCatch = CALLS.flatMap(([method, arg, extra]) =>
-  DISCARDS.map(([what, body]) => ({
-    selector: `CallExpression[callee.property.name='${method}']${extra}[${arg}.type=${HANDLER}]${body(arg)}`,
-    message: `This .${method} handler discards the rejection (${what}). Handle it, log it, or disable the rule with a reason.`,
-  })),
-);
+// Without the generated Next and wrangler types the typed rules degrade silently: a floating `fetch()` in
+// inbound/ is `any` and passes. `pnpm lint` generates them first; running eslint directly fails loudly.
+const GENERATED_TYPES = ['web/next-env.d.ts', 'inbound/.wrangler/runtime.d.ts'];
+const missing = GENERATED_TYPES.filter((file) => !existsSync(fileURLToPath(new URL(file, import.meta.url))));
+if (missing.length) {
+  throw new Error(`Type-aware lint needs generated types that are missing: ${missing.join(', ')}. Run \`pnpm lint\`, or \`pnpm lint:types\` first.`);
+}
 
-// Day timestamps. `${day}T12:00:00Z` is UTC noon, which is not the owner's noon, and it can sit in the future
-// today. Stored moments come from `dayMoment`; day arithmetic and UTC formatting from `calendarDay`.
-// Both live in web/lib/dates.ts, the only file allowed to build the string.
-const dayTimestamp = [
-  { selector: 'TemplateElement[value.raw=/^T\\d{2}:\\d{2}/]' },
-  { selector: 'Literal[value=/^T\\d{2}:\\d{2}/]' },
-].map((rule) => ({
-  ...rule,
-  message: "Don't build a day timestamp from a string. Use dayMoment(day) for a stored moment, or calendarDay(day) for UTC day arithmetic and formatting (web/lib/dates.ts).",
-}));
+const TS = '**/*.{ts,tsx,mts}';
+const WEB = 'web/**/*.{ts,tsx}';
+const APP = ['web/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'];
 
-// A deleted job stays in the table with `deleted_at` set, so a device that syncs later can't bring it back
-// (see the comment on `jobs.deletedAt`). Hard deletes belong in one reviewed module, web/lib/purge-jobs.ts
-// (it does not exist yet; add it, with its reason, when a real purge is needed). Tests reset fixtures with a
-// commented disable.
-const JOBS_TABLE = '(delete\\s+from|truncate(\\s+table)?)\\s+"?jobs\\b';
-const jobHardDelete = [
-  "CallExpression[callee.property.name='delete'][arguments.0.type='Identifier'][arguments.0.name='jobs']",
-  "CallExpression[callee.property.name='delete'][arguments.0.type='MemberExpression'][arguments.0.property.name='jobs']",
-  `TemplateElement[value.raw=/${JOBS_TABLE}/i]`,
-].map((selector) => ({
-  selector,
-  message: 'Never hard-delete jobs: set deletedAt so sync can\'t resurrect the job. Purges belong in web/lib/purge-jobs.ts.',
-}));
-const webSyntax = ['error', ...swallowedCatch, ...dayTimestamp, ...jobHardDelete];
-
-export default tseslint.config(
+export const lintConfig = tseslint.config(
   { ignores: ['**/node_modules/', '**/.output/', '**/.wxt/', '**/.next/', '**/.wrangler/', '**/dist/', 'web/drizzle/', 'e2e/output/'] },
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   {
-    files: ['**/*.{ts,tsx,mts}'],
+    files: [TS],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
-    plugins: {
-      '@typescript-eslint': tseslint.plugin,
-      jobfill: { rules: { 'no-raw-error-to-client': noRawErrorToClient, 'fetch-checks-ok': fetchChecksOk } },
-    },
+    plugins: { '@typescript-eslint': tseslint.plugin, jobfill },
     rules: {
       'no-empty': ['error', { allowEmptyCatch: false }],
-      '@typescript-eslint/no-floating-promises': 'error',
+      // `void promise` is not handling it: end the chain with `.catch(handler)`, or use launch() from src/lib/tasks.ts.
+      '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
       '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: true, checksConditionals: true }],
       '@typescript-eslint/await-thenable': 'error',
-      'no-restricted-syntax': ['error', ...swallowedCatch],
+      'jobfill/no-swallowed-rejection': 'error',
     },
   },
   {
@@ -91,46 +57,36 @@ export default tseslint.config(
     },
   },
   {
-    files: ['web/**/*.{ts,tsx}'],
-    rules: { 'no-restricted-syntax': webSyntax },
-  },
-  {
-    files: ['web/lib/dates.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...swallowedCatch, ...jobHardDelete] },
-  },
-  {
-    files: ['web/lib/purge-jobs.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...swallowedCatch, ...dayTimestamp] },
-  },
-  {
-    // Server actions and route handlers: web/lib/actions*.ts, web/app/**/route.ts and any 'use server' module.
-    files: ['web/**/*.{ts,tsx}'],
-    rules: { 'jobfill/no-raw-error-to-client': 'error' },
-  },
-  {
     // Browser storage throws when it is blocked or full. Everything goes through src/lib/safe-storage.ts.
-    files: ['web/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
+    files: APP,
     ignores: ['src/lib/safe-storage.ts'],
-    rules: {
-      'no-restricted-globals': [
-        'error',
-        ...['localStorage', 'sessionStorage'].map((name) => ({
-          name,
-          message: `Use readStorage and writeStorage from safe-storage instead of ${name}: direct access throws when storage is blocked or full.`,
-        })),
-      ],
-      'no-restricted-properties': [
-        'error',
-        ...['window', 'globalThis', 'self'].flatMap((object) => ['localStorage', 'sessionStorage'].map((property) => ({
-          object,
-          property,
-          message: 'Use readStorage and writeStorage from safe-storage: direct access throws when storage is blocked or full.',
-        }))),
-      ],
-    },
+    rules: { 'jobfill/no-direct-storage': 'error' },
+  },
+  {
+    // `${day}T12:00:00Z` is UTC noon, not the owner's noon. Stored moments come from `dayMoment` (web/lib/dates.ts);
+    // UTC day arithmetic and formatting from src/lib/calendar-day.ts.
+    files: [WEB],
+    ignores: ['web/lib/dates.ts'],
+    rules: { 'jobfill/no-day-timestamp-string': 'error' },
+  },
+  {
+    // Deleted jobs stay as tombstones so sync can't resurrect them. Purges belong in web/lib/purge-jobs.ts, which does
+    // not exist yet: add it, with its reason, when a real purge is needed. Tests reset fixtures with a commented disable.
+    files: [WEB],
+    ignores: ['web/lib/purge-jobs.ts'],
+    rules: { 'jobfill/no-job-hard-delete': 'error' },
+  },
+  {
+    // Server actions and route handlers (web/lib/actions*.ts, web/app/**/route.ts, any 'use server' module or function):
+    // log a caught error, never return its text to the client.
+    files: [WEB],
+    rules: { 'jobfill/no-raw-error-to-client': 'error' },
   },
   {
     files: ['web/components/**/*.{ts,tsx}', 'src/entrypoints/**/*.{ts,tsx}'],
     rules: { 'jobfill/fetch-checks-ok': 'error' },
   },
 );
+
+// The probes are deliberately bad files; tests/lint-probes.test.mjs lints them with lintConfig directly.
+export default [...lintConfig, { ignores: ['**/tests/lint-probe.ts'] }];

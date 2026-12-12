@@ -10,6 +10,7 @@ import {
   registerLastFillOpener,
   summariseFill,
 } from './last-fill';
+import { launch, logFailure } from '@/lib/tasks';
 import type { FillSummaryEntry } from './last-fill';
 import { PANEL_CSS } from './panel-css';
 import { clearReveal, revealField } from './reveal-field';
@@ -181,7 +182,7 @@ export function createPanel(deps: PanelDeps) {
       focusLastFill = focusLast;
       panel.hidden = false;
       panel.focus({ preventScroll: true });
-      void render();
+      draw();
       return;
     }
     if (!open) {
@@ -221,6 +222,19 @@ export function createPanel(deps: PanelDeps) {
     flash(copied ? `Copied ${name}` : `Couldn't copy ${name}`);
   }
 
+  /** Runs a save the user started; a failure is logged and shown in the panel's status line. */
+  function attempt(what: string, work: () => Promise<unknown>) {
+    work().catch((error) => {
+      console.error(`Jobfill: could not ${what}:`, error);
+      flash(`Couldn't ${what}. Try again.`);
+    });
+  }
+
+  /** Redraws without anyone waiting for it. */
+  function draw() {
+    render().catch(logFailure('drawing the panel'));
+  }
+
   async function saveProfileValue(key: string, value: string) {
     await updateProfile({ [key]: value });
     flash('Saved to your profile');
@@ -252,7 +266,7 @@ export function createPanel(deps: PanelDeps) {
       if (!row.document) return h('span');
       const which = row.document;
       const input = h('input', { type: 'file', accept: '.pdf,.doc,.docx,.txt,.rtf,.odt', class: 'sr-only', 'aria-label': label });
-      input.addEventListener('change', () => void saveFile(which, input.files?.[0]));
+      input.addEventListener('change', () => attempt('save the file', () => saveFile(which, input.files?.[0])));
       return h('label', { class: 'btn small' }, row.value ? 'Replace file' : 'Choose file', input);
     }
 
@@ -263,7 +277,7 @@ export function createPanel(deps: PanelDeps) {
         ['lastName', 'Last name'],
       ] as const) {
         const input = h('input', { type: 'text', value: profile[k] ?? '', placeholder, 'aria-label': placeholder });
-        input.addEventListener('change', () => void saveProfileValue(k, input.value.trim()));
+        input.addEventListener('change', () => attempt('save to your profile', () => saveProfileValue(k, input.value.trim())));
         pair.append(input);
       }
       return pair;
@@ -273,7 +287,7 @@ export function createPanel(deps: PanelDeps) {
     if (row.key && options) {
       const select = h('select', { 'aria-label': label }, h('option', { value: '' }, 'Leave blank'));
       for (const o of options) select.append(h('option', { value: o.value, selected: profile[row.key] === o.value }, o.label));
-      select.addEventListener('change', () => void saveProfileValue(row.key!, select.value));
+      select.addEventListener('change', () => attempt('save to your profile', () => saveProfileValue(row.key!, select.value)));
       return select;
     }
 
@@ -281,7 +295,7 @@ export function createPanel(deps: PanelDeps) {
       const type = row.key === 'birthDate' ? 'date' : 'text';
       const input = h('input', { type, value: profile[row.key] ?? '', 'aria-label': label });
       const key = row.key;
-      input.addEventListener('change', () => void saveProfileValue(key, input.value.trim()));
+      input.addEventListener('change', () => attempt('save to your profile', () => saveProfileValue(key, input.value.trim())));
       return input;
     }
 
@@ -289,7 +303,7 @@ export function createPanel(deps: PanelDeps) {
     if (row.choices.length) {
       const select = h('select', { 'aria-label': label }, h('option', { value: '' }, 'No saved answer'));
       for (const c of row.choices) select.append(h('option', { value: c, selected: row.answer?.answer === c }, c));
-      select.addEventListener('change', () => void saveAnswer(row, select.value));
+      select.addEventListener('change', () => attempt('save the answer', () => saveAnswer(row, select.value)));
       return select;
     }
     const long = row.target.el instanceof HTMLTextAreaElement || (row.answer?.answer.length ?? 0) > 80;
@@ -297,7 +311,7 @@ export function createPanel(deps: PanelDeps) {
       ? h('textarea', { rows: '3', 'aria-label': label, placeholder: 'Type an answer to save it' })
       : h('input', { type: 'text', value: row.answer?.answer ?? '', 'aria-label': label, placeholder: 'Type an answer to save it' });
     if (input instanceof HTMLTextAreaElement) input.value = row.answer?.answer ?? '';
-    input.addEventListener('change', () => void saveAnswer(row, input.value));
+    input.addEventListener('change', () => attempt('save the answer', () => saveAnswer(row, input.value)));
     return input;
   }
 
@@ -314,7 +328,7 @@ export function createPanel(deps: PanelDeps) {
     const copy = text
       ? h('button', { type: 'button', class: 'link', 'aria-label': `Copy ${row.question || 'field'}` }, 'Copy')
       : null;
-    copy?.addEventListener('click', () => void copyRow(row));
+    copy?.addEventListener('click', () => attempt('copy the value', () => copyRow(row)));
 
     const head = h(
       'div',
@@ -338,7 +352,7 @@ export function createPanel(deps: PanelDeps) {
       const edit = h('button', { type: 'button', class: 'link' }, 'Edit');
       edit.addEventListener('click', () => {
         expanded.add(el);
-        void render();
+        draw();
       });
       details.push(edit);
     }
@@ -372,10 +386,10 @@ export function createPanel(deps: PanelDeps) {
       } catch {
         flash("Couldn't fill this page. Try again.");
       } finally {
-        void render();
+        draw();
       }
     };
-    fillBtn.addEventListener('click', () => void fillFromPanel());
+    fillBtn.addEventListener('click', () => launch('filling from the panel', fillFromPanel));
     const dash = h('button', { type: 'button', class: 'btn' }, 'Dashboard');
     dash.addEventListener('click', deps.openDashboard);
 
@@ -442,13 +456,13 @@ export function createPanel(deps: PanelDeps) {
   }
 
   const stopLastFill = onLastFill(() => {
-    if (open) void render();
+    if (open) draw();
   });
   // The fill toast's "Review last fill" opens the panel straight at the summary.
   const unregisterOpener = registerLastFillOpener(() => setOpen(true, true));
 
   panel.addEventListener('focusout', () => {
-    setTimeout(() => pending && void render(), 0);
+    setTimeout(() => pending && draw(), 0);
   });
   panel.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') setOpen(false);
@@ -469,7 +483,7 @@ export function createPanel(deps: PanelDeps) {
       setOpen(true, focusLast);
     },
     refresh() {
-      void render();
+      draw();
     },
     get isOpen() {
       return open;

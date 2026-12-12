@@ -114,7 +114,7 @@ test('deleting a scheduled item asks first', async ({ page }) => {
 
   page.once('dialog', (dialog) => {
     expect(dialog.message()).toContain('Application deadline');
-    void dialog.accept();
+    dialog.accept().catch((error) => console.error('Could not accept the dialog:', error));
   });
   await page.getByRole('region', { name: 'Schedule' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('region', { name: 'Schedule' })).toContainText('Nothing scheduled yet.');

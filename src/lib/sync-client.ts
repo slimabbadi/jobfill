@@ -24,7 +24,7 @@ let writes = Promise.resolve();
 function write<T>(fn: () => Promise<T>): Promise<T> {
   const result = writes.then(fn);
   // The caller gets `result` and its failure. This tail only keeps the queue moving after one.
-  // eslint-disable-next-line no-restricted-syntax -- the rejection is delivered through `result`
+  // eslint-disable-next-line jobfill/no-swallowed-rejection -- the rejection is delivered through `result`
   writes = result.then(() => undefined, () => undefined);
   return result;
 }
@@ -122,7 +122,7 @@ async function request(config: Credentials, cursor: number, mutation?: SyncMutat
   // Only for pushes: a 404 on a pull or connection test means a wrong address, not a bad change.
   if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused(SKIPPED);
   if (!response.ok) throw new Error('The server couldn’t sync your jobs. Check that it is running the latest Jobfill version.');
-  // eslint-disable-next-line no-restricted-syntax -- an empty or non-JSON body is "no reply"; callers validate the reply with zod
+  // eslint-disable-next-line jobfill/no-swallowed-rejection -- an empty or non-JSON body is "no reply"; callers validate the reply with zod
   return response.json().catch(() => undefined);
 }
 

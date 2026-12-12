@@ -9,6 +9,7 @@ import { useListView } from './useListView';
 export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
   const { view, update, failed } = useListView('answers');
   const [adding, setAdding] = useState(false);
+  const [problem, setProblem] = useState('');
   const rows = answers.map((answer) => ({ ...answer, title: answer.question, notes: answer.answer, company: answer.learnedFrom }));
   const shown = sortItems(filterItems(rows, view, { dateField: 'activity' }), view.sort || 'activity');
 
@@ -16,6 +17,14 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
   const edit = (answerId: string, patch: Partial<Pick<SavedAnswer, 'question' | 'answer'>>) =>
     editAnswer({ kind: 'update', id: answerId, patch });
   const remove = (answerId: string) => editAnswer({ kind: 'delete', id: answerId });
+  /** Runs an edit the owner started. A rejected write leaves the answer as it was, so say so. */
+  const attempt = (what: string, work: () => Promise<unknown>) => {
+    setProblem('');
+    work().catch((error) => {
+      console.error(`Jobfill: could not ${what}:`, error);
+      setProblem(`Couldn’t ${what}. Your answers are unchanged. Try again.`);
+    });
+  };
 
   return (
     <>
@@ -38,6 +47,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
         </button>
       </ListControls>
       {failed && <p className="problem" role="status">Couldn’t save your list settings in this browser.</p>}
+      {problem && <p className="problem" role="status">{problem}</p>}
 
       {adding && (
         <AnswerEditor
@@ -67,7 +77,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
                   type="text"
                   className="answer-q"
                   defaultValue={a.question}
-                  onBlur={(e) => e.target.value !== a.question && void edit(a.id, { question: e.target.value })}
+                  onBlur={(e) => e.target.value !== a.question && attempt('save this answer', () => edit(a.id, { question: e.target.value }))}
                 />
               </label>
               <label className="field">
@@ -75,7 +85,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
                 <textarea
                   rows={Math.min(8, Math.max(2, Math.ceil(a.answer.length / 90)))}
                   defaultValue={a.answer}
-                  onBlur={(e) => e.target.value !== a.answer && void edit(a.id, { answer: e.target.value })}
+                  onBlur={(e) => e.target.value !== a.answer && attempt('save this answer', () => edit(a.id, { answer: e.target.value }))}
                 />
               </label>
               <div className="answer-foot small muted">
@@ -83,7 +93,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
                   {a.learnedFrom ? `Learned from ${a.learnedFrom}, ` : ''}
                   updated {shortDate(a.updatedAt)}
                 </span>
-                <button className="btn quiet danger" type="button" onClick={() => void remove(a.id)}>
+                <button className="btn quiet danger" type="button" onClick={() => attempt('delete this answer', () => remove(a.id))}>
                   Delete
                 </button>
               </div>

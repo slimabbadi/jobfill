@@ -30,9 +30,9 @@ export interface NewFound {
 const ROWS = 3;
 
 // readKeys and writeKeys catch the throw to tell blocked storage from empty storage, so they take the area itself.
-// eslint-disable-next-line no-restricted-globals -- see above; safe-storage can't report "blocked" apart from "empty"
+// eslint-disable-next-line jobfill/no-direct-storage -- see above; safe-storage can't report "blocked" apart from "empty"
 const local = () => localStorage;
-// eslint-disable-next-line no-restricted-globals -- see above
+// eslint-disable-next-line jobfill/no-direct-storage -- see above
 const session = () => sessionStorage;
 
 /** Opens a folded section even when its link is the one already in the address bar. */

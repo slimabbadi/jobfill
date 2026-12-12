@@ -1,5 +1,6 @@
 'use client';
 
+import { launch } from '@shared/tasks';
 import { useId, useState } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
@@ -76,11 +77,11 @@ function FoundEvidence({ ids, mailbox, status }: { ids: string[]; mailbox: strin
   const toggle = () => {
     if (open) return setOpen(false);
     setOpen(true);
-    if (!messages && !loading) void load();
+    if (!messages && !loading) launch('loading the evidence', load);
   };
 
   const again = (
-    <button type="button" className="btn quiet" onClick={() => void load()}>
+    <button type="button" className="btn quiet" onClick={() => launch('loading the evidence', load)}>
       Try again
     </button>
   );

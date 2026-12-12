@@ -53,7 +53,7 @@ test('jobs deleted together in the extension are deleted on the server, and undo
 
   await dashboard.getByLabel('Search applications').fill('Bulk Delete');
   await dashboard.getByLabel('Select all shown jobs').check();
-  dashboard.once('dialog', (dialog) => void dialog.accept());
+  dashboard.once('dialog', (dialog) => { dialog.accept().catch((error) => console.error('Could not accept the dialog:', error)); });
   await dashboard.getByRole('button', { name: 'Delete 2' }).click();
   await expect(dashboard.getByText('2 jobs deleted.')).toBeVisible();
   await expect.poll(() => serverStatuses(server, token, companies)).toEqual({ 'Bulk Delete One': undefined, 'Bulk Delete Two': undefined });

@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     return json({ error: 'Send the job change as application/json.' }, 415);
   }
-  // eslint-disable-next-line no-restricted-syntax -- a body that is not JSON fails the schema below and gets the 400
+  // eslint-disable-next-line jobfill/no-swallowed-rejection -- a body that is not JSON fails the schema below and gets the 400
   const mutation = syncMutation.safeParse(await request.json().catch(() => undefined));
   if (!mutation.success) return json({ error: 'Check the job change and try again.' }, 400);
   const change = await mutateJob(db, mutation.data);

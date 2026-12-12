@@ -1,3 +1,4 @@
+import { launch } from '@/lib/tasks';
 import { useEffect, useRef, useState } from 'react';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
@@ -199,7 +200,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
                   setUrlMessage('');
                   setCopied(false);
                 }} />
-              <button className="btn" type="button" onClick={() => void readLink()} disabled={!draft.url || reading}>
+              <button className="btn" type="button" onClick={() => launch('reading the posting', readLink)} disabled={!draft.url || reading}>
                 {reading ? 'Reading…' : 'Read details'}
               </button>
             </div>
@@ -209,7 +210,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
               <a className="btn" href={postingUrl} target="_blank" rel="noreferrer noopener">
                 Open posting
               </a>
-              <button className="btn" type="button" onClick={() => void copyPosting()}>
+              <button className="btn" type="button" onClick={() => launch('copying the link', copyPosting)}>
                 {copied ? 'Copied' : 'Copy URL'}
               </button>
             </div>

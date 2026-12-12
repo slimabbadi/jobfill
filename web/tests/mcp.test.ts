@@ -144,7 +144,7 @@ describe('confirmation safety', () => {
     } finally {
       release();
       promptGate = undefined;
-      // eslint-disable-next-line no-restricted-syntax -- the abort above asserts this rejection; here we only wait for it to settle
+      // eslint-disable-next-line jobfill/no-swallowed-rejection -- the abort above asserts this rejection; here we only wait for it to settle
       await inflight.catch(() => {});
     }
     expect(await jobCount()).toBe(0);

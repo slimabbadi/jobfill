@@ -39,8 +39,12 @@ async function stop() {
   process.exit(0);
 }
 
-transport.onclose = () => void stop();
-process.once('SIGINT', () => void stop());
-process.once('SIGTERM', () => void stop());
+const stopFailed = (error: unknown) => {
+  console.error('MCP fixture could not stop cleanly:', error);
+  process.exit(1);
+};
+transport.onclose = () => { stop().catch(stopFailed); };
+process.once('SIGINT', () => { stop().catch(stopFailed); });
+process.once('SIGTERM', () => { stop().catch(stopFailed); });
 
 await server.connect(transport);
