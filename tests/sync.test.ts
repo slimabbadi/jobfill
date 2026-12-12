@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
+import type { z } from 'zod/mini';
 import { syncApplication, syncChange, syncMutation, syncPull } from '../src/lib/sync-protocol';
 import type { SyncMutation } from '../src/lib/sync-protocol';
 import type { Application } from '../src/lib/types';
@@ -459,4 +461,26 @@ it('skips a change the protocol rejects without contacting the server, and carri
   const pushed = fetchServer.mock.calls.filter(([, init]) => init.method === 'POST').map(([, init]) => JSON.parse(String(init.body)));
   expect(pushed).toMatchObject([{ kind: 'upsert', job: { id: good?.id, company: 'Fine' } }]);
   expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: expect.stringContaining('skipped') });
+});
+
+it('still parses the mutations today’s installs have queued, so a tightened protocol cannot silently skip them', () => {
+  // Frozen: never edit this file. A new protocol field must be optional, or ship with a migration of stored queues.
+  const queued: unknown[] = JSON.parse(readFileSync('tests/fixtures/sync-mutations.json', 'utf8'));
+  expect(queued.map((mutation) => (mutation as { kind: string }).kind)).toEqual(['upsert', 'upsert', 'status', 'delete']);
+  for (const mutation of queued) {
+    const parsed = syncMutation.safeParse(mutation);
+    expect(parsed.success, JSON.stringify(mutation)).toBe(true);
+    expect(parsed.data).toEqual(mutation);
+  }
+});
+
+/** Application keys that stay in the browser. Every other key must be in the sync protocol, and so in PRODUCT.md. */
+const LOCAL_ONLY_KEYS = [] as const satisfies readonly (keyof Application)[];
+
+it('classifies every Application key as synced or local-only', () => {
+  // Checked by tsc: a key added to Application or to the protocol alone makes `pnpm typecheck` fail until it is
+  // either in both or listed in LOCAL_ONLY_KEYS with a reason.
+  expectTypeOf<Exclude<keyof Application, (typeof LOCAL_ONLY_KEYS)[number]>>()
+    .toEqualTypeOf<keyof z.infer<typeof syncApplication>>();
+  for (const key of LOCAL_ONLY_KEYS) expect(SYNC_JOB_KEYS).not.toContain(key);
 });

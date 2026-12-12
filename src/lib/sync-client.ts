@@ -94,9 +94,9 @@ function credentials(rawUrl: string, rawToken: string): Credentials {
 // Cloudflare Tunnel and other proxies answer these while the server behind them is down or restarting.
 const PROXY_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 
-/** The server refused a change as invalid; sending it again can never succeed. */
+/** A change the server or this client refused as invalid; sending it again can never succeed. */
 class Refused extends Error {}
-const SKIPPED = 'The server refused one change, so it was skipped. Edit that job again to resend it.';
+const SKIPPED = 'One change couldn’t be sent, so it was skipped. Edit that job again to resend it.';
 
 async function request(config: Credentials, cursor: number, mutation?: SyncMutation): Promise<unknown> {
   const url = new URL('/api/sync', config.url);

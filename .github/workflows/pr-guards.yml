@@ -1,8 +1,8 @@
 name: PR guards
 
 # Checks that need no judgement: a sync change without PRODUCT.md, a new table or column without a backfill answer,
-# and a closing keyword over unfinished criteria.
-# `edited` re-runs the closing-keyword check when the description changes.
+# a change to the guards themselves without a stated reason, and a closing keyword over unfinished criteria.
+# `edited` re-runs them when the description changes.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -14,12 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sync-boundary:
-    name: Sync boundary needs PRODUCT.md
+  repo-guards:
+    name: Sync boundary, migrations and guard changes
     if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_BODY: ${{ github.event.pull_request.body }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,10 +31,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Fail when the sync boundary changes without PRODUCT.md
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: git diff --name-only "$BASE_SHA...$HEAD_SHA" | node scripts/pr-guards.mjs sync-boundary
+      - name: Fail when a new table or column has no backfill answer
+        if: ${{ !cancelled() }}
+        run: git diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" -- web/drizzle | node scripts/pr-guards.mjs migration-backfill
+      # A PR runs its own copy of the guards, so this step runs the base branch's copy to see whether they changed.
+      - name: Fail when the guards change without a stated reason
+        if: ${{ !cancelled() }}
+        run: |
+          if ! git cat-file -e "$BASE_SHA:scripts/pr-guards.mjs" 2>/dev/null; then
+            echo "The base branch has no PR guards yet, so there is nothing to protect."
+            exit 0
+          fi
+          git show "$BASE_SHA:scripts/pr-guards.mjs" > "$RUNNER_TEMP/base-pr-guards.mjs"
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" | node "$RUNNER_TEMP/base-pr-guards.mjs" guard-changed
 
   closing-issues:
     name: Closing keywords match the criteria
@@ -49,22 +63,3 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/pr-guards.mjs closing-issues
-
-  migration-backfill:
-    name: Migration backfill is answered
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Fail when a new table or column has no backfill answer
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: git diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" -- web/drizzle | node scripts/pr-guards.mjs migration-backfill
