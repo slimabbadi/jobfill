@@ -1,17 +1,12 @@
 'use client';
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { readStorage, writeStorage } from '@shared/safe-storage';
 
 const listeners = new Set<() => void>();
 const keyOf = (scope: string) => `jobfill:fold:${scope}`;
 
-function read(scope: string): string {
-  try {
-    return localStorage.getItem(keyOf(scope)) ?? '';
-  } catch {
-    return '';
-  }
-}
+const read = (scope: string): string => readStorage('local', keyOf(scope)) ?? '';
 
 function parse(raw: string): Record<string, boolean> {
   try {
@@ -41,11 +36,7 @@ export function useDisclosure(scope: string) {
   const isOpen = useCallback((id: string, fallback = true) => saved[id] ?? fallback, [saved]);
   const setMany = useCallback((ids: readonly string[], open: boolean) => {
     const next = { ...parse(read(scope)), ...Object.fromEntries(ids.map((id) => [id, open])) };
-    try {
-      localStorage.setItem(keyOf(scope), JSON.stringify(next));
-    } catch {
-      return;
-    }
+    if (!writeStorage('local', keyOf(scope), JSON.stringify(next))) return;
     for (const listener of listeners) listener();
   }, [scope]);
   const setOpen = useCallback((id: string, open: boolean) => setMany([id], open), [setMany]);

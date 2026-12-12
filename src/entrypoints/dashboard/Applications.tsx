@@ -6,6 +6,7 @@ import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { updateApplication } from '@/lib/store';
 import { applicationsCsv, downloadText } from '@/lib/backup';
+import { readStorage, writeStorage } from '@/lib/safe-storage';
 import { isUnreachable, serverLink } from '@/lib/sync-status';
 import type { SyncStatus } from '@/lib/sync-status';
 import {
@@ -51,7 +52,7 @@ function ServerJobs({ sync }: { sync: SyncStatus }) {
 export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatus }) {
   const { applications, settings } = data;
   const { view: filters, update, failed } = useListView('applications');
-  const [view, setView] = useState<View>(() => (localStorage.getItem('jobfill:view') as View) || 'board');
+  const [view, setView] = useState<View>(() => (readStorage('local', 'jobfill:view') as View) || 'board');
   const [openId, setOpenId] = useState<string | 'new' | null>(null);
   const [exported, setExported] = useState('');
 
@@ -73,7 +74,7 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
 
   const switchView = (v: View) => {
     setView(v);
-    localStorage.setItem('jobfill:view', v);
+    writeStorage('local', 'jobfill:view', v);
   };
 
   const open = openId === 'new' ? null : applications.find((a) => a.id === openId);

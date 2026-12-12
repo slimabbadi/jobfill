@@ -311,6 +311,7 @@ describe('jobs', () => {
     expect(file).toMatchObject({ format: 'jobfill-jobs', version: 2, exportedAt: '2026-12-12T10:00:00.000Z' });
     await db.delete(schema.emails);
     await db.delete(schema.statusEvents);
+    // eslint-disable-next-line no-restricted-syntax -- the test empties the table to prove an import restores it; no device syncs here
     await db.delete(schema.jobs);
     expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await exportJobs(db)).toEqual(exported);
@@ -1547,6 +1548,7 @@ describe('saved posting text and contacts', () => {
     const json = JSON.parse(exportJson(exported, now));
     expect(json).toMatchObject({ format: 'jobfill-jobs', version: 2 });
     await db.delete(schema.statusEvents);
+    // eslint-disable-next-line no-restricted-syntax -- the test empties the table to prove an import restores it; no device syncs here
     await db.delete(schema.jobs);
     expect(await importJobs(db, file(json.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await readJobReference(db, kept)).toEqual(reference());
