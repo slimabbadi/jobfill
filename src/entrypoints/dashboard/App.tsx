@@ -83,7 +83,7 @@ export function App() {
                 : 'You haven’t backed up yet.'}{' '}
               Uninstalling Jobfill deletes your local data.
             </p>
-            <button className="btn" type="button" onClick={exportBackup}>
+            <button className="btn" type="button" onClick={() => void exportBackup().catch((error) => console.error('Could not export the backup:', error))}>
               Export backup
             </button>
           </div>

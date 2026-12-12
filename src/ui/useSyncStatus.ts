@@ -8,7 +8,9 @@ export function useSyncStatus(): SyncStatus | undefined {
   const [status, setStatus] = useState<SyncStatus>();
   useEffect(() => {
     let alive = true;
-    const load = () => void getSyncStatus().then((next) => alive && setStatus(next));
+    const load = () => {
+      getSyncStatus().then((next) => alive && setStatus(next)).catch((error) => console.error('Could not read sync status:', error));
+    };
     load();
     const onChange = (changes: Record<string, unknown>, area: string) => {
       if (area === 'local' && ('syncState' in changes || 'applications' in changes)) load();

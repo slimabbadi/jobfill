@@ -108,6 +108,17 @@ export function Popup() {
     }
   }
 
+  async function toggleEnabled(on: boolean) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await updateSettings({ enabled: on });
+      say(on ? 'Jobfill is on.' : 'Jobfill is off. Your saved data is kept.');
+    } catch {
+      say('Could not save the switch. Try again.', true);
+    } finally { setBusy(false); }
+  }
+
   const enabled = data?.settings.enabled !== false;
   const apps = data?.applications ?? [];
   const existing = page?.existing;
@@ -137,17 +148,7 @@ export function Popup() {
           <span>Fill and track on all sites</span>
           <input type="checkbox" role="switch" checked={data?.settings.enabled ?? true}
             disabled={!data || busy}
-            onChange={async (e) => {
-              const on = e.target.checked;
-              setBusy(true);
-              setNotice(null);
-              try {
-                await updateSettings({ enabled: on });
-                say(on ? 'Jobfill is on.' : 'Jobfill is off. Your saved data is kept.');
-              } catch {
-                say('Could not save the switch. Try again.', true);
-              } finally { setBusy(false); }
-            }} />
+            onChange={(e) => void toggleEnabled(e.target.checked)} />
         </label>
 
         {!enabled && (
@@ -195,19 +196,19 @@ export function Popup() {
 
             <div className="popup-actions">
               <div className="row-main">
-                <button className="btn primary" type="button" onClick={fill} disabled={locked || !canAct}>
+                <button className="btn primary" type="button" onClick={() => void fill()} disabled={locked || !canAct}>
                   {busy ? 'Filling…' : 'Fill this form'}
                 </button>
-                <button className="btn" type="button" onClick={openPanel} disabled={locked || !canAct}>
+                <button className="btn" type="button" onClick={() => void openPanel()} disabled={locked || !canAct}>
                   {opening ? 'Opening…' : 'Open panel'}
                 </button>
               </div>
               <div className="pair">
-                <button className="btn" type="button" onClick={() => act('mark-applied', 'Marked as applied.')}
+                <button className="btn" type="button" onClick={() => void act('mark-applied', 'Marked as applied.')}
                   disabled={locked || !canAct}>
                   Mark as applied
                 </button>
-                <button className="btn" type="button" onClick={() => act('save-job', 'Saved for later.')}
+                <button className="btn" type="button" onClick={() => void act('save-job', 'Saved for later.')}
                   disabled={locked || !canAct || !!existing}
                   title={existing ? 'This job is already tracked' : undefined}>
                   Save for later

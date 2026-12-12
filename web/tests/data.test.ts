@@ -926,6 +926,7 @@ describe('syncing Gmail', () => {
   });
 
   it('shows a found card’s emails newest first, the newer email setting the stage and the older one flagged', async () => {
+    // eslint-disable-next-line no-restricted-syntax -- a fixture pinned to 09:00 UTC on that day, not a stored day moment
     const at = (day: string) => new Date(`${day}T09:00:00Z`);
     await db.insert(schema.emails).values([
       {
@@ -971,6 +972,7 @@ describe('syncing Gmail', () => {
   });
 
   it('dates a found application from its first confirmation, not from the day it was added', async () => {
+    // eslint-disable-next-line no-restricted-syntax -- a fixture pinned to 09:00 UTC on that day, not a stored day moment
     const at = (day: string) => new Date(`${day}T09:00:00Z`);
     const confirmation = {
       from: 'LinkedIn <jobs-noreply@linkedin.com>', subject: 'Your application was sent to Kake',

@@ -55,8 +55,11 @@ export function JobTimeline({ jobId, timeline, added, timeZone, correction, foot
       show('The date didn’t save. Check your connection and try again.', undefined, { failed: true });
     }
   });
+  // lib/dates.ts reads the server's TIME_ZONE and can't run in the browser. UTC noon of a calendar day
+  // shows as that same day in the `timeZone` prop, which is the only thing this formats.
   const dated = (day: string) => new Intl.DateTimeFormat('en-GB', {
     timeZone, day: 'numeric', month: 'short', year: 'numeric',
+    // eslint-disable-next-line no-restricted-syntax -- client component, so calendarDay from lib/dates is unavailable
   }).format(new Date(`${day}T12:00:00Z`));
   const retime = (event: { id: string; updatedAt: number; status?: Status }, day: string) => save(async () => {
     try {

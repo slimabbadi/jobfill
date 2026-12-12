@@ -250,7 +250,9 @@ async function openActionPopup(context: BrowserContext, extensionId: string): Pr
       return targetInfos.some((target) => target.targetId === targetId);
     },
     async close() {
+      // eslint-disable-next-line no-restricted-syntax -- closing a target that is already gone is the goal
       await browserCdp.send('Target.closeTarget', { targetId }).catch(() => undefined);
+      // eslint-disable-next-line no-restricted-syntax -- a session whose browser already closed has nothing to detach
       await browserCdp.detach().catch(() => undefined);
     },
   };

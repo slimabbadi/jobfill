@@ -46,8 +46,8 @@ async function serve(
   await server.connect(serverTransport);
   await connected.connect(clientTransport);
   closers.push(async () => {
-    await connected.close().catch(() => {});
-    await server.close().catch(() => {});
+    await connected.close().catch((error) => console.error('Could not close the MCP client:', error));
+    await server.close().catch((error) => console.error('Could not close the MCP server:', error));
   });
   return connected;
 }
@@ -144,6 +144,7 @@ describe('confirmation safety', () => {
     } finally {
       release();
       promptGate = undefined;
+      // eslint-disable-next-line no-restricted-syntax -- the abort above asserts this rejection; here we only wait for it to settle
       await inflight.catch(() => {});
     }
     expect(await jobCount()).toBe(0);

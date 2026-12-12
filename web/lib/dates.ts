@@ -63,6 +63,13 @@ export function ago(d: Date, now = new Date()): string {
 /** `ago` for the middle of a sentence: "last yesterday" reads wrong, but "last 24 Nov" must keep its capital. */
 export const agoInline = (d: Date, now = new Date()) => ago(d, now).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
 
+/**
+ * UTC noon of a stored calendar day, for day arithmetic and for formatting in UTC. It is not a moment to
+ * store or to show in the owner's time zone: `dayMoment` is. Invalid text gives an Invalid Date, so a
+ * round trip through `toISOString` tells a real day from 31 Nov.
+ */
+export const calendarDay = (day: string): Date => new Date(`${day}T12:00:00Z`);
+
 /** A stored calendar day plus n days, still a calendar day. Counted in UTC, so no time zone can shift it. */
 export const dayPlus = (day: string, n: number) =>
   new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);

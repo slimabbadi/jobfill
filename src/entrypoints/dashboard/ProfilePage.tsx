@@ -33,7 +33,7 @@ export function ProfilePage({ data }: { data: StoreData }) {
     const load = () =>
       getProfile().then(
         (saved) => alive && setProfile({ ...saved, ...pending.current }),
-        () => undefined,
+        (error) => console.error('Could not read the saved profile:', error),
       );
     void load().finally(() => alive && setFresh(true));
     const stop = onChange(() => void load());

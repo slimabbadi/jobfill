@@ -125,6 +125,11 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
     }
   }
 
+  const report = (action: string) => (error: unknown) => {
+    console.error(`Could not ${action}:`, error);
+    setFormMessage(`Couldn’t ${action}. Try again.`);
+  };
+
   async function save() {
     const appliedAt = fromDateInput(draft.appliedDate);
     const fields = {
@@ -182,7 +187,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
           className="drawer-body"
           onSubmit={(e) => {
             e.preventDefault();
-            void save();
+            save().catch(report('save this job'));
           }}
         >
           <label className="field">
@@ -194,7 +199,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
                   setUrlMessage('');
                   setCopied(false);
                 }} />
-              <button className="btn" type="button" onClick={readLink} disabled={!draft.url || reading}>
+              <button className="btn" type="button" onClick={() => void readLink()} disabled={!draft.url || reading}>
                 {reading ? 'Reading…' : 'Read details'}
               </button>
             </div>
@@ -263,7 +268,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
               {isNew ? 'Add job' : 'Save changes'}
             </button>
             {app && (
-              <button className="btn quiet danger" type="button" onClick={remove}>
+              <button className="btn quiet danger" type="button" onClick={() => void remove().catch(report('delete this job'))}>
                 Delete
               </button>
             )}

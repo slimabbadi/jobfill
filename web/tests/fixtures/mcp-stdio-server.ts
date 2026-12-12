@@ -34,8 +34,8 @@ let closing = false;
 async function stop() {
   if (closing) return;
   closing = true;
-  await server.close().catch(() => {});
-  await memory.close().catch(() => {});
+  await server.close().catch((error) => console.error('Could not close the MCP server:', error));
+  await memory.close().catch((error) => console.error('Could not close the in-memory database:', error));
   process.exit(0);
 }
 

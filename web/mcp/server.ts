@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { STATUSES, type Status } from '@shared/types';
 import type { Db } from '../lib/db';
 import { jobInput } from '../lib/jobs';
-import { dayMoment, dayOf } from '../lib/dates';
+import { calendarDay, dayMoment, dayOf } from '../lib/dates';
 import {
   MAX_SEARCH_LIMIT,
   addDuplicates,
@@ -44,7 +44,7 @@ const appliedOn = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a calendar date as YYYY-MM-DD.')
   .refine((value) => {
-    const date = new Date(`${value}T12:00:00Z`);
+    const date = calendarDay(value);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
   }, 'That calendar date does not exist.');
 

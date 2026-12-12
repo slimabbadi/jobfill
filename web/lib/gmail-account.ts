@@ -201,6 +201,6 @@ export async function forgetAccount(db: Db): Promise<string | null> {
 
 export async function revoke(refreshToken: string): Promise<void> {
   await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refreshToken)}`, { method: 'POST' }).catch(
-    () => undefined,
+    (error) => console.error('Could not revoke the Gmail token:', error),
   );
 }

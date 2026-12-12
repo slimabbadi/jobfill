@@ -24,6 +24,11 @@ type BackgroundMessage =
   | { type: 'sync-open' | 'sync-status' | 'sync-pause' }
   | { type: 'sync-test' | 'sync-enable'; url: string; token: string };
 
+/** Runs work for an event listener that nobody awaits, so a failure is logged here instead of going unhandled. */
+function launch(work: () => Promise<unknown>): void {
+  work().catch((error) => console.error('Jobfill background task failed:', error));
+}
+
 async function startSync() {
   if (!(await browser.alarms.get(SYNC_ALARM))) {
     await browser.alarms.create(SYNC_ALARM, { periodInMinutes: 5 });
@@ -71,29 +76,31 @@ async function openDashboard(tab?: string) {
 }
 
 export default defineBackground(() => {
-  browser.runtime.onInstalled.addListener(async ({ reason }) => {
+  browser.runtime.onInstalled.addListener(({ reason }) => launch(async () => {
     await browser.alarms.create(BACKUP_ALARM, { periodInMinutes: 6 * 60, delayInMinutes: 1 });
     if (reason === 'install') await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html#profile') });
     await startSync();
-  });
+  }));
 
-  browser.runtime.onStartup.addListener(() => void startSync());
+  browser.runtime.onStartup.addListener(() => launch(startSync));
 
   browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === BACKUP_ALARM) void backupIfDue();
-    if (alarm.name === SYNC_ALARM || alarm.name === SYNC_RETRY) void kickSync();
+    if (alarm.name === BACKUP_ALARM) launch(backupIfDue);
+    if (alarm.name === SYNC_ALARM || alarm.name === SYNC_RETRY) launch(kickSync);
   });
 
-  browser.commands.onCommand.addListener(async (command) => {
+  browser.commands.onCommand.addListener((command) => launch(async () => {
     if (command !== 'fill-form' || !(await getSettings()).enabled) return;
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id != null) browser.tabs.sendMessage(tab.id, { type: 'fill' }).catch(() => undefined);
-  });
+    // eslint-disable-next-line no-restricted-syntax -- a tab without the content script (browser pages, not reloaded since install) rejects; there is nothing to fill
+    if (tab?.id != null) await browser.tabs.sendMessage(tab.id, { type: 'fill' }).catch(() => undefined);
+  }));
 
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the polyfilled browser replies with the promise this listener returns
   browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return undefined;
     const msg = raw as BackgroundMessage;
-    if (msg.type === 'open-dashboard') void openDashboard(msg.tab);
+    if (msg.type === 'open-dashboard') launch(() => openDashboard(msg.tab));
     // The page's filler asks for the panel only when it is opened; the panel's DOM and
     // styles are a separate content script, so pages that never open it never load them.
     if (msg.type === 'panel-script') {

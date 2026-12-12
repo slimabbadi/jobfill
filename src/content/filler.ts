@@ -198,6 +198,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   void checkConfirmation();
   void warnIfApplied();
 
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the polyfilled browser replies with the promise this listener returns
   browser.runtime.onMessage.addListener((raw: unknown) => {
     const msg = raw as Message;
     switch (msg.type) {

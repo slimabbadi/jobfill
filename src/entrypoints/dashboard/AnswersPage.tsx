@@ -95,15 +95,21 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
   );
 }
 
-function AnswerEditor({ onSave, onCancel }: { onSave: (q: string, a: string) => void; onCancel: () => void }) {
+function AnswerEditor({ onSave, onCancel }: { onSave: (q: string, a: string) => Promise<void>; onCancel: () => void }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+  const [failed, setFailed] = useState(false);
   return (
     <form
       className="answer adding"
       onSubmit={(e) => {
         e.preventDefault();
-        if (question.trim() && answer.trim()) onSave(question.trim(), answer.trim());
+        if (!question.trim() || !answer.trim()) return;
+        setFailed(false);
+        onSave(question.trim(), answer.trim()).catch((error) => {
+          console.error('Could not save the answer:', error);
+          setFailed(true);
+        });
       }}
     >
       <label className="field">
@@ -114,6 +120,7 @@ function AnswerEditor({ onSave, onCancel }: { onSave: (q: string, a: string) => 
         <span>Your answer</span>
         <textarea rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} />
       </label>
+      {failed && <p className="problem" role="status">Couldn’t save this answer. Try again.</p>}
       <div className="answer-foot">
         <button className="btn primary" type="submit" disabled={!question.trim() || !answer.trim()}>
           Save answer

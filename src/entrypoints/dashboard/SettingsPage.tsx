@@ -75,7 +75,10 @@ export function SettingsPage({ data }: { data: StoreData }) {
         </p>
         <p className="small">{last ? `Last backup: ${last}` : 'No backup yet.'}</p>
         <div className="actions">
-          <button className="btn primary" type="button" onClick={exportBackup}>
+          <button className="btn primary" type="button" onClick={() => void exportBackup().catch((error) => {
+            console.error('Could not export the backup:', error);
+            setMessage('Couldn’t export the backup. Try again.');
+          })}>
             Export backup
           </button>
           <label className="btn">

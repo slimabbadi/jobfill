@@ -364,7 +364,7 @@ export function createPanel(deps: PanelDeps) {
     close.addEventListener('click', () => setOpen(false));
     // An upload that needs confirmation still gets filled: the fill asks first.
     const fillBtn = h('button', { type: 'button', class: 'btn primary', disabled: count('ready') + count('confirm') === 0 }, 'Fill empty fields');
-    fillBtn.addEventListener('click', async () => {
+    const fillFromPanel = async () => {
       fillBtn.disabled = true;
       try {
         const result = await deps.fill();
@@ -374,7 +374,8 @@ export function createPanel(deps: PanelDeps) {
       } finally {
         void render();
       }
-    });
+    };
+    fillBtn.addEventListener('click', () => void fillFromPanel());
     const dash = h('button', { type: 'button', class: 'btn' }, 'Dashboard');
     dash.addEventListener('click', deps.openDashboard);
 
