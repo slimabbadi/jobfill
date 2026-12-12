@@ -60,11 +60,6 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
 - Posting text and recruiter contacts are typed or pasted by the owner and kept with the job;
   nothing is scraped, and no contact is ever messaged automatically.
 - Extension backups include the profile and resume. Sync and web imports send only the job list.
-- Sync carries, per job, only: id, company, title, location, url, urlKey, source, status, appliedAt, createdAt,
-  updatedAt, notes and the status history (status and time), plus deletes. Profile, resume, saved answers,
-  settings and the values filled into a job page never sync, and posting text, contacts, the schedule
-  and email stay web-only. [src/lib/sync-contract.ts](src/lib/sync-contract.ts) pins these keys: widening them
-  needs this bullet updated in the same PR.
 - The panel covers the page's own form: its field list, value copy, jump to field and Last fill
   summary leave embedded frames alone. Last fill holds labels and sources in memory for the page
   and drops them when the panel closes; it never holds values and is not stored or synced.
@@ -72,6 +67,17 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
   linkedin.com/jobs that were applied to or rejected, or possibly so by title or company, and can
   open the job in the web app when sync is on.
 - Web app: Next.js, Postgres via Drizzle. Extension: WXT, React. Shared types and UI live in `src/`.
+
+## What syncs
+
+- Sync carries, per job, only: id, company, title, location, url, urlKey, source, status, appliedAt, createdAt,
+  updatedAt, notes and the status history (status and time), plus deletes. Profile, resume, saved answers,
+  settings and the values filled into a job page never sync, and posting text, contacts, the schedule
+  and email stay web-only.
+- A change that can't be sent stays in this browser, and sync settings name its job until a later change to it
+  gets through.
+- [src/lib/sync-contract.ts](src/lib/sync-contract.ts) pins these keys: widening them needs this section updated
+  in the same PR.
 
 ## Brand Commitments
 

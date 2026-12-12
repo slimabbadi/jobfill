@@ -96,15 +96,18 @@ const PROXY_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 
 /** A change the server or this client refused as invalid; sending it again can never succeed. */
 class Refused extends Error {}
-const SKIPPED = 'One change couldn’t be sent, so it was skipped. Edit that job again to resend it.';
 
 async function request(config: Credentials, cursor: number, mutation?: SyncMutation): Promise<unknown> {
   const url = new URL('/api/sync', config.url);
   if (!mutation) url.searchParams.set('cursor', String(cursor));
-  // Only protocol keys leave the browser: parsing drops anything else a stored job or an edit carries. A change the
-  // protocol rejects is one the server would refuse, so skip it the same way instead of retrying it forever.
+  // Only protocol keys leave the browser: parsing drops anything else a stored job or an edit carries.
   const body = mutation && syncMutation.safeParse(mutation);
-  if (body && !body.success) throw new Refused(SKIPPED);
+  if (body && !body.success) {
+    // The server would refuse it, but only a server that answers can: while it is away or rejects the token,
+    // this pull throws first and the change stays queued.
+    await pullPage(config, cursor);
+    throw new Refused();
+  }
   let response: Response;
   try {
     response = await fetch(url, {
@@ -122,7 +125,7 @@ async function request(config: Credentials, cursor: number, mutation?: SyncMutat
   if (PROXY_DOWN.has(response.status)) throw new Error(DOWN);
   if (response.status === 401) throw new Error('The server rejected this token. Create a new device token and update sync.');
   // Only for pushes: a 404 on a pull or connection test means a wrong address, not a bad change.
-  if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused(SKIPPED);
+  if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused();
   if (!response.ok) throw new Error('The server couldn’t sync your jobs. Check that it is running the latest Jobfill version.');
   return response.json().catch(() => undefined);
 }
@@ -175,7 +178,15 @@ async function dropRefused(generation: string, sent: SyncMutation) {
     const state = await readState();
     if (state?.generation !== generation || JSON.stringify(state.queue[0]) !== JSON.stringify(sent)) return false;
     state.queue.shift();
-    await browser.storage.local.set({ syncState: state });
+    const id = jobId(sent);
+    const rejected = (state.rejected ?? []).filter((item) => item.id !== id);
+    // A refused delete leaves no local text to protect.
+    if (sent.kind !== 'delete') {
+      const job = sent.kind === 'upsert' ? sent.job : (await getApplications()).find((app) => app.id === id);
+      const name = [job?.company, job?.title].filter(Boolean).join(' – ').slice(0, 80) || 'an untitled job';
+      rejected.push({ id, name });
+    }
+    await browser.storage.local.set({ syncState: { ...state, rejected } });
     return true;
   });
 }
@@ -187,6 +198,7 @@ async function acceptPush(generation: string, sent: SyncMutation, change: SyncCh
     const from = jobId(sent);
     const to = jobId(change);
     state.queue.shift();
+    state.rejected = state.rejected?.filter((item) => item.id !== from);
     const apps = new Map((await getApplications()).map((job) => [job.id, job]));
     if (from !== to) {
       const pending = state.queue.some((item) => jobId(item) === from);
@@ -200,7 +212,8 @@ async function acceptPush(generation: string, sent: SyncMutation, change: SyncCh
       }
       apps.delete(from);
     }
-    if (!state.queue.some((item) => jobId(item) === to)) applyChange(apps, change);
+    const held = state.rejected?.some((item) => item.id === to);
+    if (!held && !state.queue.some((item) => jobId(item) === to)) applyChange(apps, change);
     await browser.storage.local.set({ applications: [...apps.values()], syncState: state });
     return true;
   });
@@ -234,7 +247,6 @@ async function syncOnce() {
     return;
   }
 
-  let skipped: string | undefined;
   try {
     // A restore can remove jobs that pending mutations refer to. Replay local jobs first.
     if (state.epoch && state.queue.length) {
@@ -247,11 +259,10 @@ async function syncOnce() {
       if (!sent) break;
       let reply: unknown;
       try {
-        reply = await request(config, 0, sent);
+        reply = await request(config, state.cursor, sent);
       } catch (error) {
         // A refused change would block everything queued after it, so drop it and carry on.
         if (!(error instanceof Refused)) throw error;
-        skipped = error.message;
         if (!(await dropRefused(generation, sent))) return;
         state = await readState();
         continue;
@@ -269,18 +280,16 @@ async function syncOnce() {
       state = await write(async () => {
         const current = await readState();
         if (current?.generation !== generation) return undefined;
-        const pending = new Set(current.queue.map(jobId));
-        const applicable = changes.filter((change) => !pending.has(jobId(change)));
+        // Queued changes go out first, and a refused job keeps what the owner typed instead of the server's copy.
+        const held = new Set([...current.queue.map(jobId), ...(current.rejected ?? []).map((item) => item.id)]);
+        const applicable = changes.filter((change) => !held.has(jobId(change)));
         let applications: Application[] | undefined;
         if (applicable.length) {
           const apps = new Map((await getApplications()).map((job) => [job.id, job]));
           for (const change of applicable) applyChange(apps, change);
           applications = [...apps.values()];
         }
-        // Follow-up runs have an empty queue, so they'd wipe the notice before anyone sees it. It lasts until a
-        // real error replaces it or sync is set up again.
-        const error = skipped ?? (current.error === SKIPPED ? SKIPPED : undefined);
-        Object.assign(current, { cursor, epoch: epoch ?? current.epoch, failures: undefined, retryAt: undefined, error });
+        Object.assign(current, { cursor, epoch: epoch ?? current.epoch, failures: undefined, retryAt: undefined, error: undefined });
         if (!more) current.lastSync = Date.now();
         await browser.storage.local.set({
           syncState: current,

@@ -443,7 +443,7 @@ it('strips keys outside the protocol from a pushed job, whether stored or added 
   expect(edited.job.notes).toBe('kept');
 });
 
-it('skips a change the protocol rejects without contacting the server, and carries on with the next', async () => {
+it('skips a change the protocol rejects without sending it, and carries on with the next', async () => {
   fetchServer.mockRejectedValue(new Error('offline'));
   const engine = await import('../src/lib/sync-client');
   await engine.configureSync(server, token);
@@ -463,17 +463,6 @@ it('skips a change the protocol rejects without contacting the server, and carri
   expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: expect.stringContaining('skipped') });
 });
 
-it('still parses the mutations today’s installs have queued, so a tightened protocol cannot silently skip them', () => {
-  // Frozen: never edit this file. A new protocol field must be optional, or ship with a migration of stored queues.
-  const queued: unknown[] = JSON.parse(readFileSync('tests/fixtures/sync-mutations.json', 'utf8'));
-  expect(queued.map((mutation) => (mutation as { kind: string }).kind)).toEqual(['upsert', 'upsert', 'status', 'delete']);
-  for (const mutation of queued) {
-    const parsed = syncMutation.safeParse(mutation);
-    expect(parsed.success, JSON.stringify(mutation)).toBe(true);
-    expect(parsed.data).toEqual(mutation);
-  }
-});
-
 /** Application keys that stay in the browser. Every other key must be in the sync protocol, and so in PRODUCT.md. */
 const LOCAL_ONLY_KEYS = [] as const satisfies readonly (keyof Application)[];
 
@@ -483,4 +472,125 @@ it('classifies every Application key as synced or local-only', () => {
   expectTypeOf<Exclude<keyof Application, (typeof LOCAL_ONLY_KEYS)[number]>>()
     .toEqualTypeOf<keyof z.infer<typeof syncApplication>>();
   for (const key of LOCAL_ONLY_KEYS) expect(SYNC_JOB_KEYS).not.toContain(key);
+});
+
+/** A server that answers pulls with `changes` and echoes every push. */
+const online = (epoch: string | undefined, changes: unknown[] = []) => async (_url: URL, init: RequestInit) =>
+  init.method === 'POST'
+    ? Response.json(JSON.parse(String(init.body)))
+    : Response.json({ changes, cursor: 2, more: false, epoch });
+const posts = () => fetchServer.mock.calls.filter(([, init]) => init.method === 'POST').map(([, init]) => JSON.parse(String(init.body)));
+
+// With an epoch the queue is preceded by a pull; an older server without one goes straight to the push.
+it.each([originalEpoch, undefined])('keeps a rejected edit queued while offline, then keeps the text and names the job (epoch %s)', async (epoch) => {
+  let engine = await import('../src/lib/sync-client');
+  fetchServer.mockImplementation(online(epoch));
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  await engine.kickSync();
+
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const notes = 'n'.repeat(20_001);
+  await engine.editLocalApplication({ kind: 'update', id: saved.id, patch: { notes } });
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 1, error: expect.stringContaining('Couldn’t reach') });
+  expect((storage.get('applications') as Application[])[0]?.notes).toBe(notes);
+
+  // Reconnect after a restart: the server still holds the old copy, and offers it.
+  vi.resetModules();
+  engine = await import('../src/lib/sync-client');
+  now += 60_000;
+  fetchServer.mockClear();
+  fetchServer.mockImplementation(online(epoch, [{ kind: 'upsert', job: saved }]));
+  await engine.kickSync();
+  expect(posts()).toEqual([]);
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: expect.stringContaining('Acme – Developer') });
+  expect((storage.get('applications') as Application[])[0]?.notes).toBe(notes);
+
+  // The notice outlives a failed pull, another restart and a good sync.
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.kickSync();
+  vi.resetModules();
+  engine = await import('../src/lib/sync-client');
+  now += 60_000;
+  fetchServer.mockImplementation(online(epoch, [{ kind: 'upsert', job: saved }]));
+  await engine.kickSync();
+  expect((await engine.getSyncStatus()).error).toContain('Acme – Developer');
+  expect((storage.get('applications') as Application[])[0]?.notes).toBe(notes);
+
+  // Later valid changes still sync, and don't clear another job's notice.
+  fetchServer.mockClear();
+  const other = await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'Other' }, status: 'saved' });
+  await engine.kickSync();
+  expect(posts()).toMatchObject([{ kind: 'upsert', job: { id: other?.id } }]);
+  expect((await engine.getSyncStatus()).error).toContain('Acme – Developer');
+
+  // Fixing the job sends it and clears the notice.
+  fetchServer.mockClear();
+  await engine.editLocalApplication({ kind: 'update', id: saved.id, patch: { notes: 'short' } });
+  await engine.kickSync();
+  expect(posts()).toMatchObject([{ kind: 'upsert', job: { id: saved.id, notes: 'short' } }]);
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: undefined });
+});
+
+it('records the skip in the same write that drops the change, even when the next pull fails', async () => {
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'c'.repeat(201) }, status: 'saved' });
+  await engine.kickSync();
+
+  now += 60_000;
+  // One pull answers, so the change is refused; the pull after it fails.
+  fetchServer.mockReset();
+  fetchServer.mockResolvedValueOnce(Response.json({ changes: [], cursor: 1, more: false }));
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.kickSync();
+  expect(storage.get('syncState')).toMatchObject({ queue: [], rejected: [{ name: 'c'.repeat(80) }] });
+
+  now += 120_000;
+  fetchServer.mockImplementation(online(undefined));
+  await engine.kickSync();
+  expect((await engine.getSyncStatus()).error).toContain('skipped');
+});
+
+it('clears the notice when the owner deletes the refused job', async () => {
+  const engine = await import('../src/lib/sync-client');
+  fetchServer.mockImplementation(online(undefined));
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'c'.repeat(201) }, status: 'saved' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  await engine.kickSync();
+  expect((await engine.getSyncStatus()).error).toContain('skipped');
+
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method !== 'POST') return Response.json({ changes: [], cursor: 3, more: false });
+    return Response.json({ kind: 'delete', id: JSON.parse(String(init.body)).id });
+  });
+  await engine.editLocalApplication({ kind: 'delete', id: saved.id });
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: undefined });
+});
+
+it('sends a queue stored by today’s install unchanged through the production loader and sender', async () => {
+  // Frozen: never edit this file. A new protocol field must be optional, or ship with a migration of stored queues.
+  const queued: SyncMutation[] = JSON.parse(readFileSync('tests/fixtures/sync-mutations.json', 'utf8'));
+  expect(queued.map((mutation) => mutation.kind)).toEqual(['upsert', 'upsert', 'status', 'delete']);
+  storage.set('syncState', { url: server, token, generation: 'stored', cursor: 0, queue: structuredClone(queued) });
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method !== 'POST') return Response.json({ changes: [], cursor: 1, more: false });
+    const sent: SyncMutation = JSON.parse(String(init.body));
+    if (sent.kind === 'upsert') return Response.json(sent);
+    if (sent.kind === 'delete') return Response.json({ kind: 'delete', id: sent.id });
+    const [first] = queued;
+    if (first?.kind !== 'upsert') throw new Error('The fixture starts with an upsert');
+    return Response.json({ kind: 'upsert', job: { ...first.job, status: sent.status } });
+  });
+  const engine = await import('../src/lib/sync-client');
+
+  await engine.kickSync();
+
+  expect(posts()).toEqual(queued);
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: undefined });
 });

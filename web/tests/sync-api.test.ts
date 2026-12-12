@@ -6,6 +6,7 @@ import { GET, POST } from '@/app/api/sync/route';
 import { createDeviceToken, listDeviceTokens, revokeDeviceToken } from '@/lib/device-tokens';
 import * as schema from '@/lib/db/schema';
 import { syncPull } from '@shared/sync-protocol';
+import { urlKey } from '@shared/job';
 import { SYNC_CHANGE_KEYS, SYNC_HISTORY_KEYS, SYNC_JOB_KEYS, SYNC_PULL_KEYS } from '@shared/sync-contract';
 
 const { getDb, viewer } = vi.hoisted(() => ({ getDb: vi.fn(), viewer: vi.fn() }));
@@ -91,4 +92,21 @@ it('sends the extension only the pinned sync keys, whatever columns the jobs tab
   expect(keys(change)).toEqual(SYNC_CHANGE_KEYS.upsert);
   expect(keys(change.job)).toEqual(SYNC_JOB_KEYS);
   expect(keys(change.job.history[0])).toEqual(SYNC_HISTORY_KEYS);
+});
+
+it('gives back every synced value it was sent, through the database', async () => {
+  viewer.mockResolvedValue('owner');
+  const url = 'https://roundtrip.example/jobs/7?team=core';
+  // A distinct value per key, so a field the server drops, swaps or defaults shows up.
+  const job = {
+    id: 'round-trip-job', company: 'Round Trip GmbH', title: 'Platform Engineer', location: 'Hamburg', url,
+    urlKey: urlKey(url), source: 'Greenhouse', status: 'offer',
+    appliedAt: 1_700_000_100_000, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_300_000, notes: 'Ask about the team',
+    history: [{ status: 'applied', at: 1_700_000_100_000 }, { status: 'offer', at: 1_700_000_200_000 }],
+  };
+  expect(Object.keys(job).sort()).toEqual(SYNC_JOB_KEYS);
+  expect((await send(undefined, { kind: 'upsert', job })).status).toBe(200);
+
+  const pulled = syncPull.parse(await (await send()).json());
+  expect(pulled.changes.find((change) => change.kind === 'upsert' && change.job.id === job.id)).toEqual({ kind: 'upsert', job });
 });

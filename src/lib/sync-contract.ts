@@ -1,7 +1,7 @@
 /**
  * The exact keys that cross the extension↔server sync boundary, pinned on purpose.
  *
- * PRODUCT.md ("Capabilities and Constraints" → the sync bullet) says what the owner's browser sends and
+ * PRODUCT.md ("What syncs") says what the owner's browser sends and
  * accepts. Changing a list here changes what leaves the browser, so it needs the owner's decision recorded in
  * PRODUCT.md in the same PR. The pr-guards workflow fails when this file, the sync protocol or the server's
  * sync endpoint change without PRODUCT.md. Never widen a list just to make a test pass: if a key is not here,

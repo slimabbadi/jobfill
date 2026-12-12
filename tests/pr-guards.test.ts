@@ -1,8 +1,12 @@
-import { existsSync, globSync, readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, expect, it } from 'vitest';
 import {
-  closedIssues, closingProblems, GUARD_FILES, GUARD_MESSAGE, guardChangeProblem, migrationProblem, openCriteria,
-  schemaMigrations, SYNC_FILES, SYNC_MESSAGE, syncBoundaryProblem, unmetCriteria,
+  closedIssues, closingProblems, editedMigrationProblem, GUARD_FILES, GUARD_MESSAGE, guardChangeProblem,
+  migrationProblem, openCriteria, schemaMigrations, SYNC_FILES, SYNC_MESSAGE, syncBoundaryProblem, syncSection,
+  unmetCriteria,
 } from '../scripts/pr-guards.mjs';
 
 const issue = `## Goal
@@ -16,24 +20,65 @@ Stop losing replies.
 - not a checkbox
 `;
 
-it('fails when a sync file changes without PRODUCT.md, naming the files, and passes with it', () => {
+const product = (sync: string, other = 'Plain copy.') =>
+  `# Product\n\n## What syncs\n\n${sync}\n\n## Brand Commitments\n\n${other}\n`;
+const before = product('- Sync carries company and title.');
+
+it('fails when a sync file changes and the sync section does not, naming the files, and passes when it does', () => {
+  const after = product('- Sync carries company, title and salary.');
   for (const file of SYNC_FILES) {
-    expect(syncBoundaryProblem(['README.md', file])).toContain(SYNC_MESSAGE);
-    expect(syncBoundaryProblem([file, 'PRODUCT.md'])).toBeUndefined();
+    expect(syncBoundaryProblem(['README.md', file], before, before)).toContain(SYNC_MESSAGE);
+    expect(syncBoundaryProblem([file, 'PRODUCT.md'], before, after)).toBeUndefined();
   }
-  expect(syncBoundaryProblem(['src/lib/sync-protocol.ts', 'tests/sync.test.ts'])).toContain('src/lib/sync-protocol.ts');
-  expect(syncBoundaryProblem(['src/lib/store.ts', 'README.md', ''])).toBeUndefined();
-  expect(syncBoundaryProblem([])).toBeUndefined();
+  expect(syncBoundaryProblem(['src/lib/sync-protocol.ts'], before, before)).toContain('src/lib/sync-protocol.ts');
+  expect(syncBoundaryProblem(['src/lib/store.ts', 'README.md', ''], before, before)).toBeUndefined();
+  expect(syncBoundaryProblem([], before, before)).toBeUndefined();
+});
+
+it.each([
+  ['another section changed', product('- Sync carries company and title.', 'New copy.')],
+  ['the section was only reflowed', product('- Sync carries\n  company and title.')],
+  ['only a comment was added to it', product('- Sync carries company and title. <!-- touched -->')],
+  ['the section was removed', '# Product\n\n## Brand Commitments\n\nPlain copy.\n'],
+  ['the section was renamed', before.replace('## What syncs', '## Sync')],
+])('does not accept a PRODUCT.md change where %s', (_name, after) => {
+  expect(syncBoundaryProblem(['src/lib/sync-client.ts', 'PRODUCT.md'], before, after)).toContain('src/lib/sync-client.ts');
+});
+
+it('reads the sync section of the real PRODUCT.md, subheadings included, and accepts adding the section', () => {
+  expect(syncSection(readFileSync('PRODUCT.md', 'utf8'))).toContain('status history');
+  expect(syncSection(readFileSync('PRODUCT.md', 'utf8'))).not.toContain('Name: Jobfill');
+  expect(syncSection(product('One.\n\n### Deletes\n\nTwo.'))).toBe('One. ### Deletes Two.');
+  expect(syncBoundaryProblem(['src/lib/sync-client.ts'], '# Product\n', before)).toBeUndefined();
 });
 
 it('watches files that exist, so a rename cannot silently disarm the guard', () => {
   for (const file of [...SYNC_FILES, ...GUARD_FILES]) expect(existsSync(file), file).toBe(true);
 });
 
-it('watches every module that uses the protocol’s schemas, so a new sender or receiver cannot skip PRODUCT.md', () => {
+/** Imports and re-exports that bring a value out of the protocol module; `import type` can't send or accept anything. */
+const usesProtocol = (source: string) =>
+  /^(?:import|export)\s+(?!type\b)[^;]*?from\s+['"][^'"]*\/sync-protocol['"]|\bimport\(\s*['"][^'"]*\/sync-protocol['"]/m.test(source);
+
+it.each([
+  "import { syncPull } from './sync-protocol';",
+  "import {\n  syncChange,\n} from '@shared/sync-protocol';",
+  "import * as protocol from '../lib/sync-protocol';",
+  "export { syncCursor } from './sync-protocol';",
+  "export * from './sync-protocol';",
+  "const protocol = await import('./sync-protocol');",
+])('counts this as using the protocol: %s', (source) => {
+  expect(usesProtocol(source)).toBe(true);
+});
+
+it('does not count a type-only import of the protocol', () => {
+  expect(usesProtocol("import type { SyncMutation } from './sync-protocol';\nimport { x } from './y';")).toBe(false);
+});
+
+it('watches every module that imports from the protocol, so a new sender or receiver cannot skip PRODUCT.md', () => {
   const sources = globSync(['src/**/*.{ts,tsx}', 'web/{app,components,lib,mcp,worker}/**/*.{ts,tsx}']);
   expect(sources.length).toBeGreaterThan(50);
-  const users = sources.filter((file) => /\bsync(?:Mutation|Application)\b/.test(readFileSync(file, 'utf8')) && file !== 'src/lib/sync-protocol.ts');
+  const users = sources.filter((file) => usesProtocol(readFileSync(file, 'utf8')));
   expect(users).toContain('src/lib/sync-client.ts');
   expect(users).toContain('web/app/api/sync/route.ts');
   for (const file of users) expect(SYNC_FILES, file).toContain(file);
@@ -99,6 +144,13 @@ const closing: [string, string, number[]][] = [
   ['HTML comment', '<!-- Use Closes #19 only when every criterion is done -->\nRefs #19', []],
   ['nested comment', '<<!-- x -->!-- Closes #5 -->', []],
   ['empty', '', []],
+  // Indented code blocks are code, but an indented list item is not.
+  ['indented code block', 'Example:\n\n    Closes #5\n\nDone.', []],
+  ['indented block over a blank line', '\n    Closes #5\n\n    Fixes #6', []],
+  ['tab-indented block', 'Example:\n\n\tCloses #5', []],
+  ['nested list item', '- work\n\n    Closes #5', [5]],
+  ['indented continuation of a paragraph', 'This\n    Closes #5', [5]],
+  ['text after an indented block', '\n    code\nCloses #5', [5]],
 ];
 
 it.each(closing)('finds what a PR body closes: %s', (_form, body, expected) => {
@@ -165,6 +217,18 @@ it.each([
   ['a table without edge pipes', 'Alpha', 'Alpha | ✅ | a | b', false],
   ['✅ before the criterion in a list', 'Alpha', '✅ Alpha', false],
   ['a ticked box with ❌ after it', 'Alpha', '- [x] Alpha ❌', true],
+  ['a longer criterion in a cell', 'Retry in web', '| Retry in web on 502 | ✅ | a | b |', true],
+  ['a longer criterion on a list line', 'Retry in web', '- [x] Retry in web on 502', true],
+  ['the criterion inside a sentence', 'Retry in web', '✅ Retry in web is not there yet', true],
+  ['the criterion in a cell with other words', 'Retry in web', '| Done: Retry in web | ✅ |', true],
+  ['✅ in the Test column without outer pipes', 'Alpha', 'Alpha | | a | ✅', true],
+  ['❌ in the Test column without outer pipes', 'Alpha', 'Alpha | ✅ | a | ❌ case', false],
+  ['a mark after the criterion', 'Alpha', '- Alpha ✅', false],
+  ['a numbered ticked item', 'Alpha', '1. [x] Alpha', false],
+  ['a pipe inside code on a list line', 'Handle `a|b`', '- [x] Handle `a|b`', false],
+  ['an escaped pipe in a cell', 'Handle `a|b`', '| Handle `a\\|b` | ✅ |', false],
+  ['a fenced table', 'Alpha', '```\n| Alpha | ✅ |\n```', true],
+  ['an indented table', 'Alpha', 'Example:\n\n    | Alpha | ✅ |', true],
 ])('reads the Done column for table rows: %s', (_name, criterion, body, unmet) => {
   expect(unmetCriteria(`- [ ] ${criterion}`, body)).toEqual(unmet ? [criterion] : []);
 });
@@ -223,6 +287,8 @@ it.each([
   'CREATE GLOBAL TEMPORARY TABLE t (id text);',
   'create table if not exists t (id text);',
   '-- note\nALTER TABLE t ADD "s" text;',
+  "ALTER TABLE t ADD \"s\" text DEFAULT '--';",
+  "UPDATE t SET a = 'it''s -- fine'; ALTER TABLE t ADD s text;",
 ])('treats this SQL as adding a table or column: %s', (statement) => {
   expect(sql(statement)).toBe(true);
 });
@@ -235,6 +301,13 @@ it.each([
   'CREATE INDEX "i" ON "t" ("a");',
   'CREATE UNIQUE INDEX "i" ON "t" ("a");',
   '-- CREATE TABLE later\n-- ADD COLUMN later\nDROP INDEX i;',
+  '/* ADD COLUMN later */ DROP INDEX i;',
+  'ALTER TABLE t ADD\n  CONSTRAINT "fk" CHECK (a > 0);',
+  'ALTER TABLE t ADD  CONSTRAINT "u" UNIQUE (a);',
+  'ALTER TABLE t ADD\n\tPRIMARY KEY (id);',
+  "ALTER TABLE \"t\" ALTER COLUMN \"title\" SET DEFAULT 'Add a title';",
+  "INSERT INTO t (a) VALUES ('CREATE TABLE x; ADD y');",
+  'ALTER TABLE t RENAME COLUMN a TO "add more";',
 ])('does not treat this SQL as adding a table or column: %s', (statement) => {
   expect(sql(statement)).toBe(false);
 });
@@ -254,6 +327,9 @@ it.each([
   ['"yes" with a migration this PR does not add', answered(' yes, backfilled in 0001_other.sql')],
   ['"yes" naming no file', answered(' yes, backfilled')],
   ['an answer in the next section', `${question}\n\n## Closing the issue\nno`],
+  ['an answer in a fence', `\`\`\`\n${question} no\n\`\`\``],
+  ['an answer fenced under the question', `${question}\n\`\`\`\nno\n\`\`\``],
+  ['an answer in an indented block', `Example:\n\n    ${question} no`],
 ])('fails a PR that adds a column and gives this answer: %s', (_name, body) => {
   expect(migrationProblem(added, read, body), body).toContain('web/drizzle/0018_new_column.sql');
 });
@@ -274,4 +350,155 @@ it.each([
 it('passes when no migration adds a table or column, whatever the body says', () => {
   expect(migrationProblem(['web/drizzle/0019_index.sql', 'README.md'], read, '')).toBeUndefined();
   expect(migrationProblem([], read, '')).toBeUndefined();
+});
+
+it('fails a PR that edits, removes or renames a migration the base has, and allows new ones', () => {
+  for (const status of ['M', 'D', 'T']) {
+    expect(editedMigrationProblem([[status, 'web/drizzle/0001_init.sql']]), status).toContain('0001_init.sql');
+  }
+  expect(editedMigrationProblem([['A', 'web/drizzle/0017_new.sql'], ['M', 'web/drizzle/meta/_journal.json']])).toBeUndefined();
+});
+
+// The workflow's own commands, run as Actions runs `shell: bash`, so a broken pipe or SHA can't turn into a pass.
+const workflow = readFileSync('.github/workflows/pr-guards.yml', 'utf8');
+
+/** The `run` script of each named step. */
+function runSteps(yaml: string) {
+  const steps = new Map<string, string>();
+  const lines = yaml.split('\n');
+  let name = '';
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? '';
+    name = /^ {6}- name: (.+)$/.exec(line)?.[1] ?? name;
+    const run = /^ {8}run: (.+)$/.exec(line)?.[1];
+    if (!run) continue;
+    const block: string[] = [];
+    while (run === '|' && /^(?: {10}|\s*$)/.test(lines[index + 1] ?? 'end')) block.push((lines[++index] ?? '').slice(10));
+    steps.set(name, run === '|' ? block.join('\n') : run);
+  }
+  return steps;
+}
+
+const steps = runSteps(workflow);
+const step = (name: string) => {
+  const found = [...steps].find(([title]) => title.includes(name));
+  if (!found) throw new Error(`No step named ${name}`);
+  return found[1];
+};
+const scratch = mkdtempSync(join(tmpdir(), 'pr-guards-'));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const bash = (script: string, cwd: string, env: Record<string, string>) =>
+  spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+    cwd, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', RUNNER_TEMP: scratch, ...env },
+  });
+
+/** A repository holding the guard script, whose HEAD applies `changes` (a path mapped to null is removed) to a base. */
+function repository(changes: Record<string, string | null>) {
+  const dir = mkdtempSync(join(scratch, 'repo-'));
+  const git = (...args: string[]) => execFileSync('git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: dir, encoding: 'utf8' }).trim();
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  git('init', '-q');
+  cpSync('scripts/pr-guards.mjs', join(dir, 'scripts/pr-guards.mjs'));
+  write('PRODUCT.md', before);
+  write('src/lib/sync-client.ts', 'export const sent = 1;\n');
+  write('web/drizzle/0001_init.sql', 'CREATE TABLE "a" ("id" text);\n');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  for (const [path, text] of Object.entries(changes)) {
+    if (text === null) rmSync(join(dir, path));
+    else write(path, text);
+  }
+  git('add', '-A');
+  git('commit', '-qm', 'head', '--allow-empty');
+  return { dir, env: { BASE_SHA: base, HEAD_SHA: git('rev-parse', 'HEAD'), PR_BODY: '' } };
+}
+
+const repoSteps = ['sync boundary', 'migration', 'guards change'];
+
+it('runs the guard steps with pipefail', () => {
+  expect(workflow).toMatch(/^defaults:\n {2}run:\n {4}shell: bash$/m);
+});
+
+it.each(repoSteps)('passes the %s step on an empty change and fails it when a commit is unavailable', (name) => {
+  const { dir, env } = repository({});
+  expect(bash(step(name), dir, env).status).toBe(0);
+  const missing = '0123456789012345678901234567890123456789';
+  expect(bash(step(name), dir, { ...env, BASE_SHA: missing }).status).not.toBe(0);
+  if (name !== 'guards change') expect(bash(step(name), dir, { ...env, HEAD_SHA: missing }).status).not.toBe(0);
+});
+
+it.each<[string, string, Record<string, string | null>, number]>([
+  ['a sync change alone', 'sync boundary', { 'src/lib/sync-client.ts': 'export const sent = 2;\n' }, 1],
+  ['a sync change with its section', 'sync boundary',
+    { 'src/lib/sync-client.ts': 'export const sent = 2;\n', 'PRODUCT.md': product('- Sync carries more.') }, 0],
+  ['a renamed sync file', 'sync boundary', { 'src/lib/sync-client.ts': null, 'src/lib/sender.ts': 'export const sent = 1;\n' }, 1],
+  ['an edited migration', 'migration', { 'web/drizzle/0001_init.sql': 'CREATE TABLE "a" ("id" uuid);\n' }, 1],
+  ['a removed migration', 'migration', { 'web/drizzle/0001_init.sql': null }, 1],
+  ['a new index migration', 'migration', { 'web/drizzle/0002_index.sql': 'CREATE INDEX "i" ON "a" ("id");\n' }, 0],
+  ['a new table with no answer', 'migration', { 'web/drizzle/0002_table.sql': 'CREATE TABLE "b" ("id" text);\n' }, 1],
+  ['a removed guard script', 'guards change', { 'scripts/pr-guards.mjs': null }, 1],
+  ['a renamed guard script', 'guards change', { 'scripts/pr-guards.mjs': null, 'scripts/other.mjs': '// moved\n' }, 1],
+])('checks %s against a real repository', (_name, name, changes, status) => {
+  const { dir, env } = repository(changes);
+  const result = bash(step(name), dir, env);
+  expect(result.status, result.stderr).toBe(status);
+});
+
+/** `gh api repos/o/r/issues/N` for a few issues, so the fetch step runs without a network. */
+const fakeGh = `#!/bin/sh
+case "$2" in
+  repos/o/r/issues/19) echo '{"body":"## Criteria\\n- [ ] Alpha"}' ;;
+  repos/o/r/issues/20) echo '{"body":"No boxes"}' ;;
+  repos/o/r/issues/31) echo '{"pull_request":{},"body":"- [ ] Beta"}' ;;
+  repos/o/r/issues/404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *) echo 'gh: Server Error (HTTP 500)' >&2; exit 1 ;;
+esac
+`;
+
+function fetchIssues(body: string) {
+  const dir = mkdtempSync(join(scratch, 'gh-'));
+  writeFileSync(join(dir, 'gh'), fakeGh);
+  chmodSync(join(dir, 'gh'), 0o755);
+  const output = join(dir, 'output');
+  writeFileSync(output, '');
+  const result = bash(step('Fetch the text'), dir,
+    { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: output, PR_BODY: body });
+  return { status: result.status, issues: readFileSync(output, 'utf8').replace(/^issues=/, '').trim() };
+}
+
+it('fetches every referenced issue as data, which the check then reads without a token', () => {
+  const body = 'Closes #19 and https://github.com/o/r/issues/20, see #31, #404 and #19.';
+  const fetched = fetchIssues(body);
+  expect(fetched.status).toBe(0);
+  expect(JSON.parse(fetched.issues)).toEqual({ 19: '## Criteria\n- [ ] Alpha', 20: '', 31: null, 404: null });
+
+  const check = (prBody: string, issues: string) => spawnSync('node', ['scripts/pr-guards.mjs', 'closing-issues'], {
+    encoding: 'utf8', env: { PATH: process.env.PATH ?? '', GITHUB_REPOSITORY: 'o/r', PR_BODY: prBody, ISSUES_JSON: issues },
+  });
+  expect(check(body, fetched.issues).status).toBe(1);
+  expect(check(`${body}\n| Alpha | ✅ |`, fetched.issues).status).toBe(0);
+  // An issue that was not fetched can't be checked, so the check fails.
+  expect(check('Closes #7', fetched.issues).status).toBe(1);
+  expect(check('Closes #19', '').status).toBe(1);
+
+  expect(fetchIssues('No references here').status).toBe(0);
+  expect(fetchIssues('Closes #500').status).not.toBe(0);
+});
+
+it('keeps the issue token in the one job that runs no code from the PR', () => {
+  const jobs = new Map(workflow.split(/^ {2}(?=[\w-]+:$)/m).map((job) => [job.slice(0, job.indexOf(':')), job]));
+  const fetcher = jobs.get('issue-text') ?? '';
+  expect(fetcher).toContain('issues: read');
+  expect(fetcher).not.toMatch(/actions\/checkout|scripts\//);
+  for (const name of ['repo-guards', 'closing-issues']) {
+    expect(jobs.get(name), name).toContain('scripts/');
+    expect(jobs.get(name), name).not.toMatch(/github\.token|GITHUB_TOKEN|GH_TOKEN|issues: |write/);
+  }
 });

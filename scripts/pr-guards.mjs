@@ -1,15 +1,16 @@
-// Pull-request guards that need no judgement call, run by .github/workflows/pr-guards.yml.
-//   git diff --name-only BASE...HEAD | node scripts/pr-guards.mjs sync-boundary
-//   git diff --name-only --diff-filter=A BASE...HEAD -- web/drizzle | PR_BODY=... node scripts/pr-guards.mjs migration-backfill
+// Pull-request guards that need no judgement call, run by .github/workflows/pr-guards.yml. They read a PR's text
+// with heuristics and no check is required to merge: they catch honest mistakes, not someone working around them.
+//   git diff --name-only BASE...HEAD | node scripts/pr-guards.mjs sync-boundary <base PRODUCT.md> <head PRODUCT.md>
+//   git diff --name-status BASE...HEAD -- web/drizzle | PR_BODY=... node scripts/pr-guards.mjs migration-backfill
 //   git diff --name-only BASE...HEAD | PR_BODY=... node scripts/pr-guards.mjs guard-changed
-//   PR_BODY=... GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/pr-guards.mjs closing-issues
+//   PR_BODY=... GITHUB_REPOSITORY=owner/repo ISSUES_JSON='{"5":"issue body","6":null}' node scripts/pr-guards.mjs closing-issues
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /**
  * Files that decide what syncs between the extension and the server: the protocol, the pinned contract, the module
  * that strips and sends, and the server endpoint and its row mapping. tests/pr-guards.test.ts fails when a module
- * that uses the protocol's schemas is missing here.
+ * that imports a value from the protocol module is missing here.
  */
 export const SYNC_FILES = [
   'src/lib/sync-protocol.ts',
@@ -32,12 +33,25 @@ export const GUARD_FILES = [
 export const SYNC_MESSAGE =
   'This changes what syncs between the extension and server; update PRODUCT.md\'s sync section in the same PR.';
 
-/** The message to fail with when a sync file changed and PRODUCT.md did not, else undefined. */
-export function syncBoundaryProblem(changedFiles) {
-  const changed = new Set(changedFiles.map((file) => file.trim()).filter(Boolean));
+const changedSet = (files) => new Set(files.map((file) => file.trim()).filter(Boolean));
+
+/** PRODUCT.md's "## What syncs" section without comments and with whitespace collapsed, so reflowing is no change. */
+export function syncSection(product) {
+  const lines = withoutComments(product ?? '').split('\n');
+  const start = lines.findIndex((line) => /^##[ \t]+What syncs[ \t]*$/.test(line));
+  if (start < 0) return '';
+  const end = lines.findIndex((line, index) => index > start && /^##?[ \t]/.test(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** The message to fail with when a sync file changed and PRODUCT.md's sync section did not, else undefined. */
+export function syncBoundaryProblem(changedFiles, baseProduct, headProduct) {
+  const changed = changedSet(changedFiles);
   const touched = SYNC_FILES.filter((file) => changed.has(file));
-  if (!touched.length || changed.has('PRODUCT.md')) return undefined;
-  return `${SYNC_MESSAGE}\nChanged without PRODUCT.md: ${touched.join(', ')}`;
+  if (!touched.length) return undefined;
+  const section = syncSection(headProduct);
+  if (section && section !== syncSection(baseProduct)) return undefined;
+  return `${SYNC_MESSAGE}\nThe "## What syncs" section did not change, but these did: ${touched.join(', ')}`;
 }
 
 export const GUARD_MESSAGE =
@@ -45,10 +59,10 @@ export const GUARD_MESSAGE =
 
 /** Fails when a guard file changed and the PR body has no "Guard change acknowledged: <reason>" line. */
 export function guardChangeProblem(changedFiles, prBody) {
-  const changed = new Set(changedFiles.map((file) => file.trim()).filter(Boolean));
+  const changed = changedSet(changedFiles);
   const touched = GUARD_FILES.filter((file) => changed.has(file));
   if (!touched.length) return undefined;
-  const reason = /^[ \t]*guard change acknowledged:[ \t]*(\S.*)$/im.exec(withoutComments(prBody ?? ''))?.[1];
+  const reason = /^[ \t]*guard change acknowledged:[ \t]*(\S.*)$/im.exec(withoutBlocks(withoutComments(prBody ?? '')))?.[1];
   if (reason && !/^<.*>$/.test(reason.trim())) return undefined;
   return `${GUARD_MESSAGE}\nGuard files changed: ${touched.join(', ')}`;
 }
@@ -62,10 +76,33 @@ function withoutComments(text) {
   return text;
 }
 
-/** Fenced blocks (an unclosed one runs to the end, as on GitHub) and inline code spans: quoted keywords close nothing. */
-const withoutCode = (text) => text
-  .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^[ \t]*\1[`~]*[ \t]*$|[\s\S]*)/gm, '')
-  .replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, '');
+/** Fenced blocks; an unclosed one runs to the end, as on GitHub. */
+const withoutFences = (text) =>
+  text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^[ \t]*\1[`~]*[ \t]*$|[\s\S]*)/gm, '');
+
+/** Indented code blocks: four spaces or a tab after a blank line, outside a list, where the indent continues an item. */
+function withoutIndentedCode(text) {
+  let inList = false;
+  let inCode = false;
+  let afterBlank = true;
+  return text.split('\n').filter((line) => {
+    if (!line.trim()) {
+      afterBlank = true;
+      return true;
+    }
+    const indented = /^(?: {4}|\t)/.test(line);
+    inCode = indented && !inList && (inCode || afterBlank);
+    afterBlank = false;
+    if (/^ {0,3}(?:[-*+]|\d+[.)])[ \t]/.test(line)) inList = true;
+    else if (!/^[ \t]/.test(line)) inList = false;
+    return !inCode;
+  }).join('\n');
+}
+
+const withoutBlocks = (text) => withoutIndentedCode(withoutFences(text));
+
+/** Code blocks and inline code spans: quoted keywords close nothing. */
+const withoutCode = (text) => withoutBlocks(text).replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, '');
 
 const KEYWORD = /(?<![A-Za-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![A-Za-z0-9])[*_~]*[ \t]*:?[ \t]*[*_~]*[ \t]*/gi;
 const REFERENCE = /^(?:https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)\b|([\w.-]+\/[\w.-]+)#(\d+)\b|#(\d+)\b)/i;
@@ -102,37 +139,44 @@ export function openCriteria(issueBody) {
 
 const squash = (text) => text.toLowerCase().replace(/[`*_~|>\\]/g, '').replace(/\s+/g, ' ').trim();
 
-const tableCells = (line) => line.split('|').slice(line.startsWith('|') ? 1 : 0).map((cell) => cell.trim());
+const CELL_BREAK = /(?<!\\)\|/;
 const marked = (text) => /✅|\[x\]/.test(text) && !/❌|not done/.test(text);
 
-/**
- * Criteria the PR body does not mark done. A table row counts when the cell after the one naming the criterion (the
- * Done column) holds ✅ or [x] and no ❌ or "not done"; any other line when it names the criterion and carries ✅ or [x]
- * outside the criterion's own text. The criterion text must match the issue's, case and markup aside.
- */
+/** Whether this line of the PR body marks the criterion (already squashed) done. */
+function marksDone(raw, criterion) {
+  const line = raw.trim();
+  // A table row, with or without outer pipes: a whole cell is the criterion, and the next one is its Done cell.
+  if (CELL_BREAK.test(line.replace(/(`+)[\s\S]*?\1/g, ''))) {
+    const cells = line.replace(/^\|/, '').split(CELL_BREAK).map(squash);
+    const at = cells.indexOf(criterion);
+    return at >= 0 && marked(cells[at + 1] ?? '');
+  }
+  // Otherwise the line is the criterion alone, with ✅ or [x] before or after it.
+  const item = squash(line.replace(/^(?:[-*+]|\d+[.)])[ \t]+/, ''));
+  const bare = item.replace(/^(?:(?:✅|\[x\])[ \t]*)+|(?:[ \t]*(?:✅|\[x\]))+$/g, '');
+  return bare !== item && bare === criterion;
+}
+
+/** Criteria the PR body does not mark done. The text must be the issue's, case and markup aside. */
 export function unmetCriteria(issueBody, prBody) {
-  const lines = withoutComments(prBody ?? '').split('\n');
-  return openCriteria(issueBody).filter((criterion) => {
-    const wanted = squash(criterion);
-    return !lines.some((raw) => {
-      if (!squash(raw).includes(wanted)) return false;
-      if (!raw.trim().startsWith('|')) return marked(squash(raw).replace(wanted, ''));
-      const cells = tableCells(raw.trim());
-      const at = cells.findIndex((cell) => squash(cell).includes(wanted));
-      return cells[at + 1] !== undefined && marked(cells[at + 1]);
-    });
-  });
+  const lines = withoutBlocks(withoutComments(prBody ?? '')).split('\n');
+  return openCriteria(issueBody).filter((criterion) => !lines.some((line) => marksDone(line, squash(criterion))));
 }
 
 const MIGRATION = /^web\/drizzle\/[^/]+\.sql$/;
 // ADD of a constraint, key or enum value adds no column; any other ADD (with or without COLUMN) does.
-const ADDS_COLUMN = /\bADD\s+(?!(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|EXCLUDE|VALUE)\b)/i;
+// The whitespace sits inside the lookahead so that backtracking can't skip past a line break to get around it.
+const ADDS_COLUMN = /\bADD\b(?!\s+(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|EXCLUDE|VALUE)\b)/i;
 const CREATES_TABLE = /\bCREATE\s+(?:\w+\s+){0,2}TABLE\b/i;
 
-/** Migrations that add a table or column. Comments are not statements. */
+/** SQL with comments, string literals and quoted names blanked, so their words are not read as statements. */
+const statements = (sql) =>
+  sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g, ' _ ');
+
+/** Migrations that add a table or column. */
 export function schemaMigrations(addedFiles, read) {
   return addedFiles.map((file) => file.trim()).filter((file) => MIGRATION.test(file)).filter((file) => {
-    const sql = read(file).replace(/--[^\n]*/g, '');
+    const sql = statements(read(file));
     return CREATES_TABLE.test(sql) || ADDS_COLUMN.test(sql);
   });
 }
@@ -161,22 +205,18 @@ export function migrationProblem(addedFiles, read, prBody) {
   const files = addedFiles.map((file) => file.trim()).filter(Boolean);
   const migrations = schemaMigrations(files, read);
   if (!migrations.length) return undefined;
-  if (answersBackfill(derivedAnswer(withoutComments(prBody ?? '')) ?? '', files)) return undefined;
+  if (answersBackfill(derivedAnswer(withoutBlocks(withoutComments(prBody ?? ''))) ?? '', files)) return undefined;
   return [
     `This PR adds a table or column in ${migrations.join(', ')}. Answer "New column/table derived from existing data?" in the PR body with "no", or "yes, backfilled in <migration file this PR adds>".`,
     'A table or column derived from existing rows needs a backfill in the migration, or every existing row looks new after deploy.',
   ].join('\n');
 }
 
-async function issueBody(api, repository, token, number) {
-  const response = await fetch(`${api}/repos/${repository}/issues/${number}`, {
-    headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  });
-  if (response.status === 404) return undefined;
-  if (!response.ok) throw new Error(`Could not read issue #${number}: HTTP ${response.status}`);
-  const issue = await response.json();
-  // A number can name a pull request; its body holds no acceptance criteria.
-  return issue.pull_request ? undefined : issue.body ?? '';
+/** Fails for a migration the base already has that was edited, removed or renamed: databases have run it. */
+export function editedMigrationProblem(changes) {
+  const edited = changes.filter(([status, file]) => status !== 'A' && MIGRATION.test(file)).map(([, file]) => file);
+  if (!edited.length) return undefined;
+  return `Migrations already on the base branch are immutable, add a new one instead: ${edited.join(', ')}`;
 }
 
 /** Problems for every closed issue that still has a criterion the PR does not mark done. */
@@ -188,7 +228,7 @@ export async function closingProblems(prBody, read, repository = '') {
     const unmet = unmetCriteria(body, prBody);
     if (!unmet.length) continue;
     problems.push([
-      `The PR closes #${number} but does not mark these acceptance criteria done. Copy each criterion's text verbatim from the issue into its own table row (✅ in the Done column) or line (✅ or [x]):`,
+      `The PR closes #${number} but does not mark these acceptance criteria done. Copy each criterion's text verbatim from the issue into a table cell of its own, with ✅ in the Done cell after it, or onto a line of its own with ✅ or [x]:`,
       ...unmet.map((criterion) => `  - ${criterion}`),
       `Mark each done with where and which test, or use "Refs #${number}" instead of "Closes #${number}".`,
     ].join('\n'));
@@ -202,40 +242,52 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function main(command) {
+function report(title, ...problems) {
+  const found = problems.filter(Boolean);
+  for (const problem of found) console.error(`::error title=${title}::${problem.split('\n')[0]}\n${problem}`);
+  return found.length ? 1 : 0;
+}
+
+async function main(command, args) {
+  const { PR_BODY = '', GITHUB_REPOSITORY, ISSUES_JSON } = process.env;
   if (command === 'sync-boundary') {
-    const problem = syncBoundaryProblem((await readStdin()).split('\n'));
-    if (problem) console.error(`::error title=Sync boundary::${problem.split('\n')[0]}\n${problem}`);
-    else console.log('No sync-boundary change, or PRODUCT.md changed with it.');
-    return problem ? 1 : 0;
+    const [base, head] = args.map((file) => readFileSync(file, 'utf8'));
+    if (head === undefined) throw new Error('Usage: pr-guards.mjs sync-boundary <base PRODUCT.md> <head PRODUCT.md>');
+    const failed = report('Sync boundary', syncBoundaryProblem((await readStdin()).split('\n'), base, head));
+    if (!failed) console.log('No sync-boundary change, or the sync section of PRODUCT.md changed with it.');
+    return failed;
   }
   if (command === 'guard-changed') {
-    const problem = guardChangeProblem((await readStdin()).split('\n'), process.env.PR_BODY ?? '');
-    if (problem) console.error(`::error title=Guard changed::${problem.split('\n')[0]}\n${problem}`);
-    else console.log('No guard file changed, or the PR acknowledges the change.');
-    return problem ? 1 : 0;
+    const failed = report('Guard changed', guardChangeProblem((await readStdin()).split('\n'), PR_BODY));
+    if (!failed) console.log('No guard file changed, or the PR acknowledges the change.');
+    return failed;
   }
   if (command === 'migration-backfill') {
-    const problem = migrationProblem((await readStdin()).split('\n'), (file) => readFileSync(file, 'utf8'), process.env.PR_BODY ?? '');
-    if (problem) console.error(`::error title=Migration backfill::${problem.split('\n')[0]}\n${problem}`);
-    else console.log('No new table or column in a migration, or the PR answers the backfill question.');
-    return problem ? 1 : 0;
+    const changes = (await readStdin()).split('\n').filter(Boolean).map((line) => line.split('\t'));
+    const added = changes.filter(([status]) => status === 'A').map(([, file]) => file);
+    const failed = report('Migration backfill', editedMigrationProblem(changes),
+      migrationProblem(added, (file) => readFileSync(file, 'utf8'), PR_BODY));
+    if (!failed) console.log('No edited migration, and no new table or column without a backfill answer.');
+    return failed;
   }
   if (command === 'closing-issues') {
-    const { PR_BODY, GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_API_URL = 'https://api.github.com' } = process.env;
-    if (!GITHUB_REPOSITORY) throw new Error('GITHUB_REPOSITORY is not set.');
-    const problems = await closingProblems(PR_BODY ?? '', (number) =>
-      issueBody(GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN, number), GITHUB_REPOSITORY);
-    for (const problem of problems) console.error(`::error title=Closing keyword::${problem.split('\n')[0]}\n${problem}`);
-    if (!problems.length) console.log(`Closed issues: ${closedIssues(PR_BODY, GITHUB_REPOSITORY).map((number) => `#${number}`).join(', ') || 'none'}. No unmet criteria.`);
-    return problems.length ? 1 : 0;
+    if (!GITHUB_REPOSITORY || !ISSUES_JSON) throw new Error('GITHUB_REPOSITORY and ISSUES_JSON must be set.');
+    const issues = JSON.parse(ISSUES_JSON);
+    const problems = await closingProblems(PR_BODY, async (number) => {
+      // Fail closed: an issue the workflow did not fetch can't be checked.
+      if (!Object.hasOwn(issues, number)) throw new Error(`The text of issue #${number} was not fetched.`);
+      return issues[number] ?? undefined;
+    }, GITHUB_REPOSITORY);
+    const failed = report('Closing keyword', ...problems);
+    if (!failed) console.log(`Closed issues: ${closedIssues(PR_BODY, GITHUB_REPOSITORY).map((number) => `#${number}`).join(', ') || 'none'}. No unmet criteria.`);
+    return failed;
   }
   console.error('Usage: pr-guards.mjs sync-boundary | closing-issues | migration-backfill | guard-changed');
   return 2;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  main(process.argv[2]).then((code) => { process.exitCode = code; }, (error) => {
+  main(process.argv[2], process.argv.slice(3)).then((code) => { process.exitCode = code; }, (error) => {
     console.error(error);
     process.exitCode = 1;
   });

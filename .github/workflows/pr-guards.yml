@@ -9,6 +9,11 @@ on:
 
 permissions: {}
 
+# `bash` runs with pipefail, so a failing git command fails the step instead of handing the guard an empty list.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: pr-guards-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -31,28 +36,69 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Fail when the sync boundary changes without PRODUCT.md
-        run: git diff --name-only "$BASE_SHA...$HEAD_SHA" | node scripts/pr-guards.mjs sync-boundary
-      - name: Fail when a new table or column has no backfill answer
+        run: |
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          git show "$base:PRODUCT.md" > "$RUNNER_TEMP/base-product.md"
+          git show "$HEAD_SHA:PRODUCT.md" > "$RUNNER_TEMP/head-product.md"
+          git diff --name-only --no-renames "$base" "$HEAD_SHA" \
+            | node scripts/pr-guards.mjs sync-boundary "$RUNNER_TEMP/base-product.md" "$RUNNER_TEMP/head-product.md"
+      - name: Fail when a migration is edited, or adds a table or column with no backfill answer
         if: ${{ !cancelled() }}
-        run: git diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" -- web/drizzle | node scripts/pr-guards.mjs migration-backfill
+        run: git diff --name-status --no-renames "$BASE_SHA...$HEAD_SHA" -- web/drizzle | node scripts/pr-guards.mjs migration-backfill
       # A PR runs its own copy of the guards, so this step runs the base branch's copy to see whether they changed.
       - name: Fail when the guards change without a stated reason
         if: ${{ !cancelled() }}
         run: |
+          # A commit that can't be read must fail here, not pass as "the base has no guards".
+          git cat-file -e "$BASE_SHA^{commit}"
           if ! git cat-file -e "$BASE_SHA:scripts/pr-guards.mjs" 2>/dev/null; then
             echo "The base branch has no PR guards yet, so there is nothing to protect."
             exit 0
           fi
           git show "$BASE_SHA:scripts/pr-guards.mjs" > "$RUNNER_TEMP/base-pr-guards.mjs"
-          git diff --name-only "$BASE_SHA...$HEAD_SHA" | node "$RUNNER_TEMP/base-pr-guards.mjs" guard-changed
+          git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" | node "$RUNNER_TEMP/base-pr-guards.mjs" guard-changed
 
-  closing-issues:
-    name: Closing keywords match the criteria
+  # The token stays in this job, which checks nothing out and runs no code from the PR. The next job gets the
+  # issue text as data.
+  issue-text:
+    name: Read the issues the description names
     if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
       issues: read
+      # A number in the description can name a pull request.
+      pull-requests: read
+    outputs:
+      issues: ${{ steps.read.outputs.issues }}
+    steps:
+      - name: Fetch the text of each referenced issue
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          issues='{}'
+          # Every #N and /issues/N, more than the check needs, so this step needs no parser.
+          for number in $(grep -oiE '(#|/issues/)[0-9]+' <<<"$PR_BODY" | grep -oE '[1-9][0-9]*$' | sort -un); do
+            if gh api "repos/$GITHUB_REPOSITORY/issues/$number" > "$RUNNER_TEMP/issue.json" 2> "$RUNNER_TEMP/error"; then
+              # Only unticked boxes matter; keeping other bodies out keeps the value small.
+              issues=$(jq -c --arg n "$number" --slurpfile issue "$RUNNER_TEMP/issue.json" \
+                '.[$n] = ($issue[0] | if .pull_request then null elif (.body // "" | contains("[ ]")) then .body else "" end)' <<<"$issues")
+            elif grep -qE 'HTTP (404|410)' "$RUNNER_TEMP/error"; then
+              issues=$(jq -c --arg n "$number" '.[$n] = null' <<<"$issues")
+            else
+              cat "$RUNNER_TEMP/error" >&2
+              exit 1
+            fi
+          done
+          echo "issues=$issues" >> "$GITHUB_OUTPUT"
+
+  closing-issues:
+    name: Closing keywords match the criteria
+    needs: issue-text
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,5 +107,5 @@ jobs:
       - name: Fail when Closes or Fixes covers a criterion not marked done
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          GITHUB_TOKEN: ${{ github.token }}
+          ISSUES_JSON: ${{ needs.issue-text.outputs.issues }}
         run: node scripts/pr-guards.mjs closing-issues
