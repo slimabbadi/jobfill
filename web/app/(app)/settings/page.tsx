@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { CreateDeviceToken } from '@/components/create-device-token';
+import { FollowUpTemplatesForm } from '@/components/follow-up-templates';
 import { ImportBackup } from '@/components/import-backup';
 import { chooseJudgeAction, disconnectGmailAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
@@ -9,6 +10,7 @@ import { listDeviceTokens } from '@/lib/device-tokens';
 import { getAccount } from '@/lib/gmail-account';
 import { waitingCount } from '@/lib/gmail-sync';
 import { availableJudges, chosenJudge } from '@/lib/judge';
+import { readFollowUpTemplates } from '@/lib/template-store';
 
 export const metadata: Metadata = { title: 'Settings' };
 
@@ -21,11 +23,12 @@ const RETURNED: Record<string, string> = {
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ gmail?: string }> }) {
   await requireOwner();
-  const [account, waiting, chosen, devices, { gmail }] = await Promise.all([
+  const [account, waiting, chosen, devices, templates, { gmail }] = await Promise.all([
     getAccount(db),
     waitingCount(db),
     chosenJudge(db),
     listDeviceTokens(db),
+    readFollowUpTemplates(db),
     searchParams,
   ]);
   const judges = availableJudges().map(({ name, label }) => ({ name, label }));
@@ -150,6 +153,9 @@ export default async function Settings({ searchParams }: { searchParams: Promise
               <button type="submit" className="btn">Save</button>
             </div>
           </form>
+        </section>
+        <section className="setting" aria-labelledby="templates-h">
+          <FollowUpTemplatesForm initial={templates} />
         </section>
         <section className="setting" aria-labelledby="account-h">
           <div className="setting-body">

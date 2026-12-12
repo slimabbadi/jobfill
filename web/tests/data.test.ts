@@ -16,6 +16,7 @@ import { dayMoment, dayOf } from '@/lib/dates';
 import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
 import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
 import { readJobReference, saveJobReference } from '@/lib/references';
+import { addPrepNote, deletePrepNote, listPrepNotes, prepNoteInput, updatePrepNote } from '@/lib/prep';
 import { parseJobReference } from '@/lib/job-reference';
 import type { JobReference } from '@/lib/job-reference';
 import { exportJobs, exportJson } from '@/lib/export';
@@ -53,7 +54,7 @@ describe('jobs', () => {
     });
     expect(cards.find((job) => job.id === otherId)).toMatchObject({ text: [], hasReplies: false, disputed: false });
     expect(queries).toHaveLength(1);
-    expect(queries[0]).not.toMatch(/"(excerpt|revision|url_key)"/);
+    expect(queries[0]).not.toMatch(/"(excerpt|revision|url_key|posting_text)"/);
   });
 
   it('does not add the same posting twice', async () => {
@@ -315,6 +316,58 @@ describe('jobs', () => {
     expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await exportJobs(db)).toEqual(exported);
   });
+
+  it('keeps every round of interview preparation instead of overwriting the last one', async () => {
+    const id = await add('Acme');
+
+    expect(await addPrepNote(db, id, { notes: 'First round: reread the posting', questions: 'Ask about on-call' })).toBe(true);
+    expect(await addPrepNote(db, id, { notes: 'Second round: salary', questions: '' })).toBe(true);
+    let notes = await listPrepNotes(db, id);
+    expect(notes.map((note) => note.notes).sort()).toEqual(['First round: reread the posting', 'Second round: salary']);
+
+    const first = notes.find((note) => note.notes.startsWith('First'))!;
+    expect(await updatePrepNote(db, id, first.id, { notes: 'First round, corrected', questions: 'Ask about on-call' })).toBe(true);
+    notes = await listPrepNotes(db, id);
+    expect(notes).toHaveLength(2);
+    expect(notes.find((note) => note.id === first.id)?.notes).toBe('First round, corrected');
+
+    expect(await deletePrepNote(db, id, first.id)).toBe(true);
+    expect((await listPrepNotes(db, id)).map((note) => note.notes)).toEqual(['Second round: salary']);
+  });
+
+  it('lists one job’s prep notes newest first with one narrow query', async () => {
+    const id = await add('Acme');
+    const other = await add('Other');
+    const at = (day: string) => new Date(`${day}T09:00:00Z`);
+    await db.insert(schema.jobPrepNotes).values([
+      { jobId: id, notes: 'Oldest', questions: '', createdAt: at('2026-12-01'), updatedAt: at('2026-12-01') },
+      { jobId: id, notes: 'Newest', questions: 'One question', createdAt: at('2026-12-03'), updatedAt: at('2026-12-03') },
+      { jobId: other, notes: 'Another job', questions: '', createdAt: at('2026-12-02'), updatedAt: at('2026-12-02') },
+    ]);
+    queries.length = 0;
+
+    const notes = await listPrepNotes(db, id);
+    expect(notes.map((note) => note.notes)).toEqual(['Newest', 'Oldest']);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/^select "id", "notes", "questions", "created_at", "updated_at" from "job_prep_notes"/);
+    expect(queries[0]).not.toMatch(/from "jobs"/);
+  });
+
+  it('refuses an empty prep note and keeps typed text as it is', () => {
+    expect(prepNoteInput.safeParse({ notes: '  \n', questions: '' }).success).toBe(false);
+    expect(prepNoteInput.parse({ notes: 'Ask about on-call\r\nand the team', questions: '' })).toEqual({
+      notes: 'Ask about on-call\nand the team',
+      questions: '',
+    });
+    expect(prepNoteInput.safeParse({ notes: '', questions: 'Where is the team?' }).success).toBe(true);
+  });
+
+  it('drops a deleted job’s prep notes with it', async () => {    const id = await add('Acme');
+    await addPrepNote(db, id, { notes: 'Remember this', questions: '' });
+    // The note belongs to its job in the database, so a removed job row takes it with it.
+    await db.delete(schema.jobs).where(eq(schema.jobs.id, id));
+    expect(await db.select().from(schema.jobPrepNotes)).toEqual([]);
+  });
 });
 
 describe('job sync', () => {
@@ -501,6 +554,27 @@ describe('job sync', () => {
     const { job, events } = (await getJob(db, id))!;
     expect(job.appliedAt).toEqual(appliedDay);
     expect(events).toEqual([expect.objectContaining({ status: 'applied', at: appliedDay })]);
+  });
+
+  it('carries the posting text the owner pasted, and a device that has none cannot clear it', async () => {
+    const text = 'Senior Engineer\n\nWe build things. Ask about on-call.';
+    await upsert({ ...posting, id: 'with-posting', postingText: text });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe(text);
+    expect(await pullChanges(db, 0)).toMatchObject({
+      changes: [expect.objectContaining({ kind: 'upsert', job: expect.objectContaining({ id: 'with-posting', postingText: text }) })],
+    });
+
+    // An older device sends no posting text: the saved one stays.
+    await upsert({ ...posting, id: 'with-posting', notes: 'Later note', updatedAt: Date.now() + 60_000 });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe(text);
+
+    // A repaste is normalized: Windows line endings become plain ones and NUL is dropped.
+    await upsert({ ...posting, id: 'with-posting', postingText: 'one\r\ntwo\u0000', updatedAt: Date.now() + 120_000 });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe('one\ntwo');
+
+    // An explicit empty value is the owner clearing it, which does clear.
+    await upsert({ ...posting, id: 'with-posting', postingText: '', updatedAt: Date.now() + 180_000 });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe('');
   });
 });
 

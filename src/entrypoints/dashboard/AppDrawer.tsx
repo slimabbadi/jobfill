@@ -14,6 +14,7 @@ interface Draft {
   status: Status;
   appliedDate: string;
   notes: string;
+  postingText: string;
   source: string;
 }
 
@@ -35,6 +36,7 @@ function draftOf(app: Application | null): Draft {
     status: app?.status ?? 'applied',
     appliedDate: toDateInput(app?.appliedAt ?? (app ? undefined : Date.now())),
     notes: app?.notes ?? '',
+    postingText: app?.postingText ?? '',
     source: app?.source ?? '',
   };
 }
@@ -135,6 +137,8 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
       location: draft.location.trim(),
       status: draft.status,
       notes: draft.notes,
+      // Kept as pasted; an emptied field clears the saved text on the server too.
+      postingText: draft.postingText.trim() ? draft.postingText : '',
       source: draft.source,
       // Not sent yet means no applied date, or it would count toward this week's tally.
       appliedAt: draft.status === 'saved' || draft.status === 'filled' ? undefined : appliedAt,
@@ -250,6 +254,17 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
               onChange={(e) => set('notes', e.target.value)}
               placeholder="Recruiter name, salary range, follow-up dates"
             />
+          </label>
+          <label className="field">
+            <span>Posting text</span>
+            <textarea
+              rows={6}
+              value={draft.postingText}
+              maxLength={20_000}
+              onChange={(e) => set('postingText', e.target.value)}
+              placeholder="Paste the posting here to read it again on your server"
+            />
+            <small>Pasted by you. Jobfill never reads it from the page.</small>
           </label>
 
           {formMessage && (

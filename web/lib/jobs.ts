@@ -76,7 +76,7 @@ export function jobCard(row: Awaited<ReturnType<typeof listJobCards>>[number]) {
 export async function getJob(db: Db, id: string) {
   const [job] = await db.select({
     id: jobs.id, company: jobs.company, title: jobs.title, location: jobs.location, url: jobs.url,
-    notes: jobs.notes, status: jobs.status, createdAt: jobs.createdAt, appliedAt: jobs.appliedAt,
+    notes: jobs.notes, postingText: jobs.postingText, status: jobs.status, createdAt: jobs.createdAt, appliedAt: jobs.appliedAt,
   }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
   if (!job) return undefined;
   const [events, mail] = await Promise.all([
@@ -420,6 +420,8 @@ export const backupJobs = z.array(
     createdAt: time,
     updatedAt: time,
     notes: z.string().default(''),
+    // Pasted in the extension; absent from older backups, which simply have none.
+    postingText: z.string().max(20_000).default(''),
     history: z.array(z.object({ status: z.enum(STATUSES), at: time })).default([]),
     // Version 2 files also carry each job's posting text, contacts and schedule.
     reference: jobReferenceSchema.optional(),

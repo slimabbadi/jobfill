@@ -11,6 +11,15 @@ import type { BlockedEvents } from './jobs';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
+/**
+ * The posting text is what the owner pasted, so it is kept as written except for the characters a
+ * form could not show: Windows line endings become plain ones, and control characters are dropped
+ * because Postgres cannot store NUL and the rest would hide text.
+ */
+function sanitizePostingText(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
 function toChange(job: Job, events: Event[]): SyncChange {
   if (job.deletedAt) return { kind: 'delete', id: job.id };
   const { appliedAt, createdAt, updatedAt, deletedAt, revision, ...fields } = job;
@@ -88,6 +97,11 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
     source: incoming.source,
     status: incoming.status,
     notes: incoming.notes,
+    // The owner's pasted posting text travels with the job. An older device that does not send one
+    // leaves what the server has rather than clearing it; an empty value is the owner clearing it.
+    postingText: incoming.postingText === undefined
+      ? (previous?.postingText ?? '')
+      : sanitizePostingText(incoming.postingText),
     appliedAt: incoming.appliedAt === undefined ? null : new Date(incoming.appliedAt),
     updatedAt: new Date(incoming.updatedAt),
     deletedAt: null,

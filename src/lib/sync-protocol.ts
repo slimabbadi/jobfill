@@ -19,6 +19,8 @@ export const syncApplication = z.object({
   createdAt: time,
   updatedAt: time,
   notes: z.string().check(z.maxLength(20_000)),
+  // Pasted by the owner, never scraped. Older devices simply have none.
+  postingText: z.optional(z.string().check(z.maxLength(20_000))),
   history: z.array(z.object({ status, at: time })),
 });
 

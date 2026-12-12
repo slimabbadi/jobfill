@@ -42,6 +42,12 @@ export interface JobReferencePanelProps {
   /** What is saved now, or null when the job has neither posting text nor contacts. */
   initialValue: JobReference | null;
   /**
+   * The posting text the owner pasted with this job in the extension, as sync delivered it. The
+   * shortcut copies it into the description on request; it never overwrites without the owner
+   * choosing Replace or Merge.
+   */
+  syncedPostingText?: string;
+  /**
    * The server action that persists the value. It receives this job's id and the complete value,
    * so description and contacts can be changed independently or cleared.
    */
@@ -56,7 +62,7 @@ export interface JobReferencePanelProps {
  * The page owns mounting: render one panel per job, and key it by job id if the same mounted route
  * can switch to another job.
  */
-export function JobReferencePanel({ jobId, initialValue, save }: JobReferencePanelProps) {
+export function JobReferencePanel({ jobId, initialValue, syncedPostingText = '', save }: JobReferencePanelProps) {
   const [saved, setSaved] = useState<JobReference>(initialValue ?? EMPTY_JOB_REFERENCE);
   const [draft, setDraft] = useState<Draft>(() => draftOf(initialValue));
   const [editing, setEditing] = useState(false);
@@ -244,6 +250,13 @@ export function JobReferencePanel({ jobId, initialValue, save }: JobReferencePan
             {descriptionError && <p className="problem" id={`${descriptionId}-error`}>{descriptionError}</p>}
           </div>
 
+          <PostingShortcut
+            text={syncedPostingText}
+            current={draft.description}
+            disabled={busy}
+            apply={(description) => setDraft((value) => ({ ...value, description }))}
+          />
+
           <div className={styles.contacts}>
             <div className={styles.contactsHead}>
               <h3 className={styles.fieldLabel} id={`${base}-contacts`}>
@@ -324,6 +337,63 @@ export function JobReferencePanel({ jobId, initialValue, save }: JobReferencePan
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * The posting text the owner saved with this job in the extension. Nothing moves until the owner
+ * chooses Replace or Merge, and a job with nothing saved says where to paste it rather than doing
+ * nothing.
+ */
+function PostingShortcut({ text, current, disabled, apply }: {
+  text: string;
+  current: string;
+  disabled: boolean;
+  apply: (description: string) => void;
+}) {
+  const [view, setView] = useState<'closed' | 'preview' | 'missing'>('closed');
+  const saved = text.trim();
+  const previewId = `${useId()}-preview`;
+  const merged = current.trim() ? `${current.trimEnd()}\n\n${saved}` : saved;
+
+  if (view === 'missing') {
+    return (
+      <div className={styles.shortcut} role="status">
+        <p>No posting text is saved with this job in Jobfill.</p>
+        <p className="hint">
+          In the extension, open Applications, open this job, paste the posting into Posting text and save. It shows up
+          here after the next sync. For now, paste it straight into the box above.
+        </p>
+        <button type="button" className="btn quiet" onClick={() => setView('closed')}>Close</button>
+      </div>
+    );
+  }
+
+  if (view === 'preview') {
+    return (
+      <div className={styles.shortcut}>
+        <div className={styles.meta}>
+          <h3 className={styles.fieldLabel}>Posting text saved in Jobfill</h3>
+          <p className={styles.counter}>{count(saved.length)} characters</p>
+        </div>
+        <p className={styles.preview} id={previewId}>{saved}</p>
+        <div className={styles.shortcutActions}>
+          <button type="button" className="btn" disabled={disabled} onClick={() => { apply(merged); setView('closed'); }}>Merge</button>
+          <button type="button" className="btn" disabled={disabled} onClick={() => { apply(saved); setView('closed'); }}>Replace</button>
+          <button type="button" className="btn quiet" onClick={() => setView('closed')}>Cancel</button>
+          <p className="hint">Merge adds it below what you have now. Save details to keep it.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.shortcutRow}>
+      <button type="button" className="btn" disabled={disabled} onClick={() => setView(saved ? 'preview' : 'missing')}>
+        Use posting text from Jobfill
+      </button>
+      <p className="hint">Pulls the text you pasted with this job in the extension, after you choose how to use it.</p>
+    </div>
   );
 }
 

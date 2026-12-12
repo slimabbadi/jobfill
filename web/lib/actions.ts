@@ -18,6 +18,9 @@ import { availableJudges, chooseJudge, currentJudge } from './judge';
 import { CHANNEL, notify } from './live';
 import { parseJobReference, type JobReferenceSaveResult } from './job-reference';
 import { saveJobReference } from './references';
+import { addPrepNote, deletePrepNote, readPrepNote, updatePrepNote } from './prep';
+import { storeFollowUpTemplates } from './template-store';
+import type { TemplatesSaveResult } from './templates';
 import * as store from './jobs';
 
 // Actions are public endpoints: check who is calling, and what they sent, in each one.
@@ -150,6 +153,45 @@ export async function saveJobReferenceAction(jobId: string, value: unknown): Pro
   if (!saved) return { ok: false, message: 'This job is no longer on your list, so the details weren’t saved.' };
   refresh();
   return { ok: true, value: parsed.value };
+}
+
+/** Adds one round of interview preparation. Earlier rounds stay as they were. */
+export async function addPrepNoteAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readPrepNote(form);
+  if ('message' in input) return { message: input.message };
+  const added = await addPrepNote(db, id.parse(jobId), input.data);
+  if (!added) return { message: 'This job is no longer on your list, so nothing was saved.' };
+  refresh();
+  return { message: 'Saved.' };
+}
+
+/** Rewrites one prep entry the owner already saved. */
+export async function savePrepNoteAction(jobId: string, noteId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readPrepNote(form);
+  if ('message' in input) return { message: input.message };
+  const saved = await updatePrepNote(db, id.parse(jobId), z.uuid().parse(noteId), input.data);
+  if (!saved) return { message: 'That prep note is no longer on this job.' };
+  refresh();
+  return { message: 'Updated.' };
+}
+
+export async function deletePrepNoteAction(jobId: string, noteId: string): Promise<void> {
+  await requireOwner();
+  await deletePrepNote(db, id.parse(jobId), z.uuid().parse(noteId));
+  refresh();
+}
+
+/** Saves both language variants of the follow-up templates from Settings. */
+export async function saveTemplatesAction(_: TemplatesSaveResult | null, form: FormData): Promise<TemplatesSaveResult> {
+  await requireOwner();
+  const result = await storeFollowUpTemplates(db, {
+    de: { subject: String(form.get('de.subject') ?? ''), body: String(form.get('de.body') ?? '') },
+    en: { subject: String(form.get('en.subject') ?? ''), body: String(form.get('en.body') ?? '') },
+  });
+  if (result.ok) refresh();
+  return result;
 }
 
 export async function acceptEmailAction(emailId: string, jobId: string, next: Status | null): Promise<void> {

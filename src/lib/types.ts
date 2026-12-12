@@ -45,6 +45,11 @@ export interface Application {
   createdAt: number;
   updatedAt: number;
   notes: string;
+  /**
+   * The posting's text, pasted by the owner. Nothing reads it off the page, and it syncs with the
+   * job so the web app can offer it back without opening the posting again.
+   */
+  postingText?: string;
   history: { status: Status; at: number }[];
 }
 

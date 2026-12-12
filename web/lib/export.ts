@@ -46,6 +46,7 @@ export function exportJobs(db: Db): Promise<ExportedApplication[]> {
       source: jobs.source,
       status: jobs.status,
       notes: jobs.notes,
+      postingText: jobs.postingText,
       appliedAt: jobs.appliedAt,
       createdAt: jobs.createdAt,
       updatedAt: jobs.updatedAt,
