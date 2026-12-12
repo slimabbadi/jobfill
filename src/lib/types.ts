@@ -56,6 +56,12 @@ export interface Settings {
   learnAnswers: boolean;
   autoBackup: boolean;
   lastBackupAt?: number;
+  /** Show today's goal once per local day in the popup */
+  dailyGoalPrompt: boolean;
+  /** Start of the local day the goal was last shown, so it appears at most once a day */
+  lastGoalSeen?: number;
+  /** Offer to report a form Jobfill can't fill. Off by default: reporting is opt-in. */
+  reportUnsupportedForms: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -65,6 +71,8 @@ export const DEFAULT_SETTINGS: Settings = {
   overwriteFilled: false,
   learnAnswers: true,
   autoBackup: true,
+  dailyGoalPrompt: true,
+  reportUnsupportedForms: false,
 };
 
 export interface JobInfo {

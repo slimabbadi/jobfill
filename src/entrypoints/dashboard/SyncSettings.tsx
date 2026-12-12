@@ -46,6 +46,36 @@ export function SyncSettings() {
     }
   }
 
+  /** One manual run through the same backoff state as automatic sync; refused while one is in flight. */
+  async function syncNow() {
+    setMessage('');
+    setFailed(false);
+    setBusy(true);
+    try {
+      const result = await browser.runtime.sendMessage({ type: 'sync-now' });
+      if (result?.busy) {
+        setMessage('A sync is already running. It will finish on its own.');
+      } else if (result?.disabled) {
+        setMessage('Sync is off.');
+      } else if (result?.waiting) {
+        const time = result.retryAt
+          ? new Date(result.retryAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+          : '';
+        setMessage(time ? `Backoff is still counting down. Next try at ${time}.` : 'Backoff is still counting down. Try again shortly.');
+      } else if (result?.ok) {
+        setMessage('Synced.');
+      } else {
+        setFailed(true);
+        setMessage(result?.error ?? 'Sync couldn’t finish. Try again.');
+      }
+    } catch {
+      setFailed(true);
+      setMessage('Sync couldn’t finish. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="setting sync-settings" aria-labelledby="sync-h">
       <form onSubmit={(event) => {
@@ -77,6 +107,7 @@ export function SyncSettings() {
         </div>
         <div className="setting-foot">
           {status?.enabled && <button className="btn quiet" type="button" disabled={busy} onClick={() => void act('sync-pause')}>Turn off sync</button>}
+          {status?.enabled && <button className="btn" type="button" disabled={busy} onClick={() => void syncNow()}>Sync now</button>}
           <button className="btn" type="button" disabled={busy || !url} onClick={() => void act('sync-test')}>Test connection</button>
           <button className="btn primary" type="submit" disabled={busy || !status}>{status?.enabled ? 'Update sync' : 'Turn on sync'}</button>
         </div>

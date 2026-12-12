@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SavedAnswer } from '@/lib/types';
+import { ANSWER_STARTERS, startersFor } from '@/lib/answer-starters';
 import { editAnswer, id } from '@/lib/store';
 import { shortDate } from '@/lib/dates';
 import { filterItems, sortItems } from '@/lib/list-view';
@@ -98,6 +99,16 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
 function AnswerEditor({ onSave, onCancel }: { onSave: (q: string, a: string) => void; onCancel: () => void }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+  const [starterId, setStarterId] = useState('');
+
+  function chooseStarter(next: string) {
+    setStarterId(next);
+    const starter = ANSWER_STARTERS.find((entry) => entry.id === next);
+    if (!starter) return;
+    setQuestion(starter.question);
+    setAnswer(starter.answer);
+  }
+
   return (
     <form
       className="answer adding"
@@ -106,6 +117,23 @@ function AnswerEditor({ onSave, onCancel }: { onSave: (q: string, a: string) => 
         if (question.trim() && answer.trim()) onSave(question.trim(), answer.trim());
       }}
     >
+      <label className="field">
+        <span>Start from a template (optional)</span>
+        <select value={starterId} onChange={(e) => chooseStarter(e.target.value)}>
+          <option value="">Choose German or English</option>
+          <optgroup label="English">
+            {startersFor('en').map((starter) => (
+              <option key={starter.id} value={starter.id}>{starter.question}</option>
+            ))}
+          </optgroup>
+          <optgroup label="German">
+            {startersFor('de').map((starter) => (
+              <option key={starter.id} value={starter.id}>{starter.question}</option>
+            ))}
+          </optgroup>
+        </select>
+        <small>Templates are suggestions. Change the wording before you save.</small>
+      </label>
       <label className="field">
         <span>Question, as forms word it</span>
         <input type="text" autoFocus value={question} onChange={(e) => setQuestion(e.target.value)} />

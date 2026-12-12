@@ -862,3 +862,51 @@ test('an ambiguous upload stays empty until Attach, and Skip leaves it empty wit
   expect(await submitted()).toBe(false);
   expect(page.url()).toBe(url);
 });
+
+test('the dashboard switches sections with Alt+Shift+Digit and keeps focus visible', async ({ context, extensionId }) => {
+  const dashboard = await context.newPage();
+  await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html#applications`);
+  await expect(dashboard.getByRole('heading', { level: 1, name: 'Applications' })).toBeVisible();
+
+  await dashboard.keyboard.press('Alt+Shift+Digit2');
+
+  await expect(dashboard.getByRole('heading', { level: 1, name: 'Profile' })).toBeVisible();
+  expect(new URL(dashboard.url()).hash).toBe('#profile');
+  const profileLink = dashboard.getByRole('link', { name: /Profile/ });
+  await expect(profileLink).toBeFocused();
+  // The shared :focus-visible ring stays visible for keyboard users.
+  await expect.poll(() => profileLink.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+
+  // Plain Alt+digit is the browser's own tab switch and must not move sections.
+  await dashboard.keyboard.press('Alt+Digit3');
+  await expect(dashboard.getByRole('heading', { level: 1, name: 'Profile' })).toBeVisible();
+
+  await dashboard.keyboard.press('Alt+Shift+Digit5');
+  await expect(dashboard.getByRole('heading', { level: 1, name: 'Backup and settings' })).toBeVisible();
+});
+
+test('Undo fill restores the fields the fill changed and keeps a later hand edit', async ({ context, extensionId }) => {
+  const page = await openForm(context, extensionId, applicationForm, { profile, answers: [savedAnswer], resume });
+  const cdp = await context.newCDPSession(page);
+  await openPanel(context, extensionId, page);
+
+  await clickUi(page, cdp, { name: 'Fill empty fields' });
+  await expect(page.locator('#first_name')).toHaveValue('Ada');
+  await expect(page.locator('#email')).toHaveValue('ada@example.com');
+  await expect(page.locator('#heard')).toHaveValue('LinkedIn');
+  await expect.poll(() => page.locator('#resume').evaluate((el) => Array.from((el as HTMLInputElement).files ?? []).length)).toBe(1);
+
+  // The panel covers the floating Undo button; close it first.
+  await clickUi(page, cdp, { name: 'Close panel' });
+
+  // An edit made after the fill is the owner's; Undo must leave it alone.
+  await page.locator('#first_name').fill('Ada L.');
+
+  await clickUi(page, cdp, { name: 'Undo fill' });
+
+  await expect(page.locator('#last_name')).toHaveValue('');
+  await expect(page.locator('#email')).toHaveValue('');
+  await expect(page.locator('#heard')).toHaveValue('');
+  await expect(page.locator('#first_name')).toHaveValue('Ada L.');
+  await expect.poll(() => page.locator('#resume').evaluate((el) => Array.from((el as HTMLInputElement).files ?? []).length)).toBe(0);
+});

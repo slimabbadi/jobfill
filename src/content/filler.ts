@@ -1,7 +1,7 @@
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { browser } from 'wxt/browser';
-import { captureAnswers, describePage, fillPage, looksLikeApplication } from '@/lib/fill';
-import type { Flow, UploadPrompt } from '@/lib/fill';
+import { captureFormState, captureAnswers, describePage, fillPage, looksLikeApplication, restoreFormState } from '@/lib/fill';
+import type { Flow, FormState, UploadPrompt } from '@/lib/fill';
 import { createPanelLoader } from '@/content/panel-loader';
 import { hasLastFillOpener, openLastFill, setLastFill } from '@/content/last-fill';
 import { confirmUpload, dismissUploadConfirmation } from '@/content/upload-confirm';
@@ -68,9 +68,44 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     return filling ??= fillCurrentStep().finally(() => { filling = undefined; });
   }
 
+  // The last fill's before/after state, offered as Undo until navigation, submit, or another fill.
+  let undo: { before: FormState; after: FormState } | null = null;
+  function clearUndo() {
+    undo = null;
+    ui.setUndo(null);
+  }
+  function undoFill() {
+    if (!undo) return;
+    const result = restoreFormState(undo.before, undo.after);
+    clearUndo();
+    const parts: string[] = [];
+    if (result.restored) {
+      parts.push(`Put ${result.restored} ${result.restored === 1 ? 'field' : 'fields'} back the way ${result.restored === 1 ? 'it was' : 'they were'}.`);
+    }
+    if (result.skipped.length) {
+      const names = result.skipped.join(', ');
+      parts.push(`${result.skipped.length} ${result.skipped.length === 1 ? 'field' : 'fields'} couldn’t be undone automatically (${names}). Set ${result.skipped.length === 1 ? 'it' : 'them'} by hand.`);
+    }
+    ui.toast(parts.join(' ') || 'Nothing to undo: the page already matches what was there before.');
+  }
+
+  // A SPA route change drops the undo: the fields it knew belong to the page it was captured on.
+  let pageHref = location.href;
+  function watchNavigation() {
+    if (location.href === pageHref) return;
+    pageHref = location.href;
+    clearUndo();
+  }
+  const navigation = window.navigation;
+  navigation?.addEventListener('currententrychange', watchNavigation);
+  const navigationTimer = navigation ? undefined : setInterval(watchNavigation, 500);
+
   async function fillCurrentStep(): Promise<FillReport> {
     // The control that started the fill gets focus back when a confirmation closes.
     const returnFocus = ui.focusedControl();
+    // A new fill replaces the previous undo, and captures the page's values first.
+    clearUndo();
+    const before = captureFormState(document);
     const data = await getAll();
     if (!data.settings.enabled) return { filled: 0, needsYou: 0, fields: [] };
     const confirm = (prompt: UploadPrompt) => confirmUpload(prompt, returnFocus);
@@ -81,8 +116,11 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
       coverLetter: data.coverLetter ?? undefined,
       overwrite: data.settings.overwriteFilled,
     }, { confirmUpload: confirm });
+    const after = captureFormState(document);
     setLastFill(report);
     filledHere = true;
+    undo = report.filled ? { before, after } : null;
+    ui.setUndo(undo ? undoFill : null);
     if (report.filled) await recordJob(job(), 'filled');
     const profileEmpty = !Object.values(data.profile).some((v) => v?.trim());
     if (profileEmpty) {
@@ -96,7 +134,9 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
       const review = hasLastFillOpener()
         ? [{ label: 'Review last fill', run: () => { if (!openLastFill()) void panel?.open().catch(console.error); } }]
         : [];
+      const undoAction = undo ? [{ label: 'Undo fill', run: undoFill }] : [];
       ui.toast(`Filled ${report.filled} ${report.filled === 1 ? 'field' : 'fields'}.${attention} Check them, then submit.`,
+        ...undoAction,
         ...review,
         { label: 'Mark as applied', run: () => submitted(true) },
       );
@@ -106,6 +146,8 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
 
   /** Called when the applicant submits, or says they did. */
   async function submitted(manual = false) {
+    // Submitting ends the fill: the values on the page are the applicant's act now.
+    clearUndo();
     if (Date.now() - lastSubmitAt < 10_000) return;
     lastSubmitAt = Date.now();
     const settings = await getSettings();
@@ -179,6 +221,9 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   ctx.onInvalidated(() => {
     clearTimeout(timer);
     observer.disconnect();
+    navigation?.removeEventListener('currententrychange', watchNavigation);
+    clearInterval(navigationTimer);
+    clearUndo();
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('submit', onSubmit, true);
     dismissUploadConfirmation();
@@ -260,6 +305,10 @@ function createUi() {
       .x { color: rgb(255 255 255 / 0.72); padding: 9px 12px 9px 6px; font-size: 16px; line-height: 1; }
       .x:hover { color: #fff; }
       .go:focus-visible, .x:focus-visible { outline: 2px solid #a5b6ff; outline-offset: 2px; border-radius: 999px; }
+      .undo { background: #22232a; color: #ececef; border: 1px solid rgb(255 255 255 / 0.13); border-radius: 999px;
+        padding: 7px 12px; font-weight: 500; box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.35); }
+      .undo:hover { background: #2a2b33; }
+      .undo:focus-visible { outline: 2px solid #a5b6ff; outline-offset: 2px; }
       .toast { max-width: 340px; background: #22232a; color: #ececef; border: 1px solid rgb(255 255 255 / 0.13);
         border-radius: 8px; padding: 12px 14px; box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.35); }
       .act { color: #a5b6ff; font-weight: 500; padding: 0; }
@@ -274,6 +323,7 @@ function createUi() {
     </style>
     <div class="stack">
       <div class="msgs"></div>
+      <button class="undo" type="button" hidden>Undo fill</button>
       <div class="fill" role="group" aria-label="Jobfill">
         <button class="go" type="button" title="Fill this application (Alt+Shift+F)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -284,9 +334,12 @@ function createUi() {
     </div>`;
   const fillBox = root.querySelector('.fill')!;
   const msgs = root.querySelector('.msgs')!;
+  const undoBtn = root.querySelector<HTMLButtonElement>('.undo')!;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   // What had focus inside this shadow root, for returning it after a modal dialog.
   let lastFocused: HTMLElement | null = null;
+  let undoRun: (() => void) | null = null;
+  undoBtn.addEventListener('click', () => undoRun?.());
   root.addEventListener('focusin', (event) => {
     if (event.target instanceof HTMLElement) lastFocused = event.target;
   });
@@ -314,6 +367,12 @@ function createUi() {
     setButtonVisible(visible: boolean) {
       if (visible) mount();
       fillBox.classList.toggle('show', visible);
+    },
+    /** A fill that changed something offers Undo here until the next fill or a navigation. */
+    setUndo(run: (() => void) | null) {
+      undoRun = run;
+      undoBtn.hidden = !run;
+      if (run) mount();
     },
     onFill(fn: () => void) {
       const go = root.querySelector<HTMLButtonElement>('.go')!;

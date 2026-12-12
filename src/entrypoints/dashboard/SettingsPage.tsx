@@ -193,8 +193,36 @@ export function SettingsPage({ data }: { data: StoreData }) {
             />
           </label>
         </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.dailyGoalPrompt}
+            onChange={(e) => void set({ dailyGoalPrompt: e.target.checked })}
+          />
+          <span>
+            Show today’s goal once a day
+            <br />
+            <span className="muted small">Appears in the toolbar popup once per local day. Turn it off here any time.</span>
+          </span>
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={settings.reportUnsupportedForms}
+            onChange={(e) => void set({ reportUnsupportedForms: e.target.checked })}
+          />
+          <span>
+            Offer to report forms Jobfill can’t fill
+            <br />
+            <span className="muted small">
+              Off by default. A report includes the site’s domain, page language and field counts, never what you type.
+              You see the whole payload before anything is sent.
+            </span>
+          </span>
+        </label>
         <p className="small">
-          Keyboard shortcut: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>.{' '}
+          Keyboard shortcuts: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> fills a form, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>{' '}
+          opens this dashboard, and <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>5</kbd> switch sections.{' '}
           <button
             className="btn quiet"
             type="button"

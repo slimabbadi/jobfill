@@ -326,3 +326,65 @@ it('reports a server behind a proxy that is down as unreachable and pushes the q
   expect(back).toMatchObject({ pending: 0, error: undefined });
   expect(engine.isUnreachable(back)).toBe(false);
 });
+
+it('runs Sync now once, refusing a second run while the first is in flight', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', { url: server, token, generation: 'g1', cursor: 0, queue: [] });
+  let release!: (response: Response) => void;
+  let calls = 0;
+  fetchServer.mockImplementation(() => {
+    calls++;
+    return new Promise<Response>((resolve) => { release = resolve; });
+  });
+
+  const first = engine.syncNow();
+  await vi.waitFor(() => expect(calls).toBe(1));
+  await expect(engine.syncNow()).resolves.toEqual({ ok: false, busy: true });
+  expect(calls).toBe(1);
+
+  release(Response.json({ changes: [], cursor: 4, more: false }));
+  await expect(first).resolves.toMatchObject({ ok: true });
+  expect(storage.get('syncState')).toMatchObject({ cursor: 4 });
+});
+
+it('keeps automatic sync trying after many failures, with the real cause and capped backoff', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', {
+    url: server, token, generation: 'g1', cursor: 0, queue: [], failures: engine.SYNC_RETRY_LIMIT + 4,
+  });
+  fetchServer.mockRejectedValue(new Error('offline'));
+
+  await engine.kickSync();
+
+  expect(fetchServer).toHaveBeenCalledTimes(1);
+  const status = await engine.getSyncStatus();
+  expect(status.error).toContain('Couldn’t reach');
+  expect(status.error).not.toContain('stopped');
+  expect(engine.isUnreachable(status)).toBe(true);
+  // Ten failures in a row still schedule the capped 30-minute backoff.
+  expect(alarm).toHaveBeenLastCalledWith('job-sync-retry', { when: now + 30 * 60_000 });
+});
+
+it('reports a successful Sync now even while a skipped-change notice is kept', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', {
+    url: server, token, generation: 'g1', cursor: 0, queue: [], error: engine.SKIPPED_NOTICE,
+  });
+  fetchServer.mockResolvedValue(Response.json({ changes: [], cursor: 1, more: false }));
+
+  await expect(engine.syncNow()).resolves.toEqual({ ok: true });
+  // The notice survives the run, as master keeps it for the owner to read.
+  expect(await engine.getSyncStatus()).toMatchObject({ error: expect.stringContaining('skipped') });
+});
+
+it('reports the backoff as waiting with the next try time, not a failure', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', {
+    url: server, token, generation: 'g1', cursor: 0, queue: [], failures: 2, retryAt: now + 60_000,
+    error: 'Couldn’t reach the server. Check the address and your connection.',
+  });
+
+  await expect(engine.syncNow()).resolves.toEqual({ ok: false, waiting: true, retryAt: now + 60_000 });
+  expect(fetchServer).not.toHaveBeenCalled();
+  expect(alarm).toHaveBeenCalledWith('job-sync-retry', { when: now + 60_000 });
+});

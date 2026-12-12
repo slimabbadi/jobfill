@@ -1,5 +1,7 @@
+import { browser } from 'wxt/browser';
 import { FIELD_BY_KEY, formatDate } from '@/lib/fields';
 import type { FieldRow, RowStatus } from '@/lib/fill';
+import { buildFormReport, submitFormReport } from '@/lib/report';
 import { editAnswer, getAll, id, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
 import type { FillReport, Resume } from '@/lib/types';
 import { copyText } from './copy-text';
@@ -245,6 +247,34 @@ export function createPanel(deps: PanelDeps) {
     flash(which === 'resume' ? 'Resume saved' : 'Cover letter saved');
   }
 
+  /**
+   * The opt-in report for a page Jobfill can't read. The payload is shown in full before the
+   * consent box can be ticked, and it never contains a field value or anything typed.
+   */
+  function reportSection(): HTMLElement | null {
+    const report = buildFormReport(document, browser.runtime.getManifest().version);
+    if (!report.formControls) return null;
+    const consent = h('input', { type: 'checkbox' });
+    const send = h('button', { type: 'button', class: 'btn small', disabled: true }, 'Send report');
+    consent.addEventListener('change', () => { send.disabled = !consent.checked; });
+    send.addEventListener('click', async () => {
+      send.disabled = true;
+      const result = await submitFormReport(report);
+      flash(result.sent ? 'Thanks, the report was sent.' : result.reason ?? 'Nothing was sent.');
+      consent.checked = false;
+    });
+    return h(
+      'section',
+      { class: 'report', 'aria-labelledby': 'jobfill-report' },
+      h('h3', { id: 'jobfill-report' }, 'Report this form'),
+      h('p', {}, 'Jobfill found no fields it recognises on this page. You can send a short report so this form type can be supported. It never includes what you typed.'),
+      h('p', {}, 'This is exactly what would be sent:'),
+      h('pre', {}, JSON.stringify(report, null, 2)),
+      h('label', { class: 'check' }, consent, h('span', {}, 'I understand this report leaves this browser and includes the site’s domain and field count.')),
+      send,
+    );
+  }
+
   function editor(row: FieldRow, profile: Record<string, string>): HTMLElement {
     const label = `Your answer for ${row.question}`;
 
@@ -397,14 +427,18 @@ export function createPanel(deps: PanelDeps) {
     if (summary) body.append(summary);
     if (report) body.append(lastFillSection(report));
     if (!rows.length) {
-      body.append(
-        h(
-          'div',
-          { class: 'empty' },
-          h('p', {}, h('strong', {}, 'No form fields on this page.')),
-          h('p', { class: 'muted' }, 'Open a job application and its fields are listed here, with what Jobfill can fill and what’s missing.'),
-        ),
+      const empty = h(
+        'div',
+        { class: 'empty' },
+        h('p', {}, h('strong', {}, 'No form fields on this page.')),
+        h('p', { class: 'muted' }, 'Open a job application and its fields are listed here, with what Jobfill can fill and what’s missing.'),
       );
+      // Reporting is opt-in and off by default; when on, the payload is previewed before sending.
+      if (data.settings.reportUnsupportedForms) {
+        const report = reportSection();
+        if (report) empty.append(report);
+      }
+      body.append(empty);
     } else {
       for (const section of SECTIONS) {
         const list = rows.filter((r) => r.status === section.status);

@@ -9,8 +9,9 @@ import { applicationsCsv, downloadText } from '@/lib/backup';
 import { isUnreachable, serverLink } from '@/lib/sync-status';
 import type { SyncStatus } from '@/lib/sync-status';
 import {
-  JOB_SORTS, describeFilters, filterItems, hasFilters, lastActivityAt, safePostingUrl, sortItems, sourceLabel,
+  JOB_SORTS, describeFilters, filterItems, hasFilters, lastActivityAt, safePostingUrl, selectionOrder, sortItems, sourceLabel,
 } from '@/lib/list-view';
+import { readWithdrawnOpen, writeWithdrawnOpen } from '@/lib/fold';
 import { Highlight, ListControls, listOptions } from '@/ui/ListControls';
 import { useListView } from './useListView';
 import { PickBox } from '@/ui/Bulk';
@@ -54,6 +55,7 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   const [view, setView] = useState<View>(() => (localStorage.getItem('jobfill:view') as View) || 'board');
   const [openId, setOpenId] = useState<string | 'new' | null>(null);
   const [exported, setExported] = useState('');
+  const [withdrawnOpen, setWithdrawnOpen] = useState(readWithdrawnOpen);
 
   const week = sentSince(applications, startOfWeek());
   const today = sentSince(applications, startOfDay());
@@ -67,8 +69,8 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   const unreachable = !!sync && isUnreachable(sync);
   const [picked, setPicked] = useState<boolean>();
   const expanded = picked ?? unreachable;
-  const listed = useMemo(() => view === 'list' && (!serverOn || expanded) ? visible.map((a) => a.id) : [],
-    [view, visible, serverOn, expanded]);
+  const listed = useMemo(() => view === 'list' && (!serverOn || expanded) ? selectionOrder(visible, withdrawnOpen) : [],
+    [view, visible, serverOn, expanded, withdrawnOpen]);
   const picks = useSelection('applications', listed);
 
   const switchView = (v: View) => {
@@ -140,7 +142,17 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
       ) : visible.length === 0 ? null : view === 'board' ? (
         <Board query={filters.query} filtered={hasFilters(filters)} apps={visible} onOpen={setOpenId} />
       ) : (
-        <List query={filters.query} apps={visible} onOpen={setOpenId} picks={picks} />
+        <List
+          query={filters.query}
+          apps={visible}
+          onOpen={setOpenId}
+          picks={picks}
+          withdrawnOpen={withdrawnOpen}
+          onWithdrawnOpen={(open) => {
+            setWithdrawnOpen(open);
+            writeWithdrawnOpen(open);
+          }}
+        />
       )}
       <ApplicationsBulk apps={applications} picks={picks} total={listed.length} />
     </>
@@ -267,8 +279,19 @@ function Board({ apps, onOpen, query, filtered }: {
   );
 }
 
-function List({ apps, onOpen, picks, query }: { query: string; apps: Application[]; onOpen: (id: string) => void; picks: Selection }) {
-  const all = apps.length > 0 && picks.count === apps.length;
+function List({
+  apps, onOpen, picks, query, withdrawnOpen, onWithdrawnOpen,
+}: {
+  query: string;
+  apps: Application[];
+  onOpen: (id: string) => void;
+  picks: Selection;
+  withdrawnOpen: boolean;
+  onWithdrawnOpen: (open: boolean) => void;
+}) {
+  // Selection follows what is visible: folded Withdrawn rows are not part of select-all or ranges.
+  const selectable = selectionOrder(apps, withdrawnOpen);
+  const all = selectable.length > 0 && selectable.every((id) => picks.has(id));
   const [copied, setCopied] = useState('');
   const [copyFailed, setCopyFailed] = useState('');
 
@@ -289,16 +312,18 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
     }
   }
 
-  return (
-    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
-      <p className="sr-only" role="status">
-        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
-      </p>
+  const active = apps.filter((a) => a.status !== 'withdrawn');
+  const withdrawn = apps.filter((a) => a.status === 'withdrawn');
+
+  function table(items: Application[], pickAll: boolean) {
+    return (
       <table className="table">
         <thead>
           <tr>
             <th className="pick-col">
-              <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
+              {pickAll ? (
+                <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
+              ) : null}
             </th>
             <th>Company</th>
             <th>Role</th>
@@ -311,7 +336,7 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
           </tr>
         </thead>
         <tbody>
-          {apps.map((a) => {
+          {items.map((a) => {
             const url = safePostingUrl(a.url);
             const label = a.company || a.title || 'this job';
             return (
@@ -362,6 +387,25 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
           })}
         </tbody>
       </table>
+    );
+  }
+
+  return (
+    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
+      <p className="sr-only" role="status">
+        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
+      </p>
+      {table(active, true)}
+      {withdrawn.length > 0 && (
+        <details
+          className="fold"
+          open={withdrawnOpen}
+          onToggle={(e) => onWithdrawnOpen(e.currentTarget.open)}
+        >
+          <summary>Withdrawn ({withdrawn.length})</summary>
+          {table(withdrawn, false)}
+        </details>
+      )}
     </div>
   );
 }
