@@ -1,0 +1,10 @@
+/* The schedule on Today: overdue, today and the next seven days.
+   Scoped to the component; list rows and folds reuse the shared styles. */
+
+.groups { display: grid; gap: 16px; }
+.group { display: grid; gap: 8px; }
+.groupTitle { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; font-weight: 500; color: var(--text-3); }
+
+.when { font-size: 12.5px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Amber only for what needs the owner: a day already past and still open. */
+.when[data-over] { color: var(--attention); font-weight: 500; }

@@ -4,8 +4,10 @@ import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
+import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
-import { emails, jobAliases, jobs, statusEvents } from './db/schema';
+import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents } from './db/schema';
+import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
 
 const newId = () => crypto.randomUUID();
 const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
@@ -165,23 +167,89 @@ export const backupJobs = z.array(
     updatedAt: time,
     notes: z.string().default(''),
     history: z.array(z.object({ status: z.enum(STATUSES), at: time })).default([]),
+    // Version 2 files also carry each job's posting text, contacts and schedule.
+    reference: jobReferenceSchema.optional(),
+    activities: z.array(activityFile).max(500).default([]),
   }),
 );
 
-/** Adds jobs from an extension backup. Jobs already here are left alone, so importing twice is safe. */
-export async function importJobs(db: Db, backup: z.infer<typeof backupJobs>): Promise<{ added: number; skipped: number }> {
+/**
+ * A backup can name a job this server already tracks, under this id, an alias or a duplicate link.
+ * Its posting text and schedule still belong with that live job: the reference fills in only when
+ * none is saved, and activities are added only when no identical item exists. Nothing the owner
+ * already saved is overwritten, and importing the same file twice changes nothing.
+ */
+async function attachExtras(
+  db: Db,
+  jobId: string,
+  reference: JobReference | undefined,
+  activities: ActivityFile[],
+): Promise<boolean> {
+  if (!reference && !activities.length) return false;
+  const [job] = await db.select({ id: jobs.id }).from(jobs)
+    .where(and(eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+  if (!job) return false;
+  let changed = false;
+  const now = new Date();
+  // An empty reference in the file is nothing to fill in; storing it would claim the row
+  // and block a later, real one, besides leaving a row the panel reads as "nothing saved".
+  if (hasJobReference(reference)) {
+    const [saved] = await db.select({ jobId: jobReferences.jobId }).from(jobReferences)
+      .where(eq(jobReferences.jobId, jobId));
+    if (!saved) {
+      await db.insert(jobReferences).values({ jobId, ...reference, updatedAt: now });
+      changed = true;
+    }
+  }
+  if (activities.length) {
+    const existing = await db.select({
+      kind: jobActivities.kind, day: jobActivities.day, time: jobActivities.time, notes: jobActivities.notes,
+    }).from(jobActivities).where(eq(jobActivities.jobId, jobId));
+    const seen = new Set(existing.map((a) => [a.kind, a.day, a.time ?? '', a.notes].join('\n')));
+    const fresh = activities.flatMap((a) => {
+      const key = [a.kind, a.day, a.time ?? '', a.notes].join('\n');
+      if (seen.has(key)) return [];
+      seen.add(key);
+      // An open item arrives as null (or with the field left out) and stays open: null stays null.
+      return [{
+        jobId, kind: a.kind, day: a.day, time: a.time, notes: a.notes,
+        completedAt: a.completedAt != null ? new Date(a.completedAt) : null,
+        createdAt: now, updatedAt: now,
+      }];
+    });
+    if (fresh.length) {
+      await db.insert(jobActivities).values(fresh);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Adds jobs from a backup. Jobs already here are left alone, so importing twice is safe. */
+export async function importJobs(
+  db: Db,
+  backup: z.infer<typeof backupJobs>,
+): Promise<{ added: number; skipped: number; filled: number }> {
   let added = 0;
+  let filled = 0;
   await writeJobs(db, async (tx) => {
-    for (const { history, appliedAt, ...job } of backup) {
+    for (const { history, appliedAt, reference, activities, ...job } of backup) {
       const safeUrl = /^https?:\/\//i.test(job.url) ? job.url : '';
       const key = safeUrl ? urlKey(safeUrl) : '';
       const knownId = await resolveJobId(tx, job.id);
-      if (knownId !== job.id) continue;
+      if (knownId !== job.id) {
+        if (await attachExtras(tx, knownId, reference, activities)) filled++;
+        continue;
+      }
       const [existing] = await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, job.id));
-      if (existing) continue;
+      if (existing) {
+        if (await attachExtras(tx, job.id, reference, activities)) filled++;
+        continue;
+      }
       const twin = await findDuplicate(tx, key, job.company, job.title);
       if (twin) {
         await tx.insert(jobAliases).values({ id: job.id, jobId: twin.id });
+        if (await attachExtras(tx, twin.id, reference, activities)) filled++;
         continue;
       }
       const inserted = await tx
@@ -194,7 +262,18 @@ export async function importJobs(db: Db, backup: z.infer<typeof backupJobs>): Pr
       if (history.length) {
         await tx.insert(statusEvents).values(history.map((h) => ({ id: newId(), jobId: job.id, ...h })));
       }
+      if (hasJobReference(reference)) {
+        await tx.insert(jobReferences).values({ jobId: job.id, ...reference, updatedAt: new Date() });
+      }
+      if (activities.length) {
+        const now = new Date();
+        await tx.insert(jobActivities).values(activities.map((a) => ({
+          jobId: job.id, kind: a.kind, day: a.day, time: a.time, notes: a.notes,
+          completedAt: a.completedAt != null ? new Date(a.completedAt) : null,
+          createdAt: now, updatedAt: now,
+        })));
+      }
     }
   });
-  return { added, skipped: backup.length - added };
+  return { added, skipped: backup.length - added, filled };
 }

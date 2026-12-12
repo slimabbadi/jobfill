@@ -47,7 +47,9 @@ const settled = (page: Page) => expect(page.locator('[data-whats-new], [data-wha
 async function openToday(page: Page) {
   await page.goto(server());
   await settled(page);
-  expect(await seen(page)).not.toBeNull();
+  // The marker renders before the observer's follow-up sync stores the first visit,
+  // so waiting for the marker alone races that write.
+  await expect.poll(() => seen(page)).not.toBeNull();
 }
 
 async function reload(page: Page) {

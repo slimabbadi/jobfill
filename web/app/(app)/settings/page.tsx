@@ -63,8 +63,9 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div className="setting-body">
             <h2 id="export-h">Export your jobs</h2>
             <p>
-              Download every job on your board with its notes. The JSON file also keeps each job’s status history, and
-              you can import it here again, for example on a new server. The spreadsheet has one row per job.
+              Download every job on your board with its notes. The JSON file also keeps each job’s status history,
+              posting text, contacts and schedule, and you can import it here again, for example on a new server.
+              The spreadsheet has one row per job.
             </p>
             <p className="hint">
               Emails, Gmail details, device tokens, settings and deleted jobs aren’t included. Your profile and resume

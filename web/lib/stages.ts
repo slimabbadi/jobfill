@@ -9,7 +9,10 @@ export const STAGES: { label: string; statuses: Status[]; drop: Status; empty: s
   { label: 'Rejected', statuses: ['rejected'], drop: 'rejected', empty: 'Rejections, including ones found in your email.' },
 ];
 
-export const isClosed = (s: Status) => s === 'rejected' || s === 'withdrawn';
+/** Statuses a job lands in when the search is over; its schedule stops needing the owner. */
+export const CLOSED_STATUSES: Status[] = ['rejected', 'withdrawn'];
+
+export const isClosed = (s: Status) => CLOSED_STATUSES.includes(s);
 
 /** Days without an answer before a job is worth following up on. */
 export const QUIET_DAYS = 14;

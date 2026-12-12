@@ -1,0 +1,121 @@
+/*
+ * Analytics. Scoped to the route; colours, type and shapes come from the shared tokens.
+ * The chart and the funnel only use status colour where it names a stage: applied, interviewing, offer.
+ */
+
+.lede { display: grid; gap: 10px; }
+
+.range { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.dateField { width: 150px; }
+.rangeNote { color: var(--text-3); font-size: 12.5px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+
+.grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+
+.panel {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 20px 20px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+}
+.panelHead h2 { font-size: 15px; }
+.panelHead p { margin-top: 4px; max-width: 54ch; color: var(--text-2); font-size: 13px; }
+
+.chart { width: 100%; border-collapse: collapse; }
+.chart caption { text-align: left; }
+.chart thead th {
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.chart thead th:last-child { text-align: right; }
+.chart tbody th {
+  width: 92px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chart td { padding: 7px 0 7px 12px; border-top: 1px solid var(--line); }
+.chart tbody tr:first-child th, .chart tbody tr:first-child td { border-top: 0; }
+.barRow { display: flex; align-items: center; gap: 10px; }
+.track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--s-applied) 78%, transparent);
+  transition: width 160ms ease;
+}
+.weekCount {
+  min-width: 2.5ch;
+  color: var(--text-2);
+  font: 500 12px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.funnel { display: grid; gap: 15px; }
+.step { display: grid; gap: 7px; min-width: 0; }
+.stepHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.stepLabel { color: var(--text-2); font-size: 13px; font-weight: 500; }
+.stepValue { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.stepValue strong {
+  color: var(--text);
+  font: 500 20px/1.1 var(--mono);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stepValue > span { color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.funnelTrack { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.funnelTrack > span { display: block; height: 100%; border-radius: inherit; background: var(--text-3); transition: width 160ms ease; }
+.step[data-tone='sent'] .funnelTrack > span { background: var(--s-applied); }
+.step[data-tone='interviewing'] .funnelTrack > span { background: var(--s-interviewing); }
+.step[data-tone='offer'] .funnelTrack > span { background: var(--s-offer); }
+
+.note { padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 12.5px; line-height: 1.45; }
+
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding: 28px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-l);
+}
+.empty h2 { font-size: 18px; }
+.empty p { max-width: 60ch; color: var(--text-2); }
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .dateField { flex: 1 1 140px; width: auto; }
+  .panel { padding: 16px 14px 18px; }
+  .chart tbody th { width: 74px; font-size: 12.5px; }
+  .chart td { padding-left: 10px; }
+  .empty { padding: 22px 18px; }
+}

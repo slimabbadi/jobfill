@@ -10,6 +10,7 @@ export function Nav({ waiting }: { waiting: number }) {
     { href: '/', label: 'Today', icon: 'today', on: path === '/', count: waiting },
     { href: '/board', label: 'Jobs', icon: 'board', on: path.startsWith('/board') || (path.startsWith('/jobs') && path !== '/jobs/new') },
     { href: '/jobs/new', label: 'Add job', icon: 'plus', on: path === '/jobs/new', phoneOnly: true },
+    { href: '/analytics', label: 'Analytics', icon: 'analytics', on: path === '/analytics' },
     { href: '/settings', label: 'Settings', icon: 'settings', on: path === '/settings' },
   ] as const;
   return (

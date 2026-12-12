@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { getAuth, requireOwner } from './auth';
+import { addActivity, completeActivity, deleteActivity, reopenActivity, updateActivity, readActivity } from './activities';
 import { db } from './db';
 import { createDeviceToken, revokeDeviceToken } from './device-tokens';
 import { acceptEmail, addFound, foundEmailEvidence, ignoreFound, ignoreEmail, rematchCached } from './emails';
@@ -14,6 +15,8 @@ import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-
 import { JUDGES } from './db/schema';
 import { availableJudges, chooseJudge, currentJudge } from './judge';
 import { CHANNEL, notify } from './live';
+import { parseJobReference, type JobReferenceSaveResult } from './job-reference';
+import { saveJobReference } from './references';
 import * as store from './jobs';
 
 // Actions are public endpoints: check who is calling, and what they sent, in each one.
@@ -76,6 +79,56 @@ export async function deleteJobAction(jobId: string): Promise<void> {
   redirect('/board');
 }
 
+export async function addActivityAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readActivity(form);
+  if ('message' in input) return { message: input.message };
+  const added = await addActivity(db, id.parse(jobId), input.data);
+  if (!added) return { message: 'This job is no longer on your list, so nothing was scheduled.' };
+  refresh();
+  return { message: 'Scheduled.' };
+}
+
+export async function saveActivityAction(activityId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readActivity(form);
+  if ('message' in input) return { message: input.message };
+  const saved = await updateActivity(db, id.parse(activityId), input.data);
+  if (!saved) return { message: 'This scheduled item is no longer on your list.' };
+  refresh();
+  return { message: 'Rescheduled.' };
+}
+
+export async function completeActivityAction(activityId: string): Promise<void> {
+  await requireOwner();
+  await completeActivity(db, id.parse(activityId));
+  refresh();
+}
+
+export async function reopenActivityAction(activityId: string): Promise<void> {
+  await requireOwner();
+  await reopenActivity(db, id.parse(activityId));
+  refresh();
+}
+
+export async function deleteActivityAction(activityId: string): Promise<void> {
+  await requireOwner();
+  await deleteActivity(db, id.parse(activityId));
+  refresh();
+}
+
+/** Saves the posting text and contacts for one job, exactly as the panel sends them. */
+export async function saveJobReferenceAction(jobId: string, value: unknown): Promise<JobReferenceSaveResult> {
+  await requireOwner();
+  // The panel validated before sending, but an action is a public endpoint: parse again.
+  const parsed = parseJobReference(value);
+  if (!parsed.ok) return { ok: false, message: parsed.message, issues: parsed.issues };
+  const saved = await saveJobReference(db, id.parse(jobId), parsed.value);
+  if (!saved) return { ok: false, message: 'This job is no longer on your list, so the details weren’t saved.' };
+  refresh();
+  return { ok: true, value: parsed.value };
+}
+
 export async function acceptEmailAction(emailId: string, jobId: string, next: Status | null): Promise<void> {
   await requireOwner();
   await acceptEmail(db, id.parse(emailId), id.parse(jobId), status.nullable().parse(next));
@@ -92,10 +145,13 @@ export async function importAction(jobs: unknown): Promise<string> {
   await requireOwner();
   const parsed = store.backupJobs.safeParse(jobs);
   if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
-  const { added, skipped } = await store.importJobs(db, parsed.data);
+  const { added, skipped, filled } = await store.importJobs(db, parsed.data);
   await rematchCached(db, undefined, await currentJudge(db));
   refresh();
-  return `Added ${added} ${added === 1 ? 'job' : 'jobs'}.${skipped ? ` ${skipped} already here.` : ''}`;
+  let message = `Added ${added} ${added === 1 ? 'job' : 'jobs'}.`;
+  if (skipped) message += ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.`;
+  if (filled) message += ` Posting details and schedule were added where they were missing, for ${filled} of ${skipped === 1 ? 'it' : 'them'}.`;
+  return message;
 }
 
 export async function createDeviceTokenAction(_: { token: string } | { message: string } | null, form: FormData) {

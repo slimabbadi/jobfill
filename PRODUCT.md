@@ -27,12 +27,15 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
 
 - Extension: popup on the current tab (fill, mark applied, save for later), an injected side panel
   on job sites, and a dashboard page (Applications, Profile, Saved answers, Backup and settings).
-- Web app: Today (replies to check, waiting to hear with a 14-day follow-up threshold, in
-  conversation, not sent yet, and Found in your email: past applications discovered in the last
-  12 months of mail, added to the board when the owner confirms), Jobs board (To send, Applied, Interviewing, Offer, Rejected, and a
-  collapsible Withdrawn section),
-  job page (status, timeline of status changes and emails, editable details), Add job, Settings
-  (browser device tokens, import extension backup, Gmail state, sign out), Google sign-in limited to the owner.
+- Web app: Today (replies to check, the schedule — follow-ups, application deadlines and
+  interviews that are overdue, due today or in the next seven days — waiting to hear with a 14-day
+  follow-up threshold, in conversation, not sent yet, and Found in your email: past applications
+  discovered in the last 12 months of mail, added to the board when the owner confirms), Jobs board
+  (To send, Applied, Interviewing, Offer, Rejected, and a collapsible Withdrawn section),
+  job page (status, schedule, timeline of status changes and emails, editable details), Analytics
+  (applications per week and what came back, for a chosen range), Add job, Settings
+  (browser device tokens, import extension backup, Gmail state, sign out), Google sign-in limited to
+  the owner.
 - The worker watches Gmail, receives notifications over a Pub/Sub streaming connection and
   reads Gmail history to catch up. Replies are sorted by word matching or, if chosen in Settings,
   by Jev (TypeSafe’s decision model) or another model. Rejections found in mail appear in the
@@ -44,6 +47,16 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
 ## Capabilities and Constraints
 
 - Statuses: saved, filled (form filled, not sent), applied, interviewing, offer, rejected, withdrawn.
+- Scheduling is web-only: a follow-up, an application deadline or an interview belongs to one job
+  and appears on Today from its overdue day through the next seven days, leaving once it is done or
+  the job is rejected or withdrawn. Completing, reopening, rescheduling or deleting one is the
+  owner's own act; it never changes the job's status, never sends a reminder outside the app, and is
+  not synced to the extension.
+- Analytics counts the applications sent inside a range the owner picks (the last 12 weeks by
+  default) and how far those jobs got, from the status changes the owner confirmed, not from email.
+  Weeks follow the owner's time zone; jobs never sent and deleted jobs stay out.
+- Posting text and recruiter contacts are typed or pasted by the owner and kept with the job;
+  nothing is scraped, and no contact is ever messaged automatically.
 - Extension backups include the profile and resume. Sync and web imports send only the job list.
 - Web app: Next.js, Postgres via Drizzle. Extension: WXT, React. Shared types and UI live in `src/`.
 

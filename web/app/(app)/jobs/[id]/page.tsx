@@ -4,16 +4,22 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { Icon } from '@shared-ui/icons';
 import { GmailPrompt } from '@/components/gmail-prompt';
+import { JobReferencePanel } from '@/components/job-reference';
 import { JobTimeline } from '@/components/job-timeline';
 import { JobForm } from '@/components/job-form';
+import { JobSchedule } from '@/components/job-schedule';
 import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
-import { dayOf, daysSince, shortDate, timeZone } from '@/lib/dates';
+import { ACTIVITY_LABEL } from '@/lib/activity-kind';
+import { listJobActivities } from '@/lib/activities';
+import { dayOf, dayLabel, daysSince, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 import { getJob } from '@/lib/jobs';
-import { QUIET_DAYS } from '@/lib/stages';
+import { readJobReference } from '@/lib/references';
+import { isClosed, QUIET_DAYS } from '@/lib/stages';
+import { saveJobReferenceAction } from '@/lib/actions';
 
 // The title and the page both need the job; read it once per request.
 const loadJob = cache((id: string) => getJob(db, id));
@@ -27,9 +33,17 @@ export async function generateMetadata({ params }: PageProps<'/jobs/[id]'>): Pro
 
 export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   await requireOwner();
-  const [found, mailbox] = await Promise.all([loadJob((await params).id), connectedMailbox(db)]);
+  const id = (await params).id;
+  const found = await loadJob(id);
   if (!found) notFound();
+  const [mailbox, activities, reference] = await Promise.all([
+    connectedMailbox(db),
+    listJobActivities(db, id),
+    readJobReference(db, id),
+  ]);
   const { job, events, emails } = found;
+  const now = new Date();
+  const today = dayOf(now);
   const timeline = [
     ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
     ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) }, subject: e.subject, source: 'Email' })),
@@ -77,6 +91,23 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
           )}
         </header>
         <StatusPicker jobId={job.id} status={job.status} />
+        <JobSchedule
+          jobId={job.id}
+          closed={isClosed(job.status)}
+          today={today}
+          items={activities.map((a) => ({
+            id: a.id, kind: a.kind, day: a.day, time: a.time, notes: a.notes, done: !!a.completedAt,
+            label: a.time ? `${ACTIVITY_LABEL[a.kind]} at ${a.time}` : ACTIVITY_LABEL[a.kind],
+            when: dayLabel(a.day, now),
+            over: !a.completedAt && a.day < today,
+          }))}
+        />
+        <JobReferencePanel
+          key={job.id}
+          jobId={job.id}
+          initialValue={reference}
+          save={saveJobReferenceAction}
+        />
         <div className="job">
           <JobTimeline timeline={timeline} added={shortDate(job.createdAt)} timeZone={timeZone} footer={footer} />
           <section className="panel" aria-labelledby="details-h">

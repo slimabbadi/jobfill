@@ -1,0 +1,54 @@
+/* The schedule of one job: follow-ups, the deadline, interviews.
+   Scoped to the component; colours, radii and type come from the shared tokens. */
+
+.panel {
+  padding: 18px 20px 20px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.items { display: grid; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); overflow: hidden; }
+.item + .item, .item + .itemEdit, .itemEdit + .item { border-top: 1px solid var(--line); }
+
+.item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  transition: background-color 120ms;
+}
+.item:hover { background: var(--bg-hover); }
+
+.what { display: grid; gap: 2px; min-width: 0; }
+.what strong { font-weight: 500; font-size: 14px; }
+/* Amber only for what needs the owner: a day already past and still open. */
+.when { font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.item[data-over] .when { color: var(--attention); font-weight: 500; }
+.notes { font-size: 13px; color: var(--text-2); max-width: 70ch; }
+.item[data-done] .what strong, .item[data-done] .notes { color: var(--text-3); }
+
+.actions { display: flex; gap: 8px; margin-left: auto; }
+
+/* Editing one item in place of its row. */
+.itemEdit { padding: 12px 16px; display: grid; gap: 10px; background: rgb(255 255 255 / 0.02); }
+.itemEdit > .btn { justify-self: end; }
+
+/* The add and edit forms. Flex, so a hidden time of day gives its room to the notes. */
+.form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.formField { flex: 1 1 150px; max-width: 240px; }
+.timeField { flex: 0 1 130px; }
+.timeField:not([data-time]) { display: none; }
+.formActions { flex-basis: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.formActions p { margin-right: auto; color: var(--text-2); font-size: 13px; }
+
+@media (max-width: 760px) {
+  .item { align-items: start; flex-direction: column; }
+  .actions { margin-left: 0; }
+  .actions .btn { flex: 1; }
+}

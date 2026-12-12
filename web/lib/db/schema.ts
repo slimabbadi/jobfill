@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, pgSequence, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, jsonb, pgSequence, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
+import { ACTIVITY_KINDS } from '../activity-kind';
+import type { JobContact } from '../job-reference';
 
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
 export type EmailKind = (typeof EMAIL_KINDS)[number];
@@ -39,6 +41,45 @@ export const deviceTokens = pgTable('device_tokens', {
   name: text('name').notNull(),
   createdAt: at('created_at').notNull().defaultNow(),
   lastUsedAt: at('last_used_at'),
+});
+
+/**
+ * One thing the owner scheduled around a job: a follow-up, the application deadline, or an
+ * interview. Web-only, so it is never synced to the extension, and nothing here changes a
+ * job's status on its own: it moves only when the owner completes or reopens an item.
+ */
+export const jobActivities = pgTable(
+  'job_activities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    jobId: text('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ACTIVITY_KINDS }).notNull(),
+    /** Calendar day in the owner's time zone, as 2026-12-14. A day, never a moment in time. */
+    day: date('day', { mode: 'string' }).notNull(),
+    /** Wall-clock time as entered, 14:30. Interviews only; the other kinds are date-only. */
+    time: text('time'),
+    notes: text('notes').notNull().default(''),
+    /** Set when the owner marks an item done, cleared on reopen. */
+    completedAt: at('completed_at'),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('job_activities_due').on(t.day).where(sql`${t.completedAt} IS NULL`),
+    index('job_activities_job').on(t.jobId),
+  ],
+);
+
+/**
+ * Saved posting text and recruiter contacts for one job, at most one row per job. Web-only like
+ * the schedule: never synced to the extension, and never touching a job's status. An empty value
+ * is not stored — clearing both halves in the panel removes the row.
+ */
+export const jobReferences = pgTable('job_references', {
+  jobId: text('job_id').primaryKey().references(() => jobs.id, { onDelete: 'cascade' }),
+  description: text('description').notNull().default(''),
+  contacts: jsonb('contacts').$type<JobContact[]>().notNull().default([]),
+  updatedAt: at('updated_at').notNull().defaultNow(),
 });
 
 export const statusEvents = pgTable(
@@ -129,6 +170,8 @@ export const gmailAccount = pgTable('gmail_account', {
 
 export type Job = typeof jobs.$inferSelect;
 export type Email = typeof emails.$inferSelect;
+export type Activity = typeof jobActivities.$inferSelect;
+export type JobReferenceRow = typeof jobReferences.$inferSelect;
 
 export const JUDGES = ['words', 'jev', 'chat'] as const;
 export type JudgeName = (typeof JUDGES)[number];

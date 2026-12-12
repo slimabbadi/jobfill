@@ -8,23 +8,29 @@ import { TodayJobs } from '@/components/today-jobs';
 import { ReplyList } from '@/components/reply-list';
 import { WhatsNew } from '@/components/whats-new';
 import { requireOwner } from '@/lib/auth';
-import { ago, agoInline, daysSince, isThisWeek, longDate, timeZone } from '@/lib/dates';
+import { ACTIVITY_LABEL } from '@/lib/activity-kind';
+import { dueActivities } from '@/lib/activities';
+import { ago, agoInline, dayLabel, dayOf, daysSince, isThisWeek, longDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { contradicts, foundApplications, pendingEmails } from '@/lib/emails';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { jobCard, listJobCards } from '@/lib/jobs';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
+import { TodaySchedule } from '@/components/today-schedule';
 
 export const metadata: Metadata = { title: 'Today' };
 
 export default async function Today() {
   await requireOwner();
-  const [jobs, emails, found, mailbox] = await Promise.all([
+  const [jobs, emails, found, mailbox, due] = await Promise.all([
     listJobCards(db),
     pendingEmails(db),
     foundApplications(db),
     connectedMailbox(db),
+    dueActivities(db),
   ]);
+  const now = new Date();
+  const todayDay = dayOf(now);
   const sent = jobs.flatMap((j) => (j.appliedAt ? [j.appliedAt] : []));
   const thisWeek = sent.filter((d) => isThisWeek(d)).length;
   const today = sent.filter((d) => daysSince(d) === 0).length;
@@ -61,6 +67,7 @@ export default async function Today() {
   const sections = [
     emails.length && 'replies',
     found.length && 'found',
+    due.length && 'schedule',
     waiting.length && 'waiting',
     interviewing.length && 'talking',
     toSend.length && 'unsent',
@@ -172,6 +179,20 @@ export default async function Today() {
             }))}
           />
         )}
+
+        <TodaySchedule
+          today={todayDay}
+          rows={due.map((a) => ({
+            id: a.id,
+            jobId: a.jobId,
+            day: a.day,
+            over: a.day < todayDay,
+            label: a.time ? `${ACTIVITY_LABEL[a.kind]} at ${a.time}` : ACTIVITY_LABEL[a.kind],
+            job: [a.company, a.title].filter(Boolean).join(', ') || 'Unknown company',
+            notes: a.notes,
+            when: dayLabel(a.day, now),
+          }))}
+        />
 
         {(waiting.length > 0 || interviewing.length > 0 || toSend.length > 0) && (
           <TodayJobs jobs={cards} timeZone={timeZone} />

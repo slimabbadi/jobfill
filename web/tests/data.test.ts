@@ -13,6 +13,10 @@ import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
 import { addJob, backupJobs, deleteJob, getJob, importJobs, jobCard, jobInput, listJobCards, listJobs, setStatus } from '@/lib/jobs';
+import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
+import { readJobReference, saveJobReference } from '@/lib/references';
+import { parseJobReference } from '@/lib/job-reference';
+import type { JobReference } from '@/lib/job-reference';
 import { exportJobs, exportJson } from '@/lib/export';
 import { mutateJob, pullChanges } from '@/lib/sync-jobs';
 import type { Application } from '@shared/types';
@@ -74,9 +78,9 @@ describe('jobs', () => {
     const backup = backupJobs.parse([
       { id: 'b1', company: 'Acme', title: 'Dev', status: 'applied', appliedAt: 1, createdAt: 1, updatedAt: 1, history: [{ status: 'applied', at: 1 }] },
     ]);
-    expect(await importJobs(db, backup)).toEqual({ added: 1, skipped: 0 });
+    expect(await importJobs(db, backup)).toEqual({ added: 1, skipped: 0, filled: 0 });
     await deleteJob(db, 'b1');
-    expect(await importJobs(db, backup)).toEqual({ added: 0, skipped: 1 });
+    expect(await importJobs(db, backup)).toEqual({ added: 0, skipped: 1, filled: 0 });
     expect(await listJobs(db)).toEqual([]);
   });
 
@@ -91,7 +95,7 @@ describe('jobs', () => {
     queries.length = 0;
 
     const exported = await exportJobs(db);
-    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(2);
+    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(4);
     expect(queries.join('\n')).not.toMatch(/"(emails|gmail_messages)"/);
     expect(exported).toEqual([expect.objectContaining({
       id: kept, company: 'Acme', notes: 'Ask about visa', status: 'applied', appliedAt: Date.parse('2030-01-02T09:00:00Z'),
@@ -100,11 +104,11 @@ describe('jobs', () => {
     expect(JSON.stringify(exported)).not.toMatch(/Gone|Private subject|private excerpt|hr@acme/);
 
     const file = JSON.parse(exportJson(exported, new Date('2026-12-12T10:00:00Z')));
-    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 1, exportedAt: '2026-12-12T10:00:00.000Z' });
+    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 2, exportedAt: '2026-12-12T10:00:00.000Z' });
     await db.delete(schema.emails);
     await db.delete(schema.statusEvents);
     await db.delete(schema.jobs);
-    expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0 });
+    expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await exportJobs(db)).toEqual(exported);
   });
 });
@@ -919,5 +923,391 @@ describe('bulk actions', () => {
     await ignoreEmails(db, ['p1'], 'pending');
     await moveJobs(db, [a], 'offer');
     await vi.waitFor(() => expect(heard.length).toBeGreaterThanOrEqual(2));
+  });
+});
+
+describe('scheduled activities', () => {
+  // December in Europe/Berlin, so `now` is the 12th of December in the owner's calendar.
+  const now = new Date('2026-12-12T10:00:00Z');
+  const item = (day: string, over: Partial<ActivityInput> = {}): ActivityInput =>
+    ({ kind: 'follow-up', day, time: null, notes: '', ...over });
+
+  it('loads Today’s schedule in one narrow query, without deleted or closed jobs', async () => {
+    const live = await add('Acme');
+    const closed = await add('Closed Co');
+    const gone = await add('Gone Co');
+    await setStatus(db, closed, 'rejected');
+    await deleteJob(db, gone);
+    await addActivity(db, live, item('2026-12-12', { notes: 'Ask for feedback' }));
+    await addActivity(db, live, item('2026-12-15', { kind: 'interview', time: '14:30' }));
+    await addActivity(db, closed, item('2026-12-13', { kind: 'deadline' }));
+    await addActivity(db, gone, item('2026-12-12'));
+    queries.length = 0;
+
+    const due = await dueActivities(db, now);
+    expect(due.map((a) => [a.company, a.day, a.kind])).toEqual([
+      ['Acme', '2026-12-12', 'follow-up'],
+      ['Acme', '2026-12-15', 'interview'],
+    ]);
+    expect(due[0]).toMatchObject({ notes: 'Ask for feedback', time: null, title: 'Developer' });
+    expect(due[1]).toMatchObject({ time: '14:30' });
+    expect(queries).toHaveLength(1);
+    // Only what Today draws: the query filters on job columns but never reads them.
+    const selected = queries[0].slice(0, queries[0].indexOf(' from '));
+    expect(selected).not.toMatch(/completed_at|updated_at|created_at|location|url_key|applied_at|"jobs"\."notes"|"jobs"\."status"/);
+  });
+
+  it('keeps every overdue item, today and seven days ahead, and nothing later', async () => {
+    const id = await add('Acme');
+    for (const day of ['2026-12-05', '2026-12-12', '2026-12-18', '2026-12-19', '2026-12-20']) {
+      await addActivity(db, id, item(day));
+    }
+    const due = await dueActivities(db, now);
+    expect(due.map((a) => a.day)).toEqual(['2026-12-05', '2026-12-12', '2026-12-18', '2026-12-19']);
+  });
+
+  it('lists a job’s whole schedule in one query, open items first, soonest first', async () => {
+    const id = await add('Acme');
+    await addActivity(db, id, item('2026-12-18', { kind: 'deadline' }));
+    await addActivity(db, id, item('2026-12-12'));
+    await addActivity(db, id, item('2026-12-15', { kind: 'interview', time: '10:00' }));
+    const [done] = await listJobActivities(db, id);
+    await completeActivity(db, done.id);
+    queries.length = 0;
+
+    const items = await listJobActivities(db, id);
+    expect(queries).toHaveLength(1);
+    expect(items.map((a) => [a.kind, a.day, !!a.completedAt])).toEqual([
+      ['interview', '2026-12-15', false],
+      ['deadline', '2026-12-18', false],
+      ['follow-up', '2026-12-12', true],
+    ]);
+  });
+
+  it('never touches the job’s status, whatever the owner schedules', async () => {
+    const id = await add('Acme');
+    await addActivity(db, id, item('2026-12-12'));
+    const before = await db.$count(schema.statusEvents);
+    const [added] = await listJobActivities(db, id);
+    await completeActivity(db, added.id);
+    await reopenActivity(db, added.id);
+    await updateActivity(db, added.id, item('2026-12-14'));
+    await deleteActivity(db, added.id);
+
+    expect((await getJob(db, id))!.job.status).toBe('applied');
+    expect(await db.$count(schema.statusEvents)).toBe(before);
+  });
+
+  it('takes an item off Today when it is done, and back when reopened', async () => {
+    const id = await add('Acme');
+    await addActivity(db, id, item('2026-12-12'));
+    const [added] = await listJobActivities(db, id);
+    await completeActivity(db, added.id);
+    expect(await dueActivities(db, now)).toEqual([]);
+    // Completing twice changes nothing.
+    expect(await completeActivity(db, added.id)).toBe(false);
+    await reopenActivity(db, added.id);
+    expect(await dueActivities(db, now)).toHaveLength(1);
+  });
+
+  it('moves an item to the day the owner entered, and takes it off Today when that day is far off', async () => {
+    const id = await add('Acme');
+    await addActivity(db, id, item('2026-12-12'));
+    const [added] = await listJobActivities(db, id);
+    await updateActivity(db, added.id, { kind: 'follow-up', day: '2027-01-20', time: null, notes: 'Later' });
+    expect(await dueActivities(db, now)).toEqual([]);
+    await updateActivity(db, added.id, { kind: 'deadline', day: '2026-12-14', time: null, notes: 'Sooner' });
+    const [moved] = await listJobActivities(db, id);
+    expect(moved).toMatchObject({ kind: 'deadline', day: '2026-12-14', notes: 'Sooner' });
+    expect(await dueActivities(db, now)).toHaveLength(1);
+  });
+
+  it('refuses to schedule around a job that is gone, and leaves its items alone', async () => {
+    const id = await add('Acme');
+    await addActivity(db, id, item('2026-12-12'));
+    const [added] = await listJobActivities(db, id);
+    await deleteJob(db, id);
+
+    expect(await addActivity(db, id, item('2026-12-14'))).toBe(false);
+    expect(await updateActivity(db, added.id, item('2026-12-14'))).toBe(false);
+    expect(await completeActivity(db, added.id)).toBe(false);
+    expect(await reopenActivity(db, added.id)).toBe(false);
+    // Today shows nothing of it; the row itself is left for the day the job comes back.
+    expect(await dueActivities(db, now)).toEqual([]);
+    expect(await listJobActivities(db, id)).toHaveLength(1);
+    // Deleting the item is still the owner's call.
+    await deleteActivity(db, added.id);
+    expect(await listJobActivities(db, id)).toEqual([]);
+  });
+
+  it('an interview needs a time of day; the other kinds are date-only', () => {
+    expect(checkKindTime({ kind: 'interview', time: null })).toBe('An interview needs a time of day.');
+    expect(checkKindTime({ kind: 'interview', time: '14:30' })).toBeNull();
+    expect(checkKindTime({ kind: 'follow-up', time: '09:00' })).toMatch(/date-only/);
+    expect(checkKindTime({ kind: 'deadline', time: null })).toBeNull();
+  });
+
+  it('rejects days and times that are not real', () => {
+    const input = (over: Record<string, unknown>) => activityInput.safeParse({
+      kind: 'follow-up', day: '2026-12-12', time: null, notes: '', ...over,
+    });
+    expect(input({ day: '2026-02-30' }).success).toBe(false);
+    expect(input({ day: '12-12-2026' }).success).toBe(false);
+    expect(input({ time: '24:00' }).success).toBe(false);
+    expect(input({ time: '9:30' }).success).toBe(false);
+    expect(input({ day: '2026-12-12', time: '09:30', kind: 'interview' }).success).toBe(true);
+  });
+
+  it('migrates the due and per-job indexes', async () => {
+    const indexes = await db.select({ definition: sql<string>`indexdef` })
+      .from(sql`pg_indexes`)
+      .where(sql`tablename = 'job_activities'`);
+
+    expect(indexes.map(({ definition }) => definition)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/job_activities_due.*\(day\).*WHERE.*completed_at IS NULL/),
+      expect.stringMatching(/job_activities_job.*\(job_id\)$/),
+    ]));
+  });
+});
+
+describe('saved posting text and contacts', () => {
+  const now = new Date('2026-12-12T10:00:00Z');
+  /** The panel's value, parsed the way the action parses it. */
+  const reference = (over: Partial<JobReference> = {}): JobReference => {
+    const parsed = parseJobReference({
+      description: 'We are hiring a senior engineer.',
+      contacts: [{ name: 'Anna Weber', role: 'Recruiter', email: 'anna@example.de' }],
+      ...over,
+    });
+    if (!parsed.ok) throw new Error('The test value did not parse.');
+    return parsed.value;
+  };
+  /** One job as it appears in an export or backup file. */
+  const fileJob = (over: Record<string, unknown> = {}) => ({
+    id: 'file-job', company: 'Acme', title: 'Developer', location: '', url: '', urlKey: '', source: '',
+    status: 'applied' as const, notes: '', appliedAt: 1, createdAt: 1, updatedAt: 1,
+    history: [{ status: 'applied' as const, at: 1 }], ...over,
+  });
+  const file = (jobs: object[]) => backupJobs.parse(jobs);
+
+  it('saves what the panel sends, reads it back in one narrow query, and clears back to nothing', async () => {
+    const id = await add('Acme');
+    expect(await saveJobReference(db, id, reference())).toBe(true);
+    queries.length = 0;
+
+    expect(await readJobReference(db, id)).toEqual(reference());
+    expect(queries).toHaveLength(1);
+    // Only what the panel draws; the row's bookkeeping stays out.
+    expect(queries[0]).not.toMatch(/updated_at|created_at/);
+
+    // Clearing both halves is a save too, and it leaves no empty row behind.
+    expect(await saveJobReference(db, id, reference({ description: '', contacts: [] }))).toBe(true);
+    expect(await readJobReference(db, id)).toBeNull();
+    expect(await db.$count(schema.jobReferences)).toBe(0);
+  });
+
+  it('refuses to save behind a job the owner deleted, and keeps what was saved before', async () => {
+    const id = await add('Acme');
+    await saveJobReference(db, id, reference());
+    await deleteJob(db, id);
+
+    expect(await saveJobReference(db, id, reference({ description: 'Too late' }))).toBe(false);
+    // The earlier value waits for the day the job comes back, like the schedule does.
+    expect(await readJobReference(db, id)).toEqual(reference());
+  });
+
+  it('announces each save to open pages', async ({ onTestFinished }) => {
+    const heard: string[] = [];
+    const stop = await db.$client.listen('jobfill_changed', () => heard.push('changed'));
+    onTestFinished(() => stop());
+    const id = await add('Acme');
+
+    await saveJobReference(db, id, reference());
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThanOrEqual(1));
+  });
+
+  it('never reaches the extension sync, whatever the owner saves', async () => {
+    const id = await add('Acme');
+    const cursor = (await pullChanges(db, 0)).cursor;
+    await saveJobReference(db, id, reference());
+    await saveJobReference(db, id, reference({ description: '', contacts: [] }));
+    expect((await pullChanges(db, cursor)).changes).toEqual([]);
+  });
+
+  it('exports posting details and the schedule with each job, and the import takes them back', async () => {
+    const kept = (await addJob(db, { ...blank, company: 'Acme', title: 'Dev', url: 'https://acme.io/jobs/1' }, 'applied')).id;
+    await saveJobReference(db, kept, reference());
+    await addActivity(db, kept, { kind: 'follow-up', day: '2026-12-14', time: null, notes: 'Ask for feedback' });
+    await addActivity(db, kept, { kind: 'interview', day: '2026-12-15', time: '10:00', notes: '' });
+    const [first] = await listJobActivities(db, kept);
+    await completeActivity(db, first.id);
+    // A deleted job takes neither its details nor its schedule into the file.
+    const gone = await add('Gone Co');
+    await saveJobReference(db, gone, reference({ description: 'Private posting' }));
+    await addActivity(db, gone, { kind: 'deadline', day: '2026-12-13', time: null, notes: '' });
+    await deleteJob(db, gone);
+    queries.length = 0;
+
+    const exported = await exportJobs(db);
+    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(4);
+    expect(exported).toHaveLength(1);
+    expect(exported[0]).toMatchObject({
+      id: kept,
+      reference: reference(),
+      activities: [
+        expect.objectContaining({ kind: 'follow-up', day: '2026-12-14', completedAt: expect.any(Number) }),
+        { kind: 'interview', day: '2026-12-15', time: '10:00', notes: '', completedAt: null },
+      ],
+    });
+    expect(JSON.stringify(exported)).not.toMatch(/Private posting|Gone Co|deadline/);
+
+    const json = JSON.parse(exportJson(exported, now));
+    expect(json).toMatchObject({ format: 'jobfill-jobs', version: 2 });
+    await db.delete(schema.statusEvents);
+    await db.delete(schema.jobs);
+    expect(await importJobs(db, file(json.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
+    expect(await readJobReference(db, kept)).toEqual(reference());
+    expect((await listJobActivities(db, kept)).map((a) => [a.kind, a.day, !!a.completedAt])).toEqual([
+      ['interview', '2026-12-15', false],
+      ['follow-up', '2026-12-14', true],
+    ]);
+    // Re-exporting what the import stored reproduces the same file.
+    expect(await exportJobs(db)).toEqual(exported);
+  });
+
+  it('keeps a version 1 file importable, with no details or schedule in it', async () => {
+    expect(await importJobs(db, file([fileJob({ company: 'Old Co' })]))).toEqual({ added: 1, skipped: 0, filled: 0 });
+    expect(await readJobReference(db, 'file-job')).toBeNull();
+    expect(await listJobActivities(db, 'file-job')).toEqual([]);
+  });
+
+  it('refuses a file whose schedule breaks the kind and time rule, before anything is written', () => {
+    // The same two mistakes the add form refuses, refused by the same rule.
+    const noTime = backupJobs.safeParse([{
+      ...fileJob(),
+      activities: [{ kind: 'interview', day: '2026-12-15', time: null, notes: '' }],
+    }]);
+    expect(noTime.success).toBe(false);
+    if (!noTime.success) expect(noTime.error.issues[0].message).toBe('An interview needs a time of day.');
+
+    const withTime = backupJobs.safeParse([{
+      ...fileJob(),
+      activities: [{ kind: 'follow-up', day: '2026-12-14', time: '09:00', notes: '' }],
+    }]);
+    expect(withTime.success).toBe(false);
+    if (!withTime.success) expect(withTime.error.issues[0].message).toBe('Follow-up is date-only, so leave the time empty.');
+
+    // One bad item refuses the whole file, good jobs in it included, so no part is written.
+    const mixed = backupJobs.safeParse([
+      fileJob({ id: 'good-job', company: 'Good Co' }),
+      { ...fileJob({ id: 'bad-job' }), activities: [{ kind: 'interview', day: '2026-12-15', time: null, notes: '' }] },
+    ]);
+    expect(mixed.success).toBe(false);
+  });
+
+  it('keeps an imported item open when the file leaves it open', async () => {
+    expect(await importJobs(db, file([{
+      ...fileJob(),
+      activities: [
+        { kind: 'follow-up', day: '2026-12-14', time: null, notes: '', completedAt: 5 },
+        { kind: 'interview', day: '2026-12-15', time: '10:00', notes: '', completedAt: null },
+        { kind: 'deadline', day: '2026-12-16', time: null, notes: '' },
+      ],
+    }]))).toEqual({ added: 1, skipped: 0, filled: 0 });
+    // A done item keeps its moment; an open one stays null, said so or left out entirely.
+    expect((await listJobActivities(db, 'file-job')).map((a) => [a.kind, a.completedAt?.getTime() ?? null])).toEqual([
+      ['interview', null],
+      ['deadline', null],
+      ['follow-up', 5],
+    ]);
+  });
+
+  it('importing the same file twice changes nothing the second time', async () => {
+    const withDetails = file([{
+      ...fileJob(),
+      reference: reference(),
+      activities: [{ kind: 'follow-up', day: '2026-12-14', time: null, notes: 'Ask for feedback', completedAt: 5 }],
+    }]);
+    expect(await importJobs(db, withDetails)).toEqual({ added: 1, skipped: 0, filled: 0 });
+
+    // The owner edits both halves after the first import; the file's copies are now older.
+    await saveJobReference(db, 'file-job', reference({ description: 'Edited here.' }));
+    await addActivity(db, 'file-job', { kind: 'deadline', day: '2026-12-13', time: null, notes: '' });
+
+    expect(await importJobs(db, withDetails)).toEqual({ added: 0, skipped: 1, filled: 0 });
+    expect(await readJobReference(db, 'file-job')).toEqual(reference({ description: 'Edited here.' }));
+    expect((await listJobActivities(db, 'file-job')).map((a) => [a.kind, a.day, !!a.completedAt])).toEqual([
+      ['deadline', '2026-12-13', false],
+      ['follow-up', '2026-12-14', true],
+    ]);
+  });
+
+  it('brings a backup job’s details and schedule to the live job it lands on, without overwriting', async () => {
+    const twin = (await addJob(db, { ...blank, company: 'Other name', url: 'https://twin.example/jobs/1' }, 'applied')).id;
+    await addActivity(db, twin, { kind: 'follow-up', day: '2026-12-12', time: null, notes: 'Nudge' });
+    const backup = file([{
+      ...fileJob({ company: 'Different Co', url: 'https://twin.example/jobs/1' }),
+      reference: reference(),
+      activities: [
+        { kind: 'follow-up', day: '2026-12-12', time: null, notes: 'Nudge' },
+        { kind: 'interview', day: '2026-12-16', time: '14:30', notes: 'Panel' },
+      ],
+    }]);
+
+    expect(await importJobs(db, backup)).toEqual({ added: 0, skipped: 1, filled: 1 });
+    expect(await readJobReference(db, twin)).toEqual(reference());
+    // The identical item did not double; the new one arrived.
+    expect((await listJobActivities(db, twin)).map((a) => [a.kind, a.day, a.notes])).toEqual([
+      ['follow-up', '2026-12-12', 'Nudge'],
+      ['interview', '2026-12-16', 'Panel'],
+    ]);
+    // Re-importing still changes nothing.
+    expect(await importJobs(db, backup)).toEqual({ added: 0, skipped: 1, filled: 0 });
+  });
+
+  it('gives a job already here nothing when its row in the file is empty, and skips deleted jobs', async () => {
+    const twin = (await addJob(db, { ...blank, company: 'Twin Co', url: 'https://twin.example/jobs/2' }, 'applied')).id;
+    const gone = await add('Gone Co');
+    await deleteJob(db, gone);
+
+    expect(await importJobs(db, file([
+      fileJob({ company: 'Twin Co', url: 'https://twin.example/jobs/2' }),
+      fileJob({ id: gone, company: 'Gone Co', reference: reference({ description: 'Not back' }), activities: [{ kind: 'follow-up', day: '2026-12-14', time: null, notes: '' }] }),
+    ]))).toEqual({ added: 0, skipped: 2, filled: 0 });
+    expect(await readJobReference(db, twin)).toBeNull();
+    expect(await readJobReference(db, gone)).toBeNull();
+    expect(await listJobActivities(db, gone)).toEqual([]);
+  });
+
+  it('stores no empty reference row, on a new job or one already here', async () => {
+    // The value parses but holds nothing: whitespace for text, a contact row nobody typed.
+    const empty = reference({ description: '   ', contacts: [{ name: '', role: '', email: '' }] });
+    const twin = (await addJob(db, { ...blank, company: 'Twin Co', url: 'https://twin.example/jobs/3' }, 'applied')).id;
+
+    expect(await importJobs(db, file([
+      fileJob({ id: 'empty-new', company: 'Empty Co', reference: empty }),
+      fileJob({ id: 'file-twin', company: 'Other name', url: 'https://twin.example/jobs/3', reference: empty }),
+    ]))).toEqual({ added: 1, skipped: 1, filled: 0 });
+    expect(await db.$count(schema.jobReferences)).toBe(0);
+    expect(await readJobReference(db, 'empty-new')).toBeNull();
+    expect(await readJobReference(db, twin)).toBeNull();
+
+    // The empty value never claimed the row, so a later file with something to say fills in.
+    expect(await importJobs(db, file([
+      fileJob({ id: 'file-twin', company: 'Other name', url: 'https://twin.example/jobs/3', reference: reference() }),
+    ]))).toEqual({ added: 0, skipped: 1, filled: 1 });
+    expect(await readJobReference(db, twin)).toEqual(reference());
+  });
+
+  it('imports details and a schedule without sending them to the extension sync', async () => {
+    await importJobs(db, file([{
+      ...fileJob(),
+      reference: reference(),
+      activities: [{ kind: 'interview', day: '2026-12-15', time: '10:00', notes: '', completedAt: 7 }],
+    }]));
+    const pulled = await pullChanges(db, 0);
+    expect(pulled.changes).toEqual([expect.objectContaining({ kind: 'upsert', job: expect.objectContaining({ id: 'file-job' }) })]);
+    // The change carries the job the extension knows, and nothing only the web app keeps.
+    expect(JSON.stringify(pulled)).not.toMatch(/reference|activities|anna@example\.de|Anna Weber/);
   });
 });

@@ -28,6 +28,30 @@ export function ago(d: Date, now = new Date()): string {
 /** `ago` for the middle of a sentence: "last yesterday" reads wrong, but "last 24 Nov" must keep its capital. */
 export const agoInline = (d: Date, now = new Date()) => ago(d, now).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
 
+/** A stored calendar day plus n days, still a calendar day. Counted in UTC, so no time zone can shift it. */
+export const dayPlus = (day: string, n: number) =>
+  new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+
+const dayWords = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+const dayWordsYear = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+
+/**
+ * A stored calendar day, for the owner to read: "Today", "Tomorrow", "Mon 14 Dec", or how many
+ * days it is overdue. Formatted in UTC so the day shows as itself wherever the server runs.
+ */
+export function dayLabel(day: string, now = new Date()): string {
+  const today = dayOf(now);
+  if (day === today) return 'Today';
+  if (day > today) {
+    if (day === dayPlus(today, 1)) return 'Tomorrow';
+    return day.slice(0, 4) === today.slice(0, 4)
+      ? dayWords.format(new Date(`${day}T12:00:00Z`))
+      : dayWordsYear.format(new Date(`${day}T12:00:00Z`));
+  }
+  const over = (Date.parse(`${today}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / DAY;
+  return over === 1 ? 'Yesterday' : `${over} days overdue`;
+}
+
 export const shortDate = (d: Date) =>
   new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', year: 'numeric' }).format(d);
 

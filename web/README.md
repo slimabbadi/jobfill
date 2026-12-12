@@ -24,6 +24,48 @@ alone and removes what it started. It builds the extension if `dist/chrome-mv3` 
 browser once (`pnpm exec playwright install chromium`) or `E2E_CHROMIUM=/usr/bin/chromium`. Stop `pnpm dev` in `web/`
 first, since Next allows one dev server per checkout. Failures leave traces and screenshots in `e2e/output`.
 
+## Schedule follow-ups, deadlines and interviews
+
+**Schedule** on a job's page keeps that job's follow-up, application deadline and interview. An
+interview takes a time of day; the other two are date-only. Notes are optional. An open item can be
+edited, marked **Done** or deleted; a done item can be reopened or deleted.
+
+Today lists open items from every overdue one through the next seven days, grouped as **Overdue**,
+**Today** and **Next 7 days**; a row opens its job. An item leaves that list once you mark it done,
+and every item for a job leaves when the job is deleted, rejected or withdrawn.
+
+These items are web-only: they are not synced to the extension, and none of them changes a job's
+status. Jobfill sends no email or push notification about them, so Today is the reminder.
+[lib/activities.ts](lib/activities.ts) holds the window and the queries.
+
+## Analytics
+
+**Analytics** counts the applications you sent in a date range and how far those jobs got. It opens
+on the last 12 weeks; **From** and **To** choose another range and **Show** applies it. Weeks run
+Monday to Sunday in the time zone the app uses, and the end date can't be after today. A range
+longer than a year is shortened to its last 366 days; a range the page can't read falls back to
+those 12 weeks.
+
+- **Weekly applications** counts what you sent in each week of the range, so a week at either edge
+  only counts the days that fall inside it.
+- **What came back** shows Sent, Heard back, Interviewed and Offers, each as a share of Sent.
+
+All of it comes from the status changes you confirmed, not from email replies. Each job counts once:
+heard back means it ever reached interviewing, offer or rejected; interviewed includes offers, and
+a rejection alone isn't an interview. Jobs you never sent and deleted jobs stay out. See
+[lib/analytics.ts](lib/analytics.ts).
+
+## Posting text and recruiter contacts
+
+A job's page also keeps the posting's text and its recruiter contacts, typed or pasted by hand:
+nothing is scraped from the posting, and a contact only ever becomes a mail draft. A contact is a
+name, a role and an email; a name or an email is enough, and a role on its own is refused. Jobfill
+keeps up to 20,000 characters of posting text and 20 contacts per job.
+
+Like the schedule, these are web-only: they are not synced to the extension and never change a
+job's status. [lib/job-reference.ts](lib/job-reference.ts) holds the limits and validation, and
+[lib/references.ts](lib/references.ts) reads and saves them.
+
 ## Connect Gmail
 
 A worker runs next to the web app and keeps it up to date with Gmail:
