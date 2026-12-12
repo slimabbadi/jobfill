@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
 import { eq, sql } from 'drizzle-orm';
 import * as schema from '@/lib/db/schema';
 import { addJob } from '@/lib/jobs';
-import { guessMapping, parseCsv } from '@/lib/csv-file';
+import { dayOf } from '@/lib/dates';
+import { stageSpans } from '@/lib/analytics';
+import {
+  MAX_CSV_BYTES, csvFileSizeError, detectDelimiter, guessMapping, parseCsv,
+  type ParsedCsvRow,
+} from '@/lib/csv-file';
 import { importCsv, previewCsvImport } from '@/lib/csv-import';
 import { testDatabase } from './fixtures/database';
 
@@ -18,14 +24,45 @@ const mapping = {
 const row = (over: Partial<Record<number, string>> = {}) =>
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((index) => over[index] ?? '');
 
-const input = (rows: string[][], withStatus = false) => ({ headers: HEADERS, rows, mapping, withStatus });
+const input = (rows: string[][] | ParsedCsvRow[], withStatus = false) => ({
+  headers: HEADERS,
+  rows: rows.map((entry, index) => (Array.isArray(entry) ? { line: index + 2, cells: entry } : entry)),
+  mapping,
+  withStatus,
+});
 const now = new Date('2026-12-12T10:00:00Z');
 
 describe('CSV parsing and mapping', () => {
   it('reads quoted cells, escaped quotes, newlines inside a cell and a byte order mark', () => {
     const parsed = parseCsv('\uFEFFCompany,Role,Notes\r\n"Müller & Söhne, GmbH","Engineer","Said ""hi"", then\nwaited"\r\n');
+    expect(parsed.delimiter).toBe(',');
+    expect(parsed.error).toBeUndefined();
     expect(parsed.headers).toEqual(['Company', 'Role', 'Notes']);
-    expect(parsed.rows).toEqual([['Müller & Söhne, GmbH', 'Engineer', 'Said "hi", then\nwaited']]);
+    expect(parsed.rows).toEqual([{ line: 2, cells: ['Müller & Söhne, GmbH', 'Engineer', 'Said "hi", then\nwaited'] }]);
+  });
+
+  it('detects a semicolon or tab header', () => {
+    expect(detectDelimiter('Company;Role;Notes\nAcme;Engineer;Hi')).toBe(';');
+    expect(detectDelimiter('Company\tRole\nAcme\tEngineer')).toBe('\t');
+    expect(detectDelimiter('Company,Role\nAcme;Engineer')).toBe(',');
+    expect(parseCsv('Company;Role\n"Acme, Inc.";Engineer').rows)
+      .toEqual([{ line: 2, cells: ['Acme, Inc.', 'Engineer'] }]);
+  });
+
+  it('records the physical line a step starts on, past blank lines and multi-line cells', () => {
+    const parsed = parseCsv('Company,Role\n\nAcme,"Line one\nLine two"\n\nBeta,Dev\n');
+    expect(parsed.rows).toEqual([
+      { line: 3, cells: ['Acme', 'Line one\nLine two'] },
+      { line: 6, cells: ['Beta', 'Dev'] },
+    ]);
+  });
+
+  it('treats a quote in the middle of a cell as text and reports an unterminated quote', () => {
+    expect(parseCsv('Company,Role\nAcme,Senior "Engineer"').rows).toEqual([
+      { line: 2, cells: ['Acme', 'Senior "Engineer"'] },
+    ]);
+    expect(parseCsv('Company,Role\nAcme,"Engineer').error).toMatch(/ends inside a quoted cell/);
+    expect(parseCsv('Company,Role\n"Acme,Engineer').error).toMatch(/ends inside a quoted cell/);
   });
 
   it('matches common column names, English and German', () => {
@@ -48,6 +85,7 @@ describe('CSV import', () => {
       row({ 0: 'Bad date', 3: 'Applied', 4: '12/01/2026' }),
       row({ 0: 'No date', 3: 'Applied' }),
       row({ 0: 'Bad place', 9: 'Moon base' }),
+      row({ 0: 'Invisible\u0000Co' }),
     ]), now);
 
     expect(preview.ready).toBe(1);
@@ -58,6 +96,7 @@ describe('CSV import', () => {
       { line: 6, reason: 'Applied date is not a day in YYYY-MM-DD form.' },
       { line: 7, reason: 'Status “Applied” needs an applied date.' },
       { line: 8, reason: 'Unknown arrangement “Moon base”. Use on-site, hybrid or remote.' },
+      { line: 9, reason: 'Remove the invisible characters from this row.' },
     ]);
     expect(await db.$count(schema.jobs)).toBe(0);
     expect(await db.$count(schema.statusEvents)).toBe(0);
@@ -85,19 +124,26 @@ describe('CSV import', () => {
     expect(events.map((event) => event.status)).toEqual(['saved', 'saved']);
   });
 
-  it('keeps the file’s status and timeline when the owner confirms it', async () => {
+  it('keeps the file’s status on the file’s day, with one event and no invented stage span', async () => {
     const result = await importCsv(db, input([
       row({ 0: 'Offered', 1: 'Engineer', 3: 'Offer', 4: '2026-12-01' }),
+      row({ 0: 'Interviewed', 1: 'Engineer', 3: 'Interviewing', 4: '2026-12-03' }),
     ], true), now);
 
-    expect(result).toMatchObject({ added: 1, withStatus: 1, saved: 0 });
-    const [job] = await db.select().from(schema.jobs);
-    expect(job).toMatchObject({ status: 'offer' });
-    expect(job.appliedAt?.toISOString().slice(0, 10)).toBe('2026-12-01');
-    const events = await db.select({ status: schema.statusEvents.status })
-      .from(schema.statusEvents).where(eq(schema.statusEvents.jobId, job.id))
-      .orderBy(schema.statusEvents.at);
-    expect(events.map((event) => event.status)).toEqual(['applied', 'offer']);
+    expect(result).toMatchObject({ added: 2, withStatus: 2, saved: 0 });
+    const jobs = await db.select().from(schema.jobs);
+    for (const job of jobs) {
+      expect(dayOf(job.appliedAt!)).toBe(job.company === 'Offered' ? '2026-12-01' : '2026-12-03');
+      const events = await db.select({ status: schema.statusEvents.status, at: schema.statusEvents.at })
+        .from(schema.statusEvents).where(eq(schema.statusEvents.jobId, job.id));
+      expect(events).toHaveLength(1);
+      expect(events[0].status).toBe(job.status);
+      // The import never invents a later event, and never dates one before the application.
+      expect(events[0].at.getTime()).toBeLessThanOrEqual(now.getTime());
+      expect(events[0].at.getTime()).toBeGreaterThanOrEqual(job.appliedAt!.getTime());
+      // One event means the imported row contributes no completed stage span.
+      expect(stageSpans(events)).toEqual([]);
+    }
   });
 
   it('leaves an existing job alone, by link or by company and role, and keeps the first repeated row', async () => {
@@ -144,10 +190,47 @@ describe('CSV import', () => {
     expect(await db.$count(schema.statusEvents)).toBe(0);
   });
 
+  it('writes a batch of rows with one insert per table per chunk, not one per row', async () => {
+    const rows = Array.from({ length: 12 }, (_, index) =>
+      row({ 0: `Batch ${index}`, 1: 'Engineer' }));
+    queries.length = 0;
+
+    expect((await importCsv(db, input(rows), now)).added).toBe(12);
+
+    // Advisory lock, existing-jobs read, one jobs insert and one events insert.
+    expect(queries).toHaveLength(4);
+    expect(queries.filter((query) => /^insert into "jobs"/i.test(query))).toHaveLength(1);
+    expect(queries.filter((query) => /^insert into "status_events"/i.test(query))).toHaveLength(1);
+  });
+
   it('refuses a mapping with neither company nor role, before reading any row', async () => {
     await expect(previewCsvImport(db, {
-      headers: ['Notes'], rows: [['Just a note']], mapping: { notes: 0 }, withStatus: false,
+      headers: ['Notes'], rows: [{ line: 2, cells: ['Just a note'] }], mapping: { notes: 0 }, withStatus: false,
     }, now)).rejects.toThrow('Map a Company or Role column before importing.');
     expect(await db.$count(schema.jobs)).toBe(0);
+  });
+
+  it('refuses an oversized file before reading it, in line with the server action limit', () => {
+    expect(csvFileSizeError(MAX_CSV_BYTES)).toBeNull();
+    expect(csvFileSizeError(MAX_CSV_BYTES + 1)).toBe('That file is 2.0 MB. Choose a CSV up to 2 MB, or split it into smaller files.');
+  });
+
+  it('never throws on arbitrary cells: every row is imported or rejected with a reason', async () => {
+    const cell = fc.oneof(
+      fc.string({ maxLength: 40 }),
+      fc.constantFrom('\u0000', '\u0001', '\u0007', '\u007F', '\t', '\n', '"', ',', ';', '=', ''),
+    );
+    await fc.assert(fc.asyncProperty(
+      fc.array(fc.array(cell, { minLength: 12, maxLength: 12 }), { minLength: 1, maxLength: 5 }),
+      async (rows) => {
+        const parsedRows = rows.map((cells, index) => ({ line: index + 2, cells }));
+        const result = await importCsv(db, input(parsedRows), now);
+        expect(result.added + result.rejected.length + result.duplicates.length).toBe(parsedRows.length);
+        for (const rejection of [...result.rejected, ...result.duplicates]) {
+          expect(rejection.line).toBeGreaterThanOrEqual(2);
+          expect(rejection.reason.length).toBeGreaterThan(0);
+        }
+      },
+    ), { numRuns: 40 });
   });
 });

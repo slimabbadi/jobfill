@@ -187,20 +187,21 @@ export async function importAction(jobs: unknown): Promise<string> {
 export type CsvPreviewResult = { ok: true; preview: CsvPreview } | { ok: false; message: string };
 export type CsvImportResultMessage = { ok: true; result: CsvImportResult } | { ok: false; message: string };
 
-const csvFailure = (error: unknown) => ({
-  ok: false as const,
-  message: error instanceof Error ? error.message : 'The spreadsheet couldn’t be read.',
-});
+/** The mapping is the owner's own choice; every other failure gets a plain message, not internals. */
+const mapped = (input: ReturnType<typeof csvImportInput.parse>) =>
+  typeof input.mapping.company === 'number' || typeof input.mapping.title === 'number';
 
 /** The dry run for a spreadsheet: validates and finds duplicates without writing anything. */
 export async function previewCsvImportAction(input: unknown): Promise<CsvPreviewResult> {
   await requireOwner();
   const parsed = csvImportInput.safeParse(input);
   if (!parsed.success) return { ok: false, message: 'That file is too large or not a spreadsheet.' };
+  if (!mapped(parsed.data)) return { ok: false, message: 'Map a Company or Role column before importing.' };
   try {
     return { ok: true, preview: await previewCsvImport(db, parsed.data) };
   } catch (error) {
-    return csvFailure(error);
+    console.error('CSV preview failed', error);
+    return { ok: false, message: 'The spreadsheet couldn’t be checked, so nothing was written.' };
   }
 }
 
@@ -209,13 +210,15 @@ export async function importCsvAction(input: unknown): Promise<CsvImportResultMe
   await requireOwner();
   const parsed = csvImportInput.safeParse(input);
   if (!parsed.success) return { ok: false, message: 'That file is too large or not a spreadsheet.' };
+  if (!mapped(parsed.data)) return { ok: false, message: 'Map a Company or Role column before importing.' };
   try {
     const result = await importCsv(db, parsed.data);
     await rematchCached(db, undefined, await currentJudge(db));
     refresh();
     return { ok: true, result };
   } catch (error) {
-    return csvFailure(error);
+    console.error('CSV import failed', error);
+    return { ok: false, message: 'Nothing was imported. Check your connection and try again.' };
   }
 }
 

@@ -1,5 +1,7 @@
 import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { sourceLabel } from '@shared/list-view';
 import type { Status } from '@shared/types';
+import { STATUSES } from '@shared/types';
 import type { Db } from './db';
 import { jobs, statusEvents } from './db/schema';
 import { dayOf, timeZone } from './dates';
@@ -215,22 +217,32 @@ export async function analytics(db: Db, range: AnalyticsRange, zone = timeZone):
   ]);
 
   const counts = new Map(rows.map((row) => [row.week, Number(row.count)]));
+  // The page labels a source through `sourceLabel`; group by that label so two spellings of one
+  // site are one row instead of two that each look incomplete.
+  const byLabel = new Map<string, SourcePoint>();
+  for (const row of sources) {
+    const label = row.source ? sourceLabel(row.source) : '';
+    const point = byLabel.get(label) ?? { source: label, sent: 0, interviewing: 0 };
+    point.sent += Number(row.sent);
+    point.interviewing += Number(row.interviewing);
+    byLabel.set(label, point);
+  }
   return {
     weeks: weekStarts(range).map((week) => ({ week, count: counts.get(week) ?? 0 })),
     sent: Number(totals?.sent ?? 0),
     heard: Number(totals?.heard ?? 0),
     interviewing: Number(totals?.interviewing ?? 0),
     offers: Number(totals?.offers ?? 0),
-    sources: sources.map((row) => ({
-      source: row.source,
-      sent: Number(row.sent),
-      interviewing: Number(row.interviewing),
-    })),
-    stages: stages.map((row) => ({
-      status: row.status,
-      days: Number(row.days),
-      spans: Number(row.spans),
-    })),
+    sources: [...byLabel.values()].sort((a, b) =>
+      b.sent - a.sent || a.source.localeCompare(b.source)),
+    // Pipeline order (saved, applied, interviewing, offer…) rather than alphabetical.
+    stages: stages
+      .map((row) => ({
+        status: row.status,
+        days: Number(row.days),
+        spans: Number(row.spans),
+      }))
+      .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status)),
   };
 }
 

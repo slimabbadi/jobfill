@@ -2,8 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { STATUS_LABEL } from '@shared/types';
-import { CSV_FIELDS, MAX_CSV_ROWS, guessMapping, parseCsv } from '@/lib/csv-file';
-import type { CsvField, CsvMapping } from '@/lib/csv-file';
+import { CSV_FIELDS, MAX_CSV_ROWS, csvFileSizeError, guessMapping, parseCsv } from '@/lib/csv-file';
+import type { CsvField, CsvMapping, ParsedCsvRow } from '@/lib/csv-file';
 import type { CsvPreview } from '@/lib/csv-import';
 import { importCsvAction, previewCsvImportAction } from '@/lib/actions';
 import styles from './csv-import.module.css';
@@ -11,7 +11,7 @@ import styles from './csv-import.module.css';
 interface Parsed {
   name: string;
   headers: string[];
-  rows: string[][];
+  rows: ParsedCsvRow[];
 }
 
 type MappingState = Record<CsvField, string>;
@@ -65,16 +65,26 @@ export function CsvImport() {
   async function read(chosen: File) {
     setMessage('');
     setPreview(null);
+    // Refuse an oversized file before reading it into memory or sending it to the server.
+    const tooLarge = csvFileSizeError(chosen.size);
+    if (tooLarge) {
+      reset();
+      setMessage(tooLarge);
+      return;
+    }
     try {
       const parsed = parseCsv(await chosen.text());
-      if (!parsed.headers.length || !parsed.rows.length) {
+      if (parsed.error) {
+        reset();
+        setMessage(parsed.error);
+      } else if (!parsed.headers.length || !parsed.rows.length) {
         reset();
         setMessage('That file has no rows to import. The first line must be the column names.');
       } else if (parsed.rows.length > MAX_CSV_ROWS) {
         reset();
         setMessage(`That file has more than ${MAX_CSV_ROWS} rows. Split it and import the parts.`);
       } else {
-        setFile({ name: chosen.name, ...parsed });
+        setFile({ name: chosen.name, headers: parsed.headers, rows: parsed.rows });
         setMapping(mappingState(guessMapping(parsed.headers)));
       }
     } catch {

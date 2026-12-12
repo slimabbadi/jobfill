@@ -4,6 +4,7 @@ import { STATUS_LABEL, STATUSES } from '@shared/types';
 import type { Arrangement } from '@shared/types';
 import { norm, tagList } from '@shared/text';
 import { urlKey } from '@shared/job';
+import { INVISIBLE } from './job-reference';
 
 /** The columns a spreadsheet can fill. Any of them may be left unmapped except Company or Role. */
 export const CSV_FIELDS = [
@@ -26,15 +27,97 @@ export type CsvField = (typeof CSV_FIELDS)[number]['key'];
 export type CsvMapping = Partial<Record<CsvField, number>>;
 
 export const MAX_CSV_ROWS = 5000;
+/**
+ * A file the browser accepts. The server action body is allowed 6 MB (web/next.config.ts):
+ * the JSON body repeats the file's text with escaping, which can double it, so it needs headroom.
+ */
+export const MAX_CSV_BYTES = 2_000_000;
 const MAX_HEADERS = 50;
+const MAX_CELL = 20_000;
 
-/** A quoted CSV whose cells may hold commas, quotes and newlines, as spreadsheets write them. */
-export function parseCsv(text: string): { headers: string[]; rows: string[][] } {
+/** The reason a chosen file is refused before it is read, or null when it is within the limit. */
+export function csvFileSizeError(size: number): string | null {
+  if (size <= MAX_CSV_BYTES) return null;
+  const mb = (size / 1_000_000).toFixed(1);
+  return `That file is ${mb} MB. Choose a CSV up to 2 MB, or split it into smaller files.`;
+}
+
+export type CsvDelimiter = ',' | ';' | '\t';
+
+/** One logical row and the physical line it starts on, so a rejected multi-line row is findable. */
+export interface ParsedCsvRow {
+  line: number;
+  cells: string[];
+}
+
+export interface ParsedCsv {
+  headers: string[];
+  rows: ParsedCsvRow[];
+  delimiter: CsvDelimiter;
+  /** Set when the file ends inside a quoted cell. Nothing should be imported from it. */
+  error?: string;
+}
+
+const DELIMITERS: CsvDelimiter[] = [',', ';', '\t'];
+
+/** How many delimiters this candidate finds on the header line, ignoring quoted sections. */
+function delimiterScore(text: string, delimiter: CsvDelimiter): number {
+  let quoted = false;
+  let cellStart = true;
+  let score = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') i++;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"' && cellStart) {
+      quoted = true;
+      cellStart = false;
+      continue;
+    }
+    if (char === '\n' || char === '\r') break;
+    if (char === delimiter) {
+      score++;
+      cellStart = true;
+      continue;
+    }
+    cellStart = false;
+  }
+  return score;
+}
+
+/** The header's delimiter: comma, semicolon or tab, whichever separates its cells most. */
+export function detectDelimiter(text: string): CsvDelimiter {
+  let best: CsvDelimiter = ',';
+  let score = 0;
+  for (const delimiter of DELIMITERS) {
+    const found = delimiterScore(text, delimiter);
+    if (found > score) {
+      best = delimiter;
+      score = found;
+    }
+  }
+  return best;
+}
+
+/**
+ * A quoted CSV whose cells may hold the delimiter, quotes and newlines, as spreadsheets write
+ * them. A quote opens quoting only at the start of a cell; anywhere else it is literal text.
+ * An unterminated quote is reported instead of importing half a file.
+ */
+export function parseCsv(text: string): ParsedCsv {
   const clean = text.replace(/^\uFEFF/, '');
-  const rows: string[][] = [];
+  const delimiter = detectDelimiter(clean);
+  const records: ParsedCsvRow[] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let cellStart = true;
+  let line = 1;
+  let rowLine = 1;
+
   for (let i = 0; i < clean.length; i++) {
     const char = clean[i];
     if (quoted) {
@@ -43,30 +126,47 @@ export function parseCsv(text: string): { headers: string[]; rows: string[][] } 
         i++;
       } else if (char === '"') {
         quoted = false;
+        cellStart = false;
       } else {
+        if (char === '\n') line++;
         cell += char;
       }
       continue;
     }
-    if (char === '"') quoted = true;
-    else if (char === ',') {
+    if (char === '"' && cellStart) {
+      quoted = true;
+      cellStart = false;
+    } else if (char === delimiter) {
       row.push(cell);
       cell = '';
+      cellStart = true;
     } else if (char === '\n' || char === '\r') {
       if (char === '\r' && clean[i + 1] === '\n') i++;
       row.push(cell);
-      cell = '';
-      if (row.some((value) => value.trim())) rows.push(row);
+      if (row.some((value) => value.trim())) records.push({ line: rowLine, cells: row });
       row = [];
-    } else cell += char;
+      cell = '';
+      cellStart = true;
+      line++;
+      rowLine = line;
+    } else {
+      cell += char;
+      cellStart = false;
+    }
   }
   row.push(cell);
-  if (row.some((value) => value.trim())) rows.push(row);
-  const [headers = [], ...body] = rows;
-  const width = Math.max(headers.length, ...body.map((line) => line.length), 0);
+  if (row.some((value) => value.trim())) records.push({ line: rowLine, cells: row });
+
+  const [head, ...body] = records;
+  const width = Math.max(head?.cells.length ?? 0, ...body.map((entry) => entry.cells.length), 0);
   return {
-    headers: Array.from({ length: width }, (_, index) => (headers[index] ?? '').trim()),
-    rows: body.map((line) => Array.from({ length: width }, (_, index) => line[index] ?? '')),
+    headers: Array.from({ length: width }, (_, index) => (head?.cells[index] ?? '').trim()),
+    rows: body.map((entry) => ({
+      line: entry.line,
+      cells: Array.from({ length: width }, (_, index) => entry.cells[index] ?? ''),
+    })),
+    delimiter,
+    ...(quoted ? { error: 'The file ends inside a quoted cell. Close the quote and try again.' } : {}),
   };
 }
 
@@ -124,7 +224,8 @@ export interface CsvRow {
   status: Status;
   /** True when the file named a status; a blank cell means saved. */
   statusGiven: boolean;
-  appliedAt: Date | null;
+  /** A calendar day in the owner's zone; the server turns it into a moment with dayMoment. */
+  appliedDay: string | null;
 }
 
 export interface CsvRejection {
@@ -169,7 +270,7 @@ function sourceOf(value: string, url: string): string {
  * rest of the file still goes in, together, in one transaction.
  */
 export function validateCsvRows(
-  rows: string[][],
+  rows: ParsedCsvRow[],
   mapping: CsvMapping,
   now = new Date(),
   /** Today in the owner's time zone; passed in so this stays usable in the browser. */
@@ -177,14 +278,20 @@ export function validateCsvRows(
 ): { rows: CsvRow[]; rejected: CsvRejection[] } {
   const accepted: CsvRow[] = [];
   const rejected: CsvRejection[] = [];
-  const cell = (row: string[], field: CsvField) => {
+  const mapped = Object.values(mapping).filter((index): index is number => typeof index === 'number');
+  const cell = (row: ParsedCsvRow, field: CsvField) => {
     const index = mapping[field];
-    return index === undefined ? '' : (row[index] ?? '').trim();
+    return index === undefined ? '' : (row.cells[index] ?? '').trim();
   };
 
-  rows.forEach((row, index) => {
-    const line = index + 2;
+  rows.forEach((row) => {
+    const line = row.line;
     const reject = (reason: string) => rejected.push({ line, reason });
+
+    // Postgres text cannot hold NUL, and the other C0 controls would hide text.
+    if (mapped.some((index) => INVISIBLE.test(row.cells[index] ?? ''))) {
+      return reject('Remove the invisible characters from this row.');
+    }
 
     const company = cell(row, 'company');
     const title = cell(row, 'title');
@@ -212,13 +319,13 @@ export function validateCsvRows(
     if (!status) return reject(`Unknown status “${statusText}”.`);
 
     const appliedText = cell(row, 'applied');
-    let appliedAt: Date | null = null;
+    let appliedDay: string | null = null;
     if (appliedText) {
       if (!isDay(appliedText)) return reject('Applied date is not a day in YYYY-MM-DD form.');
-      appliedAt = new Date(`${appliedText}T12:00:00Z`);
       if (appliedText > today) return reject('Applied date is in the future.');
+      appliedDay = appliedText;
     }
-    if (sent(status) && !appliedAt) return reject(`Status “${STATUS_LABEL[status]}” needs an applied date.`);
+    if (sent(status) && !appliedDay) return reject(`Status “${STATUS_LABEL[status]}” needs an applied date.`);
 
     const arrangementText = cell(row, 'arrangement').toLowerCase();
     const arrangement = arrangementText ? ARRANGEMENT_WORDS[arrangementText] : null;
@@ -240,7 +347,7 @@ export function validateCsvRows(
 
     accepted.push({
       line, company, title, location, url, source: sourceOf(cell(row, 'source'), url), notes, salary,
-      arrangement, tags, favourite: YES.has(favouriteText), status, statusGiven, appliedAt,
+      arrangement, tags, favourite: YES.has(favouriteText), status, statusGiven, appliedDay,
     });
   });
   return { rows: accepted, rejected };
@@ -269,7 +376,7 @@ const identity = (company: string, title: string) =>
  * company and role is left untouched, and the first of two identical rows in the file wins.
  */
 export function planCsvImport(
-  rows: string[][],
+  rows: ParsedCsvRow[],
   mapping: CsvMapping,
   existing: ExistingJob[],
   now = new Date(),
@@ -313,7 +420,10 @@ export function planCsvImport(
 
 export const csvImportInput = z.object({
   headers: z.array(z.string().max(200)).max(MAX_HEADERS),
-  rows: z.array(z.array(z.string().max(40_000)).max(MAX_HEADERS)).max(MAX_CSV_ROWS),
+  rows: z.array(z.object({
+    line: z.int().min(1).max(10_000_000),
+    cells: z.array(z.string().max(MAX_CELL)).max(MAX_HEADERS),
+  })).max(MAX_CSV_ROWS),
   mapping: z.record(z.string(), z.number().int().min(0).max(MAX_HEADERS - 1).nullable()).default({}),
   withStatus: z.boolean().default(false),
 });

@@ -7,10 +7,19 @@ import {
   csvImportInput, mappingOf, planCsvImport, validateCsvRows,
   type CsvImportInput, type CsvRejection, type CsvRow, type ExistingJob,
 } from './csv-file';
-import { dayOf } from './dates';
+import { dayMoment, dayOf } from './dates';
 import { writeJobs } from './jobs';
 
 export * from './csv-file';
+
+/** Postgres takes at most 65,535 bound parameters; 500 rows stay well inside that. */
+const INSERT_CHUNK = 500;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  return out;
+}
 
 export interface CsvPreview {
   total: number;
@@ -53,9 +62,17 @@ export interface CsvImportResult {
 
 const sent = (status: Status) => status !== 'saved' && status !== 'filled';
 
+interface Addition {
+  id: string;
+  row: CsvRow;
+  status: Status;
+  appliedAt: Date | null;
+}
+
 /**
- * Writes the valid, non-duplicate rows in one transaction. Nothing is written when there is
- * nothing left, and a failure rolls the whole file back rather than leaving half of it behind.
+ * Writes the valid, non-duplicate rows in one transaction, in batches so a long file does not hold
+ * the write lock for one round trip per row. Nothing is written when there is nothing left, and a
+ * failure rolls the whole file back rather than leaving half of it behind.
  */
 export async function importCsv(
   db: Db,
@@ -78,14 +95,19 @@ export async function importCsv(
       // Re-check against live rows inside the lock, so two imports can't add the same job.
       const plan = planCsvImport(parsed.rows, mapping, await existingJobs(tx), now, dayOf(now));
       duplicates = plan.duplicates;
-      const additions: { row: CsvRow; status: Status }[] = plan.insert.map((row) => ({
-        row,
-        status: parsed.withStatus ? row.status : 'saved',
-      }));
-      for (const { row, status } of additions) {
-        const id = crypto.randomUUID();
-        const appliedAt = sent(status) ? row.appliedAt : null;
-        await tx.insert(jobs).values({
+      const additions: Addition[] = plan.insert.map((row) => {
+        const status = parsed.withStatus ? row.status : 'saved';
+        return {
+          id: crypto.randomUUID(),
+          row,
+          status,
+          // dayMoment is the same boundary the form uses, so an imported day keeps its own date.
+          appliedAt: sent(status) && row.appliedDay ? dayMoment(row.appliedDay, now) : null,
+        };
+      });
+
+      for (const batch of chunks(additions, INSERT_CHUNK)) {
+        await tx.insert(jobs).values(batch.map(({ id, row, status, appliedAt }) => ({
           id,
           company: row.company,
           title: row.title,
@@ -102,20 +124,17 @@ export async function importCsv(
           appliedAt,
           createdAt: now,
           updatedAt: now,
-        });
-        if (appliedAt && status !== 'applied') {
-          await tx.insert(statusEvents).values([
-            { id: crypto.randomUUID(), jobId: id, status: 'applied', at: appliedAt },
-            { id: crypto.randomUUID(), jobId: id, status, at: now },
-          ]);
-        } else {
-          await tx.insert(statusEvents).values({
-            id: crypto.randomUUID(), jobId: id, status, at: appliedAt ?? now,
-          });
-        }
-        if (parsed.withStatus && row.statusGiven) withStatus++;
-        inserted++;
+        })));
+        // One event per imported row: the file's status on the day it was sent. No invented
+        // intermediate "applied" event, so the import adds no completed stage span.
+        await tx.insert(statusEvents).values(batch.map(({ id, status, appliedAt }) => ({
+          id: crypto.randomUUID(), jobId: id, status, at: appliedAt ?? now,
+        })));
       }
+      for (const addition of additions) {
+        if (parsed.withStatus && addition.row.statusGiven) withStatus++;
+      }
+      inserted = additions.length;
     });
   }
 

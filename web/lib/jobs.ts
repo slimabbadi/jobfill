@@ -54,11 +54,34 @@ export function listJobs(db: Db) {
   return db.select().from(jobs).where(isNull(jobs.deletedAt)).orderBy(desc(jobs.updatedAt));
 }
 
-/** Company names already on the board, for the Add job and job page autocomplete. */
-export function companyOptions(db: Db) {
-  return db.selectDistinct({ company: jobs.company }).from(jobs)
+/** Most companies the autocomplete offers; older names stay on the jobs but out of the list. */
+export const COMPANY_LIMIT = 500;
+
+/**
+ * Company names already on the board, for the Add job and job page autocomplete. Names that match
+ * after normalisation (case, umlauts, spacing) are one choice, keeping the most recently used
+ * spelling, and the list stops at 500 so it stays cheap to send and draw.
+ */
+export async function companyOptions(db: Db): Promise<{ company: string }[]> {
+  // Group raw spellings by recency first, then de-duplicate by their normalised form. Fetching
+  // twice the cap leaves room for variants without reading the whole table.
+  const rows = await db.select({ company: jobs.company }).from(jobs)
     .where(and(isNull(jobs.deletedAt), sql`btrim(${jobs.company}) <> ''`))
-    .orderBy(asc(jobs.company));
+    .groupBy(jobs.company)
+    .orderBy(sql`max(${jobs.createdAt}) desc`, asc(jobs.company))
+    .limit(COMPANY_LIMIT * 2);
+
+  const seen = new Set<string>();
+  const options: { company: string }[] = [];
+  for (const row of rows) {
+    const company = row.company.trim();
+    const key = norm(company);
+    if (!company || seen.has(key)) continue;
+    seen.add(key);
+    options.push({ company });
+    if (options.length === COMPANY_LIMIT) break;
+  }
+  return options;
 }
 
 /** The board and Today need searchable job fields and only metadata from linked mail. */
@@ -317,17 +340,28 @@ export function importedAppliedEvent(
 export async function updateJob(db: Db, id: string, input: JobInput): Promise<void> {
   const data: JobFields = jobInput.parse(input);
   await writeJobs(db, async (tx) => {
-    const [job] = await tx.select({ id: jobs.id, appliedAt: jobs.appliedAt, createdAt: jobs.createdAt }).from(jobs)
-      .where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    const [job] = await tx.select({
+      id: jobs.id, appliedAt: jobs.appliedAt, createdAt: jobs.createdAt,
+      salary: jobs.salary, arrangement: jobs.arrangement, tags: jobs.tags, favourite: jobs.favourite,
+    }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
     // The form always sends a day, turned into its moment at the input boundary. Saving notes on
     // the same day must not rewrite the moment the application actually went out; only a changed
     // day moves the date sent and its history.
     const next = data.appliedAt;
     const sameDay = !!job?.appliedAt && !!next && dayOf(job.appliedAt) === dayOf(next);
     const appliedAt = !next ? null : sameDay ? job!.appliedAt : next;
+    // A caller that leaves a new field out (an older MCP patch, say) keeps what is stored;
+    // the form always sends them, so clearing one is still possible on purpose.
+    const extras = {
+      salary: input.salary === undefined ? (job?.salary ?? '') : data.salary,
+      arrangement: input.arrangement === undefined ? (job?.arrangement ?? null) : data.arrangement,
+      tags: input.tags === undefined ? (job?.tags ?? []) : data.tags,
+      favourite: input.favourite === undefined ? (job?.favourite ?? false) : data.favourite,
+    };
     await tx.update(jobs)
       .set({
         ...data,
+        ...extras,
         appliedAt,
         urlKey: data.url ? urlKey(data.url) : '',
         updatedAt: sql`greatest(clock_timestamp(), ${jobs.updatedAt} + interval '1 millisecond')`,
@@ -438,6 +472,11 @@ export const backupJobs = z.array(
     createdAt: time,
     updatedAt: time,
     notes: z.string().default(''),
+    // Version 2 files written before these fields existed still import: every one has a default.
+    salary: z.string().max(120).default(''),
+    arrangement: z.enum(ARRANGEMENTS).nullable().default(null),
+    tags: z.array(z.string().max(40)).max(20).default([]),
+    favourite: z.boolean().default(false),
     history: z.array(z.object({ status: z.enum(STATUSES), at: time })).default([]),
     // Version 2 files also carry each job's posting text, contacts and schedule.
     reference: jobReferenceSchema.optional(),

@@ -1,5 +1,5 @@
 {
-  "id": "3c6fc53e-aec5-498d-91dc-92ccb69965ac",
+  "id": "3a8d9b3d-f874-44a2-9013-c6d983d8f9f8",
   "prevId": "0a80fb34-be15-427c-9ec4-00c1e8c51d72",
   "version": "7",
   "dialect": "postgresql",
@@ -775,6 +775,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "jobs_applied": {
+          "name": "jobs_applied",
+          "columns": [
+            {
+              "expression": "applied_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"jobs\".\"deleted_at\" IS NULL AND \"jobs\".\"applied_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -814,11 +830,23 @@
         }
       },
       "indexes": {
-        "status_events_job": {
-          "name": "status_events_job",
+        "status_events_job_at": {
+          "name": "status_events_job_at",
           "columns": [
             {
               "expression": "job_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

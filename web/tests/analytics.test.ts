@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { addJob, deleteJob, getJob, setStatus } from '@/lib/jobs';
 import {
   analytics, defaultRange, durationLabel, rangeLabel, resolveRange, stageDurations, stageSpans,
@@ -136,6 +137,9 @@ describe('analytics data', () => {
     const offered = await sourced('LinkedIn offer', 'https://www.linkedin.com/jobs/view/2', new Date('2026-12-02T09:00:00Z'));
     await setStatus(db, offered, 'offer', new Date('2026-12-06T09:00:00Z'));
     await sourced('LinkedIn silent', 'https://www.linkedin.com/jobs/view/3', new Date('2026-12-03T09:00:00Z'));
+    // A second raw spelling of the same site must fold into its displayed label, not make a row.
+    const variant = await sourced('LinkedIn variant', 'https://www.linkedin.com/jobs/view/5', new Date('2026-12-07T09:00:00Z'));
+    await db.update(schema.jobs).set({ source: 'www.linkedin.com' }).where(eq(schema.jobs.id, variant));
     await sourced('StepStone silent', 'https://www.stepstone.de/jobs/1', new Date('2026-12-04T09:00:00Z'));
     // A rejection alone is not an interview.
     const rejected = await sourced('Direct rejected', '', new Date('2026-12-05T09:00:00Z'));
@@ -148,9 +152,9 @@ describe('analytics data', () => {
     const result = await analytics(db, { from: '2026-12-01', to: '2026-12-31' });
 
     expect(result.sources).toEqual([
-      { source: 'linkedin.com', sent: 3, interviewing: 2 },
+      { source: 'LinkedIn', sent: 4, interviewing: 2 },
       { source: '', sent: 1, interviewing: 0 },
-      { source: 'stepstone.de', sent: 1, interviewing: 0 },
+      { source: 'StepStone', sent: 1, interviewing: 0 },
     ]);
   });
 
@@ -171,6 +175,17 @@ describe('analytics data', () => {
       { status: 'applied', days: 6, spans: 2 },
       { status: 'interviewing', days: 4, spans: 1 },
     ]);
+  });
+
+  it('orders stages by the pipeline, not alphabetically', async () => {
+    const id = (await addJob(db, {
+      ...blank, company: 'Pipeline', appliedAt: null,
+    }, 'saved', new Date('2026-12-01T09:00:00Z'))).id;
+    await setStatus(db, id, 'applied', new Date('2026-12-02T09:00:00Z'));
+    await setStatus(db, id, 'interviewing', new Date('2026-12-03T09:00:00Z'));
+
+    const result = await analytics(db, { from: '2026-12-02', to: '2026-12-31' });
+    expect(result.stages.map((stage) => stage.status)).toEqual(['saved', 'applied']);
   });
 
   it('derives one job’s stage durations from its timeline, averaging a repeated stage', () => {

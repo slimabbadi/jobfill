@@ -39,8 +39,6 @@ export const jobs = pgTable('jobs', {
   index('jobs_revision').on(t.revision),
   // Analytics reads only live, sent jobs inside a range.
   index('jobs_applied').on(t.appliedAt).where(sql`${t.deletedAt} IS NULL AND ${t.appliedAt} IS NOT NULL`),
-  // Company autocomplete on Add job and the job page, live rows only.
-  index('jobs_company').on(t.company).where(sql`${t.deletedAt} IS NULL`),
 ]);
 
 export const jobAliases = pgTable('job_aliases', {
