@@ -451,15 +451,22 @@ it.each<[string, string, Record<string, string | null>, number]>([
   expect(result.status, result.stderr).toBe(status);
 });
 
-/** `gh api repos/o/r/issues/N` for a few issues, so the fetch step runs without a network. */
-const fakeGh = `#!/bin/sh
-case "$2" in
-  repos/o/r/issues/19) echo '{"body":"## Criteria\\n- [ ] Alpha"}' ;;
-  repos/o/r/issues/20) echo '{"body":"No boxes"}' ;;
-  repos/o/r/issues/31) echo '{"pull_request":{},"body":"- [ ] Beta"}' ;;
-  repos/o/r/issues/404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
-  *) echo 'gh: Server Error (HTTP 500)' >&2; exit 1 ;;
-esac
+/**
+ * `gh api repos/o/r/issues/N` for a few issues, so the fetch step runs without a network. In Node, not sh: `echo`
+ * treats backslashes differently in dash (CI) and bash (many dev machines).
+ */
+const fakeGh = `#!/usr/bin/env node
+const issues = {
+  19: { body: '## Criteria\\n- [ ] Alpha' },
+  20: { body: 'No boxes' },
+  31: { pull_request: {}, body: '- [ ] Beta' },
+};
+const number = process.argv[3].replace('repos/o/r/issues/', '');
+if (issues[number]) console.log(JSON.stringify(issues[number]));
+else {
+  console.error(number === '404' ? 'gh: Not Found (HTTP 404)' : 'gh: Server Error (HTTP 500)');
+  process.exitCode = 1;
+}
 `;
 
 function fetchIssues(body: string) {
@@ -470,13 +477,13 @@ function fetchIssues(body: string) {
   writeFileSync(output, '');
   const result = bash(step('Fetch the text'), dir,
     { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: output, PR_BODY: body });
-  return { status: result.status, issues: readFileSync(output, 'utf8').replace(/^issues=/, '').trim() };
+  return { status: result.status, stderr: result.stderr, issues: readFileSync(output, 'utf8').replace(/^issues=/, '').trim() };
 }
 
 it('fetches every referenced issue as data, which the check then reads without a token', () => {
   const body = 'Closes #19 and https://github.com/o/r/issues/20, see #31, #404 and #19.';
   const fetched = fetchIssues(body);
-  expect(fetched.status).toBe(0);
+  expect(fetched.status, fetched.stderr).toBe(0);
   expect(JSON.parse(fetched.issues)).toEqual({ 19: '## Criteria\n- [ ] Alpha', 20: '', 31: null, 404: null });
 
   const check = (prBody: string, issues: string) => spawnSync('node', ['scripts/pr-guards.mjs', 'closing-issues'], {
