@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { closedIssues, closingProblems, openCriteria, SYNC_FILES, SYNC_MESSAGE, syncBoundaryProblem, unmetCriteria } from '../scripts/pr-guards.mjs';
+import { closedIssues, closingProblems, migrationProblem, openCriteria, schemaMigrations, SYNC_FILES, SYNC_MESSAGE, syncBoundaryProblem, unmetCriteria } from '../scripts/pr-guards.mjs';
 import { existsSync } from 'node:fs';
 
 const issue = `## Goal
@@ -102,4 +102,43 @@ it('reports every closed issue with unmet criteria, and skips issues it cannot r
   expect(problems[0]).toContain('Refs #19');
 
   expect(await closingProblems('Refs #19', read)).toEqual([]);
+});
+
+const migrations: Record<string, string> = {
+  'web/drizzle/0017_new_table.sql': 'CREATE TABLE "job_notes" ("id" text PRIMARY KEY);',
+  'web/drizzle/0018_new_column.sql': 'ALTER TABLE "jobs" ADD COLUMN "seen_at" timestamp;',
+  'web/drizzle/0019_index.sql': 'CREATE INDEX "jobs_seen" ON "jobs" ("seen_at");',
+  'web/drizzle/0020_commented.sql': '-- ADD COLUMN later\nCREATE INDEX "x" ON "jobs" ("id");',
+  'web/drizzle/meta/0017_snapshot.json': '{"CREATE TABLE": 1}',
+};
+const read = (file: string) => migrations[file] ?? '';
+const answered = (line: string) => `Done.\n\n${line}\n\n## Closing the issue`;
+
+it('finds only migrations that add a table or column, ignoring indexes, comments and snapshots', () => {
+  expect(schemaMigrations(Object.keys(migrations), read)).toEqual([
+    'web/drizzle/0017_new_table.sql', 'web/drizzle/0018_new_column.sql',
+  ]);
+  expect(schemaMigrations(['web/lib/x.sql', 'web/drizzle/0017_new_table.sql.bak'], () => 'CREATE TABLE a')).toEqual([]);
+});
+
+it('fails a PR that adds a table or column and leaves the derived-data line unanswered', () => {
+  const file = ['web/drizzle/0017_new_table.sql'];
+  const template = 'New column/table derived from existing data? yes/no — if yes, the migration backfills it and a migration test proves it';
+  for (const body of ['', 'No answer here', answered(template), answered('New column/table derived from existing data?'),
+    '<!-- New column/table derived from existing data? no -->']) {
+    expect(migrationProblem(file, read, body), body).toContain('web/drizzle/0017_new_table.sql');
+  }
+  expect(migrationProblem(file, read, answered('New column/table derived from existing data? yes')))
+    .toContain('without naming the backfill');
+});
+
+it('passes with "no", or "yes" naming the backfill, and when no migration adds a table or column', () => {
+  const file = ['web/drizzle/0018_new_column.sql'];
+  for (const line of ['New column/table derived from existing data? no',
+    'New column/table derived from existing data? **No**, it starts empty',
+    'new column/table derived from existing data? Yes — backfilled in 0018_new_column.sql, tested in web/tests/data.test.ts']) {
+    expect(migrationProblem(file, read, answered(line)), line).toBeUndefined();
+  }
+  expect(migrationProblem(['web/drizzle/0019_index.sql', 'README.md'], read, '')).toBeUndefined();
+  expect(migrationProblem([], read, '')).toBeUndefined();
 });

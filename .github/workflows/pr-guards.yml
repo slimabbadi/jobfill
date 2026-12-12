@@ -1,6 +1,7 @@
 name: PR guards
 
-# Checks that need no judgement: a sync change without PRODUCT.md, and "Closes #N" over unfinished criteria.
+# Checks that need no judgement: a sync change without PRODUCT.md, a new table or column without a backfill answer,
+# and a closing keyword over unfinished criteria.
 # `edited` re-runs the closing-keyword check when the description changes.
 on:
   pull_request:
@@ -48,3 +49,22 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/pr-guards.mjs closing-issues
+
+  migration-backfill:
+    name: Migration backfill is answered
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fail when a new table or column has no backfill answer
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: git diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" -- web/drizzle | node scripts/pr-guards.mjs migration-backfill

@@ -1,6 +1,8 @@
 // Pull-request guards that need no judgement call, run by .github/workflows/pr-guards.yml.
 //   git diff --name-only BASE...HEAD | node scripts/pr-guards.mjs sync-boundary
+//   git diff --name-only --diff-filter=A BASE...HEAD -- web/drizzle | PR_BODY=... node scripts/pr-guards.mjs migration-backfill
 //   PR_BODY=... GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/pr-guards.mjs closing-issues
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /** Files that decide what syncs between the extension and the server. Keep in step with src/lib/sync-contract.ts. */
@@ -55,6 +57,32 @@ export function unmetCriteria(issueBody, prBody) {
   });
 }
 
+const DERIVED_LINE = /derived from existing data\?[ \t]*[*_]*[ \t]*(yes|no)\b(?![ \t]*\/[ \t]*(?:yes|no)\b)([^\n]*)/i;
+
+/** Migrations that add a table or column. Comments are not statements. */
+export function schemaMigrations(addedFiles, read) {
+  return addedFiles.map((file) => file.trim()).filter((file) => /^web\/drizzle\/[^/]+\.sql$/.test(file))
+    .filter((file) => /\b(?:CREATE\s+TABLE|ADD\s+COLUMN)\b/i.test(read(file).replace(/--[^\n]*/g, '')));
+}
+
+/**
+ * The message to fail with when a PR adds a table or column in a migration and its body does not answer the
+ * "derived from existing data?" line: "no", or "yes" with the backfill named. The template's unfilled yes/no does not count.
+ */
+export function migrationProblem(addedFiles, read, prBody) {
+  const migrations = schemaMigrations(addedFiles, read);
+  if (!migrations.length) return undefined;
+  const answer = DERIVED_LINE.exec(withoutComments(prBody ?? ''));
+  if (answer && (answer[1].toLowerCase() === 'no' || /backfill/i.test(answer[2]))) return undefined;
+  const why = answer
+    ? 'You answered yes without naming the backfill: say which migration backfills it and which test proves it.'
+    : 'Answer "New column/table derived from existing data? yes/no" in the PR body (yes, with the backfill and its test; or no).';
+  return [
+    `This PR adds a table or column in ${migrations.join(', ')}. ${why}`,
+    'A table or column derived from existing rows needs a backfill in the migration, or every existing row looks new after deploy.',
+  ].join('\n');
+}
+
 async function issueBody(api, repository, token, number) {
   const response = await fetch(`${api}/repos/${repository}/issues/${number}`, {
     headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -96,6 +124,12 @@ async function main(command) {
     else console.log('No sync-boundary change, or PRODUCT.md changed with it.');
     return problem ? 1 : 0;
   }
+  if (command === 'migration-backfill') {
+    const problem = migrationProblem((await readStdin()).split('\n'), (file) => readFileSync(file, 'utf8'), process.env.PR_BODY ?? '');
+    if (problem) console.error(`::error title=Migration backfill::${problem.split('\n')[0]}\n${problem}`);
+    else console.log('No new table or column in a migration, or the PR answers the backfill question.');
+    return problem ? 1 : 0;
+  }
   if (command === 'closing-issues') {
     const { PR_BODY, GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_API_URL = 'https://api.github.com' } = process.env;
     if (!GITHUB_REPOSITORY) throw new Error('GITHUB_REPOSITORY is not set.');
@@ -105,7 +139,7 @@ async function main(command) {
     if (!problems.length) console.log(`Closed issues: ${closedIssues(PR_BODY).map((number) => `#${number}`).join(', ') || 'none'}. No unmet criteria.`);
     return problems.length ? 1 : 0;
   }
-  console.error('Usage: pr-guards.mjs sync-boundary | closing-issues');
+  console.error('Usage: pr-guards.mjs sync-boundary | closing-issues | migration-backfill');
   return 2;
 }
 
