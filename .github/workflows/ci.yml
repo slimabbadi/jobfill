@@ -18,7 +18,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
           version: 11.11.0
@@ -34,7 +34,7 @@ jobs:
     # protocol can't pass on either side alone.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
         with:
           version: 11.11.0
@@ -64,7 +64,7 @@ jobs:
   worker-image:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Check worker image size and migration tooling
         run: |
           image="jobfill-ci-worker:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
