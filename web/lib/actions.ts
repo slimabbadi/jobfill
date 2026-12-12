@@ -8,6 +8,7 @@ import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { getAuth, requireOwner } from './auth';
 import { addActivity, completeActivity, deleteActivity, reopenActivity, updateActivity, readActivity } from './activities';
+import { restoreIgnoredFound, restoreJobs } from './bulk';
 import { dayMoment } from './dates';
 import { db } from './db';
 import { createDeviceToken, revokeDeviceToken } from './device-tokens';
@@ -50,11 +51,19 @@ export async function addJobAction(_: FormResult | null, form: FormData): Promis
   const input = readJob(form);
   if (!input.success) return { message: BAD_FIELDS };
   if (!input.data.company && !input.data.title) return { message: 'Add a company or a role.' };
-  const result = await store.addJob(db, input.data, status.parse(form.get('status')));
+  // The similar-jobs notice names the job already tracked; Add anyway keeps the second application.
+  const duplicate = form.get('duplicate') === 'ok';
+  const result = await store.addJob(db, input.data, status.parse(form.get('status')), new Date(), duplicate);
   if (result.existed) return { message: 'You already track this job.', jobId: result.id };
   await rematchCached(db, undefined, await currentJudge(db));
   refresh();
   redirect(`/jobs/${result.id}`);
+}
+
+/** The live jobs one company and role already match, for the Add job form's notice. */
+export async function findSimilarJobsAction(company: string, title: string) {
+  await requireOwner();
+  return store.similarJobs(db, z.string().max(200).parse(company), z.string().max(300).parse(title));
 }
 
 export async function saveJobAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
@@ -77,7 +86,40 @@ export async function deleteJobAction(jobId: string): Promise<void> {
   await requireOwner();
   await store.deleteJob(db, id.parse(jobId));
   refresh();
-  redirect('/board');
+  redirect('/trash');
+}
+
+/** Takes back the job's latest status change, on the surface where it was made. */
+export async function undoStatusAction(jobId: string, expected: Status): Promise<boolean> {
+  await requireOwner();
+  const reverted = await store.undoStatusChange(db, id.parse(jobId), status.parse(expected));
+  // A refused undo still refreshes, so the page shows the status that moved on.
+  refresh();
+  return !!reverted;
+}
+
+/** Brings one job back from Trash, unless a job with the same posting or company and role is back. */
+export async function restoreTrashAction(jobId: string): Promise<boolean> {
+  await requireOwner();
+  const { restored } = await restoreJobs(db, [id.parse(jobId)]);
+  refresh();
+  return restored.length > 0;
+}
+
+/** Deletes one trashed job for good, with the confirmation taken on the page. */
+export async function purgeTrashAction(jobId: string): Promise<boolean> {
+  await requireOwner();
+  const purged = await store.purgeJob(db, id.parse(jobId));
+  refresh();
+  return purged;
+}
+
+/** Empties Trash. Every deleted job with content becomes a blank marker, so it cannot come back. */
+export async function emptyTrashAction(): Promise<number> {
+  await requireOwner();
+  const purged = await store.emptyTrash(db);
+  refresh();
+  return purged;
 }
 
 /** Puts an application an older add dated with its own run back on the job's own application date. */
@@ -218,6 +260,13 @@ export async function addFoundAction(form: FormData): Promise<void> {
 export async function ignoreFoundAction(form: FormData): Promise<void> {
   await requireOwner();
   await ignoreFound(db, foundIds(form));
+  refresh();
+}
+
+/** Wakes ignored mail again. Files it under the job already tracked, or back in Found to review. */
+export async function restoreIgnoredFoundAction(form: FormData): Promise<void> {
+  await requireOwner();
+  await restoreIgnoredFound(db, foundIds(form));
   refresh();
 }
 

@@ -122,12 +122,41 @@ export function findApplication(apps: Application[], job: Pick<JobInfo, 'urlKey'
 }
 
 const rank = (s: Status) => STATUSES.indexOf(s);
+const sent = (s: Status) => s !== 'saved' && s !== 'filled';
+
+/** What an undo asks for: the job and the status being taken back, required so a stale request is refused. */
+export interface UndoRequest {
+  id: string;
+  expected: Status;
+}
 
 export type ApplicationEdit =
   | { kind: 'record'; job: JobInfo; status: Status }
   | { kind: 'add'; job: Application }
   | { kind: 'update'; id: string; patch: Partial<Application> }
-  | { kind: 'delete'; id: string };
+  | { kind: 'delete'; id: string }
+  /** Takes back the job's latest status change: the status and its history entry. */
+  | ({ kind: 'undo' } & UndoRequest);
+
+/**
+ * What Undo would put back, when the newest history entry is the job's current status and a
+ * different status came before it. A second change makes a newer entry, so only the latest change
+ * is ever offered; two applications at one company have nothing to swap.
+ */
+export function undoStatus(app: Application): Status | undefined {
+  const latest = app.history.at(-1);
+  if (!latest || latest.status !== app.status) return undefined;
+  // One undo per change: nothing older is offered once an event has been taken back.
+  if (app.undoneAt != null && app.undoneAt >= latest.at) return undefined;
+  const previous = app.history.at(-2);
+  return previous && previous.status !== latest.status ? previous.status : undefined;
+}
+
+/** What may leave the browser: the stored app without either undo marker. */
+export function wireApplication(app: Application): Application {
+  const { undoneAt: _local, undid: _wire, ...wire } = app;
+  return wire;
+}
 
 export const recordJob = (job: JobInfo, status: Status): Promise<Application> =>
   browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'record', job, status } });
@@ -138,6 +167,10 @@ export const addApplication = (job: Application): Promise<Application> =>
 export async function updateApplication(id: string, patch: Partial<Application>): Promise<void> {
   await browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'update', id, patch } });
 }
+
+/** Takes back the latest status change, if it still is the latest one. */
+export const undoApplication = (request: UndoRequest): Promise<Application | undefined> =>
+  browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'undo', ...request } });
 
 export async function deleteApplication(id: string): Promise<void> {
   await browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'delete', id } });
@@ -158,6 +191,30 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
       change: { kind: 'delete', id: edit.id, updatedAt: now },
     };
   }
+  if (edit.kind === 'undo') {
+    if (!existing || existing.status !== edit.expected) return { apps };
+    const back = undoStatus(existing);
+    const undone = existing.history.at(-1);
+    if (!back || !undone) return { apps };
+    const history = existing.history.slice(0, -1);
+    const previous = history.at(-1);
+    const job: Application = {
+      ...existing,
+      status: back,
+      history,
+      // A move back to an unsent status drops the date sent; otherwise the application keeps its day.
+      appliedAt: sent(back) ? (existing.appliedAt ?? previous?.at) : undefined,
+      updatedAt: now,
+      // Remember that this change is spent, without ever sending that memory.
+      undoneAt: undone.at,
+    };
+    return {
+      apps: apps.map((item) => item.id === existing.id ? job : item),
+      job,
+      // The marker names the one event this push takes back; it lives only in the queue item.
+      change: { kind: 'upsert', job: { ...wireApplication(job), undid: { status: undone.status, at: undone.at } } },
+    };
+  }
   if (edit.kind === 'add' && existing) return { apps, job: existing };
   if (edit.kind === 'update' && !existing) return { apps };
 
@@ -170,6 +227,8 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
       job.history = [...existing.history, { status: edit.patch.status, at: now }];
       if (edit.patch.status === 'applied' && !job.appliedAt) job.appliedAt = now;
       if (edit.patch.status === 'saved' || edit.patch.status === 'filled') job.appliedAt = undefined;
+      // A new change is a new undo opportunity.
+      job.undoneAt = undefined;
     }
   } else if (edit.kind === 'record') {
     if (existing) {

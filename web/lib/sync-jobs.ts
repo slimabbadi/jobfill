@@ -1,4 +1,4 @@
-import { asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import type { SyncChange, SyncMutation } from '@shared/sync-protocol';
 import type { Application } from '@shared/types';
 import { urlKey } from '@shared/job';
@@ -6,10 +6,11 @@ import type { Db } from './db';
 import { dayOf } from './dates';
 import { appSettings, jobAliases, jobs, statusEvents } from './db/schema';
 import type { Job } from './db/schema';
-import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, supersededEvents, writeJobs } from './jobs';
+import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, supersede, supersededEvents, writeJobs } from './jobs';
 import type { BlockedEvents } from './jobs';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
+type KnownEvent = Event & { id: string };
 
 function toChange(job: Job, events: Event[]): SyncChange {
   if (job.deletedAt) return { kind: 'delete', id: job.id };
@@ -77,6 +78,34 @@ async function mergeHistory(
   return added.length > 0;
 }
 
+/**
+ * Takes back the one event an undo push names, and only when that event is still the newest one on
+ * the server and the push is going back to the status before it. Anything else ignores the marker
+ * and lets the ordinary last-write-wins merge run, so an older or racing edit cannot delete a
+ * change it never saw. The event's moment is remembered so a stale push cannot add it back.
+ */
+async function takeBackUndone(
+  db: Db,
+  id: string,
+  incoming: Application,
+  previous: Job,
+  known: KnownEvent[],
+  blocked: BlockedEvents,
+): Promise<boolean> {
+  const marker = incoming.undid;
+  if (!marker || previous.deletedAt) return false;
+  const target = known.find((event) => event.status === marker.status && event.at.getTime() === marker.at);
+  const newest = known.at(-1);
+  const before = known.at(-2);
+  if (!target || newest?.id !== target.id || before?.status !== incoming.status) return false;
+  // An undo newer than this event already spent the latest change; a second undo changes nothing.
+  if (blocked.undoneAt && blocked.undoneAt.getTime() >= target.at.getTime()) return false;
+  await db.delete(statusEvents).where(and(eq(statusEvents.id, target.id), eq(statusEvents.jobId, id)));
+  await supersede(db, id, [{ status: target.status, at: target.at }], 'undone');
+  blocked.keys.add(`${target.status}:${target.at.getTime()}`);
+  return true;
+}
+
 async function upsert(db: Db, id: string, previous: Job | undefined, incoming: Application) {
   const url = jobInput.shape.url.safeParse(incoming.url);
   const fields = {
@@ -103,16 +132,17 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
   // A tombstone always belongs to a job that exists, so a new job needs no lookup.
   const blocked: BlockedEvents = previous
     ? await supersededEvents(db, id)
-    : { keys: new Set(), appliedAt: new Set(), appliedDays: new Set() };
+    : { keys: new Set(), appliedAt: new Set(), appliedDays: new Set(), undoneAt: null };
   // The owner corrected the date sent on the server. A device edit that carries the old day is
   // not newer for that field: keep the correction while taking the rest of the edit.
   if (previous && fields.appliedAt
     && (blocked.appliedAt.has(fields.appliedAt.getTime()) || blocked.appliedDays.has(dayOf(fields.appliedAt)))) {
     fields.appliedAt = previous.appliedAt;
   }
-
   const wins = !previous || incoming.updatedAt > previous.updatedAt.getTime();
   const timeline = previous ? await history(db, [id]) : [];
+  // Only a winning push may take an event back: the status it carries is the one being applied.
+  if (previous && wins) await takeBackUndone(db, id, incoming, previous, timeline, blocked);
   const createdAt = new Date(Math.min(incoming.createdAt, previous?.createdAt.getTime() ?? incoming.createdAt));
   if (!previous) {
     [previous] = await db.insert(jobs).values({ id, ...fields, createdAt }).returning();

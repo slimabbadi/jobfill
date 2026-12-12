@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser';
 import { z } from 'zod/mini';
 import { syncApplication, syncChange, syncPull } from './sync-protocol';
 import type { SyncChange, SyncMutation } from './sync-protocol';
-import { editAnswers, editApplications, getAnswers, getApplications, getSettings, mergeProfile, saveAnswers, saveSettings } from './store';
+import { editAnswers, editApplications, getAnswers, getApplications, getSettings, mergeProfile, saveAnswers, saveSettings, wireApplication } from './store';
 import type { AnswerEdit, ApplicationEdit, Backup, Shape } from './store';
 import type { Application, Settings } from './types';
 import { DOWN, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
@@ -132,7 +132,7 @@ export async function testConnection(url: string, token: string): Promise<void> 
 }
 
 async function localUpserts(): Promise<SyncMutation[]> {
-  return (await getApplications()).map((job) => ({ kind: 'upsert', job }));
+  return (await getApplications()).map((job) => ({ kind: 'upsert', job: wireApplication(job) }));
 }
 
 export async function configureSync(url: string, token: string): Promise<void> {
@@ -162,8 +162,12 @@ export async function pauseSync(): Promise<void> {
 }
 
 function applyChange(apps: Map<string, Application>, change: SyncChange) {
-  if (change.kind === 'upsert') apps.set(change.job.id, change.job);
-  else apps.delete(change.id);
+  if (change.kind === 'delete') return apps.delete(change.id);
+  // A marker only ever travels up. The local "undo is spent" note survives a pull, so the same
+  // change cannot be undone twice, and a newer status change clears it through its own timestamp.
+  const { undid: _wire, ...job } = change.job;
+  const local = apps.get(job.id);
+  apps.set(job.id, { ...job, undoneAt: local?.undoneAt });
 }
 
 async function dropRefused(generation: string, sent: SyncMutation) {

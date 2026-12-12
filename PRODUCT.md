@@ -21,7 +21,10 @@ never losing track of an application or missing a reply.
 ## Positioning
 
 Local-first and private: the extension works without a server or an account. When sync is on,
-the web app’s PostgreSQL database holds the shared job list. The web app is single-owner and reads Gmail only to suggest status changes; a job's status changes only when the owner confirms.
+the web app’s PostgreSQL database holds the shared job list. A pushed job is the whole list entry;
+an undo adds one optional marker naming the exact status change it takes back, and a server that
+does not know the marker ignores it. The web app is single-owner and reads Gmail only to suggest
+status changes; a job's status changes only when the owner confirms.
 
 ## Operating Context
 
@@ -59,7 +62,11 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
   Weeks follow the owner's time zone; jobs never sent and deleted jobs stay out.
 - Posting text and recruiter contacts are typed or pasted by the owner and kept with the job;
   nothing is scraped, and no contact is ever messaged automatically.
-- Extension backups include the profile and resume. Sync and web imports send only the job list.
+- Extension backups include the profile and resume. Sync and web imports send only the job list,
+  and no email.
+- A synced job is exactly: id, company, title, location, url, urlKey, source, status, appliedAt,
+  createdAt, updatedAt, notes, history, and the optional undid marker on an undo push. Nothing else
+  leaves the browser.
 - The panel covers the page's own form: its field list, value copy, jump to field and Last fill
   summary leave embedded frames alone. Last fill holds labels and sources in memory for the page
   and drops them when the panel closes; it never holds values and is not stored or synced.

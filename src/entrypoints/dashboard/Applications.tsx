@@ -4,7 +4,7 @@ import { browser } from 'wxt/browser';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
-import { updateApplication } from '@/lib/store';
+import { updateApplication, undoApplication } from '@/lib/store';
 import { applicationsCsv, downloadText } from '@/lib/backup';
 import { isUnreachable, serverLink } from '@/lib/sync-status';
 import type { SyncStatus } from '@/lib/sync-status';
@@ -54,6 +54,9 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   const [view, setView] = useState<View>(() => (localStorage.getItem('jobfill:view') as View) || 'board');
   const [openId, setOpenId] = useState<string | 'new' | null>(null);
   const [exported, setExported] = useState('');
+  // The latest status change in this browser, with the Undo the change made here can offer.
+  const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<void>; failed?: boolean } | null>(null);
+  const [undoing, setUndoing] = useState(false);
 
   const week = sentSince(applications, startOfWeek());
   const today = sentSince(applications, startOfDay());
@@ -80,6 +83,50 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
 
   // A new filter makes the old export note misleading.
   useEffect(() => setExported(''), [filters]);
+
+  useEffect(() => {
+    // A failure stays until it is dismissed, so it can't vanish before it is read.
+    if (!notice || notice.failed) return;
+    const timer = setTimeout(() => setNotice(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const nameOf = (app: Application) => app.company || app.title || 'The job';
+
+  /** Saves a status change made in the list or on the board, and offers the change to be taken back. */
+  async function changeStatus(app: Application, status: Status) {
+    if (app.status === status) return;
+    try {
+      await updateApplication(app.id, { status });
+      announce(app, status);
+    } catch {
+      setNotice({ text: 'That status didn’t save. Check your browser and try again.', failed: true });
+    }
+  }
+
+  /** The toast for a change that has already been saved, wherever it was made. */
+  function announce(app: Application, status: Status) {
+    const name = nameOf(app);
+    setNotice({
+      text: `${name} moved to ${STATUS_LABEL[status]}.`,
+      undo: async () => {
+        setUndoing(true);
+        try {
+          const back = await undoApplication({ id: app.id, expected: status });
+          setNotice({
+            text: back
+              ? `${name} is back in ${STATUS_LABEL[back.status]}.`
+              : 'That change can’t be undone any more: the status has moved on since.',
+            failed: !back,
+          });
+        } catch {
+          setNotice({ text: 'That change wasn’t taken back. Try again.', failed: true });
+        } finally {
+          setUndoing(false);
+        }
+      },
+    });
+  }
 
   function exportCsv() {
     const summary = describeFilters(filters);
@@ -138,11 +185,38 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
           </button>
         </div>
       ) : visible.length === 0 ? null : view === 'board' ? (
-        <Board query={filters.query} filtered={hasFilters(filters)} apps={visible} onOpen={setOpenId} />
+        <Board query={filters.query} filtered={hasFilters(filters)} apps={visible} onOpen={setOpenId} onChange={changeStatus} />
       ) : (
-        <List query={filters.query} apps={visible} onOpen={setOpenId} picks={picks} />
+        <List query={filters.query} apps={visible} onOpen={setOpenId} picks={picks} onChange={changeStatus} />
       )}
-      <ApplicationsBulk apps={applications} picks={picks} total={listed.length} />
+      <ApplicationsBulk apps={applications} picks={picks} total={listed.length} onNotice={setNotice} />
+      <div role="status" className="toast-area">
+        {notice && (
+          <div className="toast">
+            {notice.text}
+            {notice.undo && (
+              <button
+                type="button"
+                disabled={undoing}
+                onClick={async () => {
+                  const undo = notice.undo;
+                  setNotice(null);
+                  try {
+                    await undo?.();
+                  } catch {
+                    setNotice({ text: 'That change wasn’t taken back. Try again.', failed: true });
+                  }
+                }}
+              >
+                {undoing ? 'Undoing…' : 'Undo'}
+              </button>
+            )}
+            {notice.failed && (
+              <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
+            )}
+          </div>
+        )}
+      </div>
     </>
   );
 
@@ -197,13 +271,25 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
         list
       )}
 
-      {(openId === 'new' || open) && <AppDrawer key={openId} app={open ?? null} onClose={() => setOpenId(null)} />}
+      {(openId === 'new' || open) && (
+        <AppDrawer
+          key={openId}
+          app={open ?? null}
+          others={applications}
+          onClose={() => setOpenId(null)}
+          onStatusChanged={announce}
+        />
+      )}
     </>
   );
 }
 
-function Board({ apps, onOpen, query, filtered }: {
-  query: string; filtered: boolean; apps: Application[]; onOpen: (id: string) => void;
+function Board({ apps, onOpen, onChange, query, filtered }: {
+  query: string;
+  filtered: boolean;
+  apps: Application[];
+  onOpen: (id: string) => void;
+  onChange: (app: Application, status: Status) => Promise<void>;
 }) {
   const [over, setOver] = useState<Status | null>(null);
   return (
@@ -224,7 +310,8 @@ function Board({ apps, onOpen, query, filtered }: {
             onDrop={(e) => {
               setOver(null);
               const id = e.dataTransfer.getData('text/plain');
-              if (id) void updateApplication(id, { status });
+              const dragged = apps.find((a) => a.id === id);
+              if (dragged) void onChange(dragged, status);
             }}
           >
             <h2 className="column-head">
@@ -267,7 +354,13 @@ function Board({ apps, onOpen, query, filtered }: {
   );
 }
 
-function List({ apps, onOpen, picks, query }: { query: string; apps: Application[]; onOpen: (id: string) => void; picks: Selection }) {
+function List({ apps, onOpen, picks, query, onChange }: {
+  query: string;
+  apps: Application[];
+  onOpen: (id: string) => void;
+  picks: Selection;
+  onChange: (app: Application, status: Status) => Promise<void>;
+}) {
   const all = apps.length > 0 && picks.count === apps.length;
   const [copied, setCopied] = useState('');
   const [copyFailed, setCopyFailed] = useState('');
@@ -331,7 +424,7 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
                     <select
                       aria-label={`Status for ${a.company}`}
                       value={a.status}
-                      onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
+                      onChange={(e) => void onChange(a, e.target.value as Status)}
                     >
                       {STATUSES.map((s) => (
                         <option key={s} value={s}>

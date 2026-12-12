@@ -41,7 +41,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
     listJobActivities(db, id),
     readJobReference(db, id),
   ]);
-  const { job, events, emails } = found;
+  const { job, events, emails, undo } = found;
   const now = new Date();
   const today = dayOf(now);
   const timeline = [
@@ -96,7 +96,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
             </p>
           )}
         </header>
-        <StatusPicker jobId={job.id} status={job.status} />
+        <StatusPicker jobId={job.id} status={job.status} undo={undo} />
         <JobSchedule
           jobId={job.id}
           closed={isClosed(job.status)}

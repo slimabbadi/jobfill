@@ -226,6 +226,9 @@ option { background: var(--bg-raised); color: var(--text); }
 .picker button:hover { background: var(--bg-hover); color: var(--text); }
 .picker button[aria-pressed='true'] { color: var(--text); border-color: color-mix(in srgb, var(--s) 55%, transparent); background: color-mix(in srgb, var(--s) 14%, transparent); }
 .picker button[aria-pressed='true']::before { opacity: 1; }
+.status-block { display: grid; gap: 12px; }
+.status-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; color: var(--text-2); }
+.status-undo .btn { height: 26px; padding: 0 8px; }
 .job { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
 .panel { padding: 18px 20px 20px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-l); gap: 16px; }
 .panel-title { font-size: 13px; font-weight: 600; color: var(--text-2); }

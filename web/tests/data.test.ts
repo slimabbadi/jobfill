@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { testDatabase } from './fixtures/database';
 import { eq, sql } from 'drizzle-orm';
 import * as schema from '@/lib/db/schema';
-import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
-import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, foundEmailEvidence, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
+import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreIgnoredFound, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
+import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, foundEmailEvidence, ignoredApplications, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
 import { guessCompany, guessRole } from '@/lib/guess';
 import { saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
@@ -13,7 +13,7 @@ import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
 import { dayMoment, dayOf } from '@/lib/dates';
-import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
+import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, emptyTrash, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, latestStatusChange, listJobCards, listJobs, listTrash, purgeJob, retimeResponseEvent, setStatus, similarJobs, supersededEvents, trashCount, undoStatusChange, updateJob } from '@/lib/jobs';
 import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
 import { readJobReference, saveJobReference } from '@/lib/references';
 import { parseJobReference } from '@/lib/job-reference';
@@ -246,7 +246,7 @@ describe('jobs', () => {
 
     expect((await supersededEvents(db, id)).keys.size).toBe(0);
     expect(queries).toHaveLength(1);
-    expect(queries[0]).toMatch(/^select "status", "at" from "superseded_status_events" where "superseded_status_events"\."job_id" = \$1$/);
+    expect(queries[0]).toMatch(/^select "status", "at", "reason" from "superseded_status_events" where "superseded_status_events"\."job_id" = \$1$/);
   });
 
   it('migrates the per-job superseded timestamp key', async () => {
@@ -1690,5 +1690,461 @@ describe('saved posting text and contacts', () => {
     expect(pulled.changes).toEqual([expect.objectContaining({ kind: 'upsert', job: expect.objectContaining({ id: 'file-job' }) })]);
     // The change carries the job the extension knows, and nothing only the web app keeps.
     expect(JSON.stringify(pulled)).not.toMatch(/reference|activities|anna@example\.de|Anna Weber/);
+  });
+});
+
+describe('recovery and duplicates', () => {
+  const posting: Application = {
+    id: 'recovery-job', company: 'Acme', title: 'Developer', location: '', url: 'https://example.com/jobs/1',
+    urlKey: '', source: '', status: 'applied', notes: '', appliedAt: 20, createdAt: 10, updatedAt: 20,
+    history: [{ status: 'saved', at: 10 }, { status: 'applied', at: 20 }],
+  };
+
+  it('moves a deleted job to Trash and off every live list, keeping what it was', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const kept = await add('Kept Co');
+    const gone = await add('Gone Co');
+    await addActivity(db, gone, { kind: 'follow-up', day: '2026-12-12', time: null, notes: '' });
+    await deleteJob(db, gone);
+
+    expect(await listJobs(db)).toEqual([expect.objectContaining({ id: kept })]);
+    expect((await listJobCards(db)).map((job) => job.id)).toEqual([kept]);
+    // Today's schedule leaves the job out with the board.
+    expect(await dueActivities(db, now)).toEqual([]);
+    expect(await trashCount(db)).toBe(1);
+
+    queries.length = 0;
+    const [trashed] = await listTrash(db);
+    expect(trashed).toMatchObject({ id: gone, company: 'Gone Co', title: 'Developer', status: 'applied' });
+    expect(trashed.deletedAt).toBeInstanceOf(Date);
+    expect(queries).toHaveLength(1);
+    // Only what Trash draws: the deleted day and the job's name. The link only filters a marker.
+    const selected = queries[0].slice(0, queries[0].indexOf(' from '));
+    expect(selected).not.toMatch(/notes|location|url|revision/);
+  });
+
+  it('brings a trashed job back, and purges it to a tombstone it cannot come back from', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Back Co', title: 'Developer', url: 'https://back.example/jobs/1',
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'offer');
+    await deleteJob(db, id);
+
+    expect(await restoreJobs(db, [id])).toEqual({ restored: [id] });
+    expect((await getJob(db, id))!.job.status).toBe('offer');
+    expect(await trashCount(db)).toBe(0);
+    expect(await purgeJob(db, id)).toBe(false);
+
+    const cursor = (await pullChanges(db, 0)).cursor;
+    await deleteJob(db, id);
+    await addActivity(db, id, { kind: 'deadline', day: '2026-12-18', time: null, notes: '' });
+    await db.insert(schema.jobAliases).values([{ id: 'alias-back', jobId: id }, { id: 'alias-back-2', jobId: id }]);
+    await db.insert(schema.emails).values({
+      id: 'purged-mail', jobId: id, from: '', subject: 'Hi', excerpt: '', receivedAt: new Date('2026-12-01'),
+      kind: 'received', phrase: '', state: 'accepted',
+    });
+    expect((await pullChanges(db, cursor)).changes).toContainEqual({ kind: 'delete', id });
+
+    expect(await purgeJob(db, id)).toBe(true);
+    const [row] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, id));
+    // The tombstone stays, blank, so anything still holding the job lands on it instead of a new row.
+    expect(row).toMatchObject({
+      company: '', title: '', url: '', urlKey: '', notes: '', status: 'saved', appliedAt: null,
+    });
+    expect(row!.deletedAt).toBeInstanceOf(Date);
+    expect(await db.$count(schema.statusEvents)).toBe(0);
+    expect(await db.$count(schema.supersededStatusEvents)).toBe(0);
+    expect(await db.$count(schema.jobActivities)).toBe(0);
+    // Mail outlives the job, without a link to it; aliases still point at the marker.
+    expect((await db.select().from(schema.emails))[0]!.jobId).toBeNull();
+    expect((await db.select().from(schema.jobAliases)).map((alias) => alias.id).sort()).toEqual(['alias-back', 'alias-back-2']);
+    expect(await listJobs(db)).toEqual([]);
+    expect(await trashCount(db)).toBe(0);
+
+    // A device that never pulled the delete pushes the job: the marker keeps it gone.
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: { ...posting, id, company: 'Back Co', title: 'Developer', appliedAt: 20, createdAt: 10, updatedAt: now.getTime() - 1_000 },
+    });
+    // The same through an alias, and an old backup import.
+    await mutateJob(db, { kind: 'upsert', job: { ...posting, id: 'alias-back', updatedAt: now.getTime() - 1_000 } });
+    expect(await listJobs(db)).toEqual([]);
+    expect(await importJobs(db, backupJobs.parse([{
+      ...posting, id, company: 'Back Co', title: 'Developer', appliedAt: 20, createdAt: 10, updatedAt: now.getTime() - 1_000,
+    }]))).toEqual({ added: 0, skipped: 1, filled: 0 });
+    expect(await listJobs(db)).toEqual([]);
+    expect(await purgeJob(db, id)).toBe(false);
+  });
+
+  it('empties Trash without losing the tombstones', async () => {
+    const [a, b] = [await add('Empty One'), await add('Empty Two')];
+    await deleteJob(db, a);
+    await deleteJob(db, b);
+    expect(await emptyTrash(db)).toBe(2);
+    expect(await trashCount(db)).toBe(0);
+    expect(await listTrash(db)).toEqual([]);
+    expect(await listJobs(db)).toEqual([]);
+    expect(await emptyTrash(db)).toBe(0);
+    const rows = await db.select().from(schema.jobs);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.deletedAt && !row.company && !row.title && !row.url)).toBe(true);
+  });
+
+  it('keeps blank sync tombstones out of Trash and out of restore', async () => {
+    await mutateJob(db, { kind: 'delete', id: 'never-seen', updatedAt: 1_000 });
+    expect(await trashCount(db)).toBe(0);
+    expect(await listTrash(db)).toEqual([]);
+    expect(await restoreJobs(db, ['never-seen'])).toEqual({ restored: [] });
+    expect(await listJobs(db)).toEqual([]);
+  });
+
+  it('migrates the Trash index', async () => {
+    const indexes = await db.select({ definition: sql<string>`indexdef` })
+      .from(sql`pg_indexes`)
+      .where(sql`tablename = 'jobs' AND indexname = 'jobs_trash'`);
+
+    expect(indexes.map(({ definition }) => definition)).toEqual([
+      expect.stringMatching(/jobs_trash.*\(deleted_at\).*WHERE.*deleted_at IS NOT NULL/),
+    ]);
+  });
+
+  it('offers undo only for the latest change, and takes back its timeline entry', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-01T09:00:00Z'),
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'interviewing', new Date('2026-12-05T09:00:00Z'));
+
+    const before = (await getJob(db, id))!;
+    expect(latestStatusChange(before.job, before.events)).toMatchObject({ from: 'applied', to: 'interviewing' });
+    expect(await undoStatusChange(db, id, 'interviewing')).toBe('applied');
+    const after = (await getJob(db, id))!;
+    expect(after.job).toMatchObject({ status: 'applied', appliedAt: new Date('2026-12-01T09:00:00Z') });
+    expect(after.events).toEqual([expect.objectContaining({ status: 'applied' })]);
+    // One undo per change: nothing older is offered, and a second undo is refused.
+    expect(latestStatusChange(after.job, after.events)).toBeUndefined();
+    expect(after.undo).toBeUndefined();
+    expect(await undoStatusChange(db, id, 'applied')).toBeNull();
+    expect((await getJob(db, id))!.undo).toBeUndefined();
+
+    await setStatus(db, id, 'offer', new Date('2026-12-06T09:00:00Z'));
+    await setStatus(db, id, 'rejected', new Date('2026-12-07T09:00:00Z'));
+    const latest = (await getJob(db, id))!;
+    expect(latestStatusChange(latest.job, latest.events)).toMatchObject({ from: 'offer', to: 'rejected' });
+    expect(await undoStatusChange(db, id, 'interviewing')).toBeNull();
+    expect(await undoStatusChange(db, id, 'rejected')).toBe('offer');
+    expect((await getJob(db, id))!.events.map((event) => event.status)).toEqual(['applied', 'offer']);
+    // That undo is spent too.
+    expect((await getJob(db, id))!.undo).toBeUndefined();
+    expect(await undoStatusChange(db, id, 'offer')).toBeNull();
+  });
+
+  it('keeps a date sent when undo goes back to a sent status', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const appliedAt = new Date('2026-12-03T09:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Sent Co', appliedAt }, 'applied', now)).id;
+    await setStatus(db, id, 'interviewing', new Date('2026-12-05T09:00:00Z'));
+    // A job from an older version can have lost the date; the applied event still knows it.
+    await db.update(schema.jobs).set({ appliedAt: null }).where(eq(schema.jobs.id, id));
+
+    expect(await undoStatusChange(db, id, 'interviewing')).toBe('applied');
+    const after = (await getJob(db, id))!;
+    expect(after.job.status).toBe('applied');
+    expect(after.job.appliedAt).toEqual(appliedAt);
+  });
+
+  it('does not block the whole day when an applied change is undone', async () => {
+    const now = new Date('2026-12-01T10:00:00Z');
+    const first = new Date('2026-12-03T09:00:00Z');
+    const again = new Date('2026-12-03T15:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Same Day' }, 'saved', now)).id;
+    await setStatus(db, id, 'applied', first);
+    expect(await undoStatusChange(db, id, 'applied')).toBe('saved');
+
+    // The device applies again on the same day, at another time: its own date must be kept.
+    const [live] = await db.select({ updatedAt: schema.jobs.updatedAt }).from(schema.jobs).where(eq(schema.jobs.id, id));
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: {
+        ...posting, id, company: 'Same Day', status: 'applied', appliedAt: again.getTime(),
+        createdAt: first.getTime(), updatedAt: live!.updatedAt.getTime() + 60_000,
+        history: [{ status: 'saved', at: first.getTime() - 1_000 }, { status: 'applied', at: again.getTime() }],
+      },
+    });
+    const after = (await getJob(db, id))!;
+    expect(after.job).toMatchObject({ status: 'applied', appliedAt: again });
+  });
+
+  it('clears the date sent when undo goes back to a job not sent yet', async () => {
+    const now = new Date('2026-12-01T10:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Clear Co' }, 'saved', now)).id;
+    await setStatus(db, id, 'applied', new Date('2026-12-03T09:00:00Z'));
+    expect((await getJob(db, id))!.job.appliedAt).toEqual(new Date('2026-12-03T09:00:00Z'));
+
+    expect(await undoStatusChange(db, id, 'applied')).toBe('saved');
+    expect((await getJob(db, id))!.job.appliedAt).toBeNull();
+  });
+
+  it('leaves the status and its timeline entry untouched when an undo cannot be written', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-01T09:00:00Z'),
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'interviewing', new Date('2026-12-05T09:00:00Z'));
+    // The job goes back to Applied; this makes that write fail.
+    await db.execute(sql`alter table jobs add constraint undo_block check (status <> 'applied')`);
+
+    await expect(undoStatusChange(db, id, 'interviewing')).rejects.toThrow();
+    const after = (await getJob(db, id))!;
+    expect(after.job.status).toBe('interviewing');
+    expect(after.events.map((event) => event.status)).toEqual(['applied', 'interviewing']);
+    // Nothing was remembered about a moment the server still has.
+    expect(await db.select().from(schema.supersededStatusEvents)).toEqual([]);
+  });
+
+  it('takes an extension undo back through its explicit marker, status and event together', async () => {
+    const appliedAt = Date.parse('2026-12-01T09:00:00Z');
+    const changedAt = Date.parse('2026-12-05T09:00:00Z');
+    const started: Application = {
+      ...posting, id: 'undo-job', status: 'applied', appliedAt, createdAt: appliedAt, updatedAt: changedAt,
+      history: [{ status: 'applied', at: appliedAt }],
+    };
+    await mutateJob(db, { kind: 'upsert', job: started });
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: { ...started, status: 'interviewing', history: [...started.history, { status: 'interviewing', at: changedAt }] },
+    });
+    expect((await getJob(db, 'undo-job'))!.events).toHaveLength(2);
+
+    // The marker names exactly the change the extension took back.
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: { ...started, updatedAt: changedAt + 1, undid: { status: 'interviewing', at: changedAt } },
+    });
+    const after = (await getJob(db, 'undo-job'))!;
+    expect(after.job.status).toBe('applied');
+    expect(after.events).toEqual([expect.objectContaining({ status: 'applied', at: new Date(appliedAt) })]);
+    expect(await db.select().from(schema.supersededStatusEvents)).toMatchObject([
+      { jobId: 'undo-job', status: 'interviewing', at: new Date(changedAt), reason: 'undone' },
+    ]);
+  });
+
+  it('stale device edit after a web/Gmail status change keeps the event', async () => {
+    const appliedAt = new Date('2026-12-01T09:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt }, 'applied')).id;
+    await setStatus(db, id, 'interviewing', new Date('2026-12-05T09:00:00Z'));
+    const [server] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, id));
+
+    // The device has not pulled; its whole history is the strict prefix before the web change.
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: {
+        ...posting, id, company: 'Kake', status: 'applied', appliedAt: appliedAt.getTime(),
+        createdAt: server!.createdAt.getTime(), updatedAt: server!.updatedAt.getTime() + 1,
+        history: [{ status: 'applied', at: appliedAt.getTime() }],
+      },
+    });
+    const after = (await getJob(db, id))!;
+    expect(after.events).toContainEqual(expect.objectContaining({ status: 'interviewing', at: new Date('2026-12-05T09:00:00Z') }));
+  });
+
+  it('keeps every server event when an upsert history is a strict prefix of it', async () => {
+    const history = [
+      { status: 'saved' as const, at: Date.parse('2026-12-01T09:00:00Z') },
+      { status: 'applied' as const, at: Date.parse('2026-12-02T09:00:00Z') },
+      { status: 'interviewing' as const, at: Date.parse('2026-12-03T09:00:00Z') },
+      { status: 'offer' as const, at: Date.parse('2026-12-04T09:00:00Z') },
+    ];
+    for (let length = 1; length < history.length; length++) {
+      const id = `prefix-${length}`;
+      const base: Application = {
+        ...posting, id, company: `Prefix ${length}`, title: `Role ${length}`, url: '', urlKey: '',
+        status: 'offer', appliedAt: history[1].at,
+        createdAt: history[0].at, updatedAt: history.at(-1)!.at, history,
+      };
+      await mutateJob(db, { kind: 'upsert', job: base });
+      const prefix = history.slice(0, length);
+      await mutateJob(db, {
+        kind: 'upsert',
+        job: {
+          ...base,
+          status: prefix.at(-1)!.status,
+          updatedAt: base.updatedAt + 1_000,
+          history: prefix,
+        },
+      });
+      const events = (await getJob(db, id))!.events;
+      for (const event of history) {
+        expect(events).toContainEqual(expect.objectContaining({ status: event.status, at: new Date(event.at) }));
+      }
+    }
+  });
+
+  it('ignores a marker that is not the newest event, and one on a losing push', async () => {
+    const at = (day: number) => Date.parse(`2026-12-0${day}T09:00:00Z`);
+    const history = [
+      { status: 'applied' as const, at: at(1) },
+      { status: 'interviewing' as const, at: at(2) },
+      { status: 'offer' as const, at: at(3) },
+    ];
+    const base: Application = {
+      ...posting, id: 'stale-marker', status: 'offer', appliedAt: at(1),
+      createdAt: at(1), updatedAt: at(3), history,
+    };
+    await mutateJob(db, { kind: 'upsert', job: base });
+
+    // A marker for a change that is no longer the newest deletes nothing; the newer offer stays.
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: {
+        ...base, status: 'applied', updatedAt: at(3) + 1_000,
+        history: [{ status: 'applied', at: at(1) }],
+        undid: { status: 'interviewing', at: at(2) },
+      },
+    });
+    let events = (await getJob(db, 'stale-marker'))!.events;
+    expect(events).toContainEqual(expect.objectContaining({ status: 'offer', at: new Date(at(3)) }));
+    expect(events).toContainEqual(expect.objectContaining({ status: 'interviewing', at: new Date(at(2)) }));
+
+    // A valid marker on a push that loses last-write-wins deletes nothing either.
+    await mutateJob(db, { kind: 'upsert', job: { ...base, updatedAt: Date.now() + 60_000 } });
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: {
+        ...base, status: 'applied', updatedAt: at(1) + 1,
+        history: [{ status: 'applied', at: at(1) }],
+        undid: { status: 'offer', at: at(3) },
+      },
+    });
+    events = (await getJob(db, 'stale-marker'))!.events;
+    expect(events).toContainEqual(expect.objectContaining({ status: 'offer', at: new Date(at(3)) }));
+  });
+
+  it('lets only one of two racing undo pushes take the event back', async () => {
+    const appliedAt = Date.parse('2026-12-01T09:00:00Z');
+    const changedAt = Date.parse('2026-12-05T09:00:00Z');
+    const started: Application = {
+      ...posting, id: 'racing-undo', status: 'applied', appliedAt, createdAt: appliedAt, updatedAt: changedAt,
+      history: [{ status: 'applied', at: appliedAt }],
+    };
+    await mutateJob(db, { kind: 'upsert', job: started });
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: { ...started, status: 'interviewing', history: [...started.history, { status: 'interviewing', at: changedAt }] },
+    });
+
+    const undo = (updatedAt: number) => mutateJob(db, {
+      kind: 'upsert',
+      job: { ...started, updatedAt, undid: { status: 'interviewing', at: changedAt } },
+    });
+    const [a, b] = await Promise.all([undo(changedAt + 1), undo(changedAt + 2)]);
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+    const after = (await getJob(db, 'racing-undo'))!;
+    expect(after.events.filter((event) => event.status === 'interviewing')).toEqual([]);
+    expect(after.events).toEqual([expect.objectContaining({ status: 'applied' })]);
+    expect(await db.select().from(schema.supersededStatusEvents)).toHaveLength(1);
+  });
+
+  it('pulls a web undo to the other surface with the status and history reverted', async () => {
+    const appliedAt = Date.parse('2026-12-01T09:00:00Z');
+    const changedAt = Date.parse('2026-12-05T09:00:00Z');
+    await mutateJob(db, {
+      kind: 'upsert',
+      job: {
+        ...posting, id: 'pull-undo', status: 'interviewing', appliedAt, createdAt: appliedAt, updatedAt: changedAt,
+        history: [{ status: 'applied', at: appliedAt }, { status: 'interviewing', at: changedAt }],
+      },
+    });
+    const cursor = (await pullChanges(db, 0)).cursor;
+
+    expect(await undoStatusChange(db, 'pull-undo', 'interviewing')).toBe('applied');
+    const [change] = (await pullChanges(db, cursor)).changes;
+    expect(change).toMatchObject({
+      kind: 'upsert',
+      job: { id: 'pull-undo', status: 'applied', history: [{ status: 'applied', at: appliedAt }] },
+    });
+  });
+
+  it('finds only the same company and role, normalised, among live jobs', async () => {
+    const hit = await add('Müller GmbH', 'Senior Engineer');
+    await add('Müller GmbH', 'Data Analyst');
+    await add('Acme', 'Senior Engineer');
+    await add('Other Co', 'Developer');
+    queries.length = 0;
+
+    const found = await similarJobs(db, 'müller gmbh', 'Senior   Engineer');
+    expect(found.map((job) => job.id)).toEqual([hit]);
+    expect(queries).toHaveLength(1);
+
+    // A deleted job is not a job to warn about, and half a name never matches.
+    await deleteJob(db, hit);
+    expect(await similarJobs(db, 'Müller GmbH', 'Senior Engineer')).toEqual([]);
+    expect(await similarJobs(db, 'Müller GmbH', '')).toEqual([]);
+    expect(await similarJobs(db, '', 'Senior Engineer')).toEqual([]);
+  });
+
+  it('keeps a second application at the same company and role when the owner continues anyway', async () => {
+    const first = await add('Kake', 'Developer');
+    expect(await addJob(db, { ...blank, company: 'Kake', title: 'Developer' }, 'applied'))
+      .toEqual({ id: first, existed: true });
+
+    const second = await addJob(db, { ...blank, company: 'Kake', title: 'Developer' }, 'applied', new Date(), true);
+    expect(second).toMatchObject({ existed: false });
+    expect(second.id).not.toBe(first);
+    expect(await listJobs(db)).toHaveLength(2);
+
+    // The same posting is still one job, whatever the owner presses.
+    await addJob(db, { ...blank, company: 'Linked', url: 'https://kake.example/jobs/1' }, 'applied');
+    expect(await addJob(db, { ...blank, company: 'Linked again', url: 'https://kake.example/jobs/1' }, 'applied', new Date(), true))
+      .toMatchObject({ existed: true });
+  });
+
+  it('restores ignored mail once, filing it under a job already on the board', async () => {
+    const existing = await add('Initech', 'Developer');
+    const at = new Date('2026-12-01T09:00:00Z');
+    const letter = {
+      from: rejection.from, subject: rejection.subject, excerpt: '', receivedAt: at,
+      kind: 'received' as const, phrase: '', state: 'ignored' as const, jobId: null,
+    };
+    await db.insert(schema.emails).values([
+      { ...letter, id: 'ignored-filed', company: 'Initech', role: 'Developer' },
+      { ...letter, id: 'ignored-found', company: 'Nowhere', role: 'Developer' },
+      { ...letter, id: 'ignored-news', company: '', role: '', kind: 'unsorted', from: 'news@other.de' },
+    ]);
+    queries.length = 0;
+    expect((await ignoredApplications(db)).map((app) => app.company).sort()).toEqual(['Initech', 'Nowhere']);
+    expect(queries).toHaveLength(1);
+
+    expect(await restoreIgnoredFound(db, ['ignored-filed', 'ignored-found', 'ignored-news']))
+      .toEqual({ restored: 2, filed: 1, advanced: 0 });
+    const rows = Object.fromEntries((await db.select().from(schema.emails)).map((email) => [email.id, email]));
+    // On the board already: filed there, nothing recreated. Not on the board: waiting in Found again.
+    expect(rows['ignored-filed']).toMatchObject({ state: 'accepted', jobId: existing });
+    expect(rows['ignored-found']).toMatchObject({ state: 'found', jobId: null });
+    expect(rows['ignored-news']).toMatchObject({ state: 'ignored' });
+    expect(await listJobs(db)).toHaveLength(1);
+
+    // Running it again changes nothing.
+    expect(await restoreIgnoredFound(db, ['ignored-filed', 'ignored-found'])).toEqual({ restored: 0, filed: 0, advanced: 0 });
+    expect(await listJobs(db)).toHaveLength(1);
+  });
+
+  it('advances the job a restored ignored email points at, and tells open pages', async ({ onTestFinished }) => {
+    const id = (await addJob(db, { ...blank, company: 'Initech', title: 'Developer', appliedAt: new Date('2026-12-01T09:00:00Z') }, 'applied')).id;
+    const heard: string[] = [];
+    const stop = await db.$client.listen('jobfill_changed', () => heard.push('changed'));
+    onTestFinished(() => stop());
+    await db.insert(schema.emails).values({
+      id: 'ignored-advance', from: 'Jobs <jobs@initech.example>', subject: 'Your application', excerpt: '',
+      receivedAt: new Date('2026-12-04T09:00:00Z'), kind: 'rejected', phrase: '', company: 'Initech',
+      role: 'Developer', state: 'ignored',
+    });
+
+    expect(await restoreIgnoredFound(db, ['ignored-advance'])).toEqual({ restored: 1, filed: 1, advanced: 1 });
+    expect((await getJob(db, id))!.job.status).toBe('rejected');
+    expect((await db.select().from(schema.emails))[0]).toMatchObject({ state: 'accepted', jobId: id });
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThanOrEqual(1));
   });
 });

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
@@ -9,6 +9,7 @@ import type { Db } from './db';
 import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
 import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
+import { CHANNEL, notify } from './live';
 
 const newId = () => crypto.randomUUID();
 const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
@@ -31,6 +32,21 @@ export async function findDuplicate(db: Db, key: string, company: string, title:
     (j) => (key && j.urlKey === key) ||
       (company && title && norm(j.company) === norm(company) && norm(j.title) === norm(title)),
   );
+}
+
+/**
+ * The live jobs one add would sit beside: company and role both match, normalised. Nothing wider,
+ * so another role at the same company is its own job and its own application. Empty halves never
+ * match, and deleted jobs never do.
+ */
+export async function similarJobs(db: Db, company: string, title: string) {
+  const wanted = { company: norm(company), title: norm(title) };
+  if (!wanted.company || !wanted.title) return [];
+  const rows = await db
+    .select({ id: jobs.id, company: jobs.company, title: jobs.title, status: jobs.status })
+    .from(jobs)
+    .where(isNull(jobs.deletedAt));
+  return rows.filter((job) => norm(job.company) === wanted.company && norm(job.title) === wanted.title);
 }
 
 export const jobInput = z.object({
@@ -79,23 +95,34 @@ export async function getJob(db: Db, id: string) {
     notes: jobs.notes, status: jobs.status, createdAt: jobs.createdAt, appliedAt: jobs.appliedAt,
   }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
   if (!job) return undefined;
-  const [events, mail] = await Promise.all([
+  const [events, mail, blocked] = await Promise.all([
     db.select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at }).from(statusEvents).where(eq(statusEvents.jobId, id)),
     db.select({ id: emails.id, from: emails.from, subject: emails.subject, excerpt: emails.excerpt, receivedAt: emails.receivedAt })
       .from(emails).where(and(eq(emails.jobId, id), eq(emails.state, 'accepted'))),
+    supersededEvents(db, id),
   ]);
-  return { job, events, emails: mail };
+  return { job, events, emails: mail, undo: latestStatusChange(job, events, blocked.undoneAt) };
 }
 
 /**
  * Adds a job. The date sent is an exact instant: a date-only field is turned into its day at the
  * input boundary (the form and MCP both use `dayMoment`), and every stored value is read back with
  * `dayOf`. Returns the id of a job already tracked under this link or company and role, if there is one.
+ * `allowDuplicate` keeps a second application at the same company and role on purpose, once the
+ * owner has seen the similar job; the same posting link is still never tracked twice.
  */
-export function addJob(db: Db, input: JobInput, status: Status, now = new Date()): Promise<{ id: string; existed: boolean }> {
+export function addJob(
+  db: Db,
+  input: JobInput,
+  status: Status,
+  now = new Date(),
+  allowDuplicate = false,
+): Promise<{ id: string; existed: boolean }> {
   const key = input.url ? urlKey(input.url) : '';
   return writeJobs(db, async (tx) => {
-    const twin = await findDuplicate(tx, key, input.company, input.title);
+    const twin = allowDuplicate
+      ? (key ? (await tx.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.urlKey, key), isNull(jobs.deletedAt))).limit(1))[0] : undefined)
+      : await findDuplicate(tx, key, input.company, input.title);
     if (twin) return { id: twin.id, existed: true };
     const id = newId();
     const appliedAt = isSent(status) ? (input.appliedAt ?? now) : null;
@@ -128,8 +155,10 @@ export interface BlockedEvents {
   keys: Set<string>;
   /** Exact moments of a superseded date sent. */
   appliedAt: Set<number>;
-  /** Days of a superseded date sent, for a device that stores the same day at a different time. */
+  /** Days of a corrected date sent, for a device that stores the same day at a different time. */
   appliedDays: Set<string>;
+  /** The newest moment an undo took back, so a second undo is refused. */
+  undoneAt: Date | null;
 }
 
 const eventKey = (status: Status, at: Date | number) =>
@@ -138,25 +167,35 @@ const eventKey = (status: Status, at: Date | number) =>
 /** Reads the timestamps the server moved away from for one job: one indexed lookup by job id. */
 export async function supersededEvents(db: Db, jobId: string): Promise<BlockedEvents> {
   const rows = await db
-    .select({ status: supersededStatusEvents.status, at: supersededStatusEvents.at })
+    .select({ status: supersededStatusEvents.status, at: supersededStatusEvents.at, reason: supersededStatusEvents.reason })
     .from(supersededStatusEvents)
     .where(eq(supersededStatusEvents.jobId, jobId));
   const applied = rows.filter((row) => row.status === 'applied');
+  // Only a corrected date blocks the whole day; an undone event blocks that one moment, so the
+  // same day can be applied again with its own date.
+  const corrected = applied.filter((row) => row.reason === 'corrected');
+  const undone = rows.filter((row) => row.reason === 'undone');
   return {
     keys: new Set(rows.map((row) => eventKey(row.status, row.at))),
     appliedAt: new Set(applied.map((row) => row.at.getTime())),
-    appliedDays: new Set(applied.map((row) => dayOf(row.at))),
+    appliedDays: new Set(corrected.map((row) => dayOf(row.at))),
+    undoneAt: undone.reduce<Date | null>((newest, row) => (!newest || row.at > newest ? row.at : newest), null),
   };
 }
 
 /** Remembers a timestamp the server moved away from, so a stale sync push cannot add it back. */
-async function supersede(db: Db, jobId: string, events: { status: Status; at: Date }[]): Promise<void> {
+export async function supersede(
+  db: Db,
+  jobId: string,
+  events: { status: Status; at: Date }[],
+  reason: 'corrected' | 'undone' = 'corrected',
+): Promise<void> {
   // The same old moment can be named by both the job's date and its event; write it once.
   const unique = [...new Map(events.map((event) => [eventKey(event.status, event.at), event])).values()];
   if (!unique.length) return;
   await db
     .insert(supersededStatusEvents)
-    .values(unique.map(({ status, at }) => ({ jobId, status, at })))
+    .values(unique.map(({ status, at }) => ({ jobId, status, at, reason })))
     .onConflictDoNothing();
 }
 
@@ -392,6 +431,71 @@ export async function changeStatus(db: Db, job: typeof jobs.$inferSelect, status
   return changed;
 }
 
+export interface StatusUndo {
+  eventId: string;
+  /** The status to put back, and the one being taken back. */
+  from: Status;
+  to: Status;
+}
+
+/**
+ * The one change Undo can take back: the newest status event, when it is the job's current status
+ * and a different status came before it. A later change becomes the newest event, so undo offers
+ * only that one; two applications at the same company (two applied events) have nothing to swap.
+ */
+export function latestStatusChange(
+  job: { status: Status },
+  events: { id: string; status: Status; at: Date }[],
+  undoneAt?: Date | null,
+): StatusUndo | undefined {
+  const ordered = [...events].sort(byTime);
+  const latest = ordered.at(-1);
+  if (!latest || latest.status !== job.status) return undefined;
+  // One undo per change: once an event has been taken back, nothing older is offered.
+  if (undoneAt && undoneAt.getTime() >= latest.at.getTime()) return undefined;
+  const previous = ordered.at(-2);
+  if (!previous || previous.status === latest.status) return undefined;
+  return { eventId: latest.id, from: previous.status, to: latest.status };
+}
+
+/**
+ * Takes back the job's latest status change: the job goes back to the status before it and that
+ * timeline entry disappears. Refused when the status has moved on since, so it can only ever
+ * reverse the newest change. The old moment is remembered so a device that still carries it cannot
+ * bring it back, and the extension sees the reverted status and history on its next pull.
+ */
+export async function undoStatusChange(db: Db, id: string, expected: Status): Promise<Status | null> {
+  return writeJobs(db, async (tx) => {
+    const [job] = await tx.select({
+      id: jobs.id, status: jobs.status, appliedAt: jobs.appliedAt, updatedAt: jobs.updatedAt,
+    }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    if (!job) return null;
+    const events = await tx.select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at })
+      .from(statusEvents).where(eq(statusEvents.jobId, id)).orderBy(asc(statusEvents.at), asc(statusEvents.id));
+    const blocked = await supersededEvents(tx, id);
+    const undo = latestStatusChange(job, events, blocked.undoneAt);
+    if (!undo || undo.to !== expected) return null;
+    const latest = events.at(-1)!;
+    const remaining = events.slice(0, -1);
+    await supersede(tx, id, [{ status: undo.to, at: latest.at }], 'undone');
+    await tx.delete(statusEvents).where(and(eq(statusEvents.id, undo.eventId), eq(statusEvents.jobId, id)));
+    const updatedAt = new Date(Math.max(Date.now(), job.updatedAt.getTime() + 1));
+    // A job in a sent status always keeps a date sent: the job's own, the newest applied event's,
+    // or the newest event left.
+    const appliedAt = isSent(undo.from)
+      ? (job.appliedAt
+        ?? [...remaining].reverse().find((event) => event.status === 'applied')?.at
+        ?? remaining.at(-1)?.at
+        ?? updatedAt)
+      : null;
+    await tx.update(jobs)
+      .set({ status: undo.from, appliedAt, updatedAt })
+      .where(eq(jobs.id, id));
+    await notify(tx, CHANNEL.changed);
+    return undo.from;
+  });
+}
+
 export async function deleteJob(db: Db, id: string): Promise<void> {
   await writeJobs(db, async (tx) => {
     const [job] = await tx.select({ updatedAt: jobs.updatedAt }).from(jobs)
@@ -403,6 +507,67 @@ export async function deleteJob(db: Db, id: string): Promise<void> {
 export async function markDeleted(db: Db, id: string, at: Date) {
   const [deleted] = await db.update(jobs).set({ deletedAt: at, updatedAt: at }).where(eq(jobs.id, id)).returning();
   return deleted;
+}
+
+/** A job with a name or link is content; a sync tombstone for an unknown id is only a marker. */
+const hasContent = or(ne(jobs.company, ''), ne(jobs.title, ''), ne(jobs.url, ''));
+
+/**
+ * What Trash shows: the jobs the owner deleted, newest first, with the day each one left the board.
+ * The board, Today and Analytics never read this list, and a blank sync tombstone is not a job.
+ */
+export function listTrash(db: Db) {
+  return db.select({
+    id: jobs.id, company: jobs.company, title: jobs.title, status: jobs.status,
+    deletedAt: jobs.deletedAt, appliedAt: jobs.appliedAt,
+  }).from(jobs).where(and(isNotNull(jobs.deletedAt), hasContent)).orderBy(desc(jobs.deletedAt), jobs.id);
+}
+
+export function trashCount(db: Db): Promise<number> {
+  return db.$count(jobs, and(isNotNull(jobs.deletedAt), hasContent));
+}
+
+/**
+ * Empties one trashed job without losing its tombstone: the row keeps its id, aliases and deleted
+ * day, but its content, history, schedule, posting details and email links go. A device still
+ * holding the job, a re-push, an alias or a backup import then lands on the marker and changes
+ * nothing, instead of bringing the job back.
+ */
+async function blankTrashed(tx: Db, job: typeof jobs.$inferSelect): Promise<boolean> {
+  if (!job.company && !job.title && !job.url) return false;
+  await tx.delete(statusEvents).where(eq(statusEvents.jobId, job.id));
+  await tx.delete(supersededStatusEvents).where(eq(supersededStatusEvents.jobId, job.id));
+  await tx.delete(jobActivities).where(eq(jobActivities.jobId, job.id));
+  await tx.delete(jobReferences).where(eq(jobReferences.jobId, job.id));
+  await tx.update(emails).set({ jobId: null }).where(eq(emails.jobId, job.id));
+  const updatedAt = new Date(Math.max(Date.now(), job.updatedAt.getTime() + 1));
+  await tx.update(jobs).set({
+    company: '', title: '', location: '', url: '', urlKey: '', source: '', notes: '',
+    status: 'saved', appliedAt: null, updatedAt,
+  }).where(eq(jobs.id, job.id));
+  return true;
+}
+
+/** Deletes one trashed job for good, leaving the blank marker the sync protocol already uses. */
+export async function purgeJob(db: Db, id: string): Promise<boolean> {
+  return writeJobs(db, async (tx) => {
+    const [job] = await tx.select().from(jobs)
+      .where(and(eq(jobs.id, id), isNotNull(jobs.deletedAt)));
+    if (!job || !(await blankTrashed(tx, job))) return false;
+    await notify(tx, CHANNEL.changed);
+    return true;
+  });
+}
+
+/** Empties Trash: every job with content is blanked to a tombstone. Returns how many went. */
+export async function emptyTrash(db: Db): Promise<number> {
+  return writeJobs(db, async (tx) => {
+    const rows = await tx.select().from(jobs).where(and(isNotNull(jobs.deletedAt), hasContent));
+    let purged = 0;
+    for (const job of rows) if (await blankTrashed(tx, job)) purged++;
+    if (purged) await notify(tx, CHANNEL.changed);
+    return purged;
+  });
 }
 
 const time = z.number().transform((ms) => new Date(ms));
