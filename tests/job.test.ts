@@ -111,6 +111,49 @@ describe('matching a LinkedIn posting', () => {
     expect(createLinkedInMatcher([job])(posting)).toEqual({ confidence: 'name', job });
   });
 
+  it('matches a job imported from mail that keeps no posting link, past a gender marker', () => {
+    const imported = { ...job, url: '', urlKey: '', status: 'applied' as const };
+    expect(createLinkedInMatcher([imported])({ ...posting, title: 'Platform Engineer (m/w/d)' })).toEqual({
+      confidence: 'name',
+      job: imported,
+    });
+    expect(createLinkedInMatcher([imported])({ ...posting, title: 'Platform Engineer (all genders)' })).toEqual({
+      confidence: 'name',
+      job: imported,
+    });
+    // A different role is still a different job: at most the weaker company hint, never this posting.
+    expect(createLinkedInMatcher([imported])({ ...posting, title: 'Senior Platform Engineer' })?.confidence).toBe('company');
+  });
+
+  it('ignores the company’s legal form, which LinkedIn and employer pages write differently', () => {
+    const imported = { ...job, company: 'Knots GmbH', url: '', urlKey: '' };
+    expect(createLinkedInMatcher([imported])({ company: 'Knots', title: 'Platform Engineer' })).toEqual({
+      confidence: 'name',
+      job: imported,
+    });
+    const group = { ...job, company: 'Bahn AG & Co. KG' };
+    expect(createLinkedInMatcher([group])({ company: 'Bahn', title: 'Platform Engineer' })).toEqual({
+      confidence: 'name',
+      job: group,
+    });
+    // A company whose whole name is a legal form is left alone.
+    const sas = { ...job, company: 'SAS GmbH' };
+    expect(createLinkedInMatcher([sas])({ company: 'SAS', title: 'Platform Engineer' })).toEqual({
+      confidence: 'name',
+      job: sas,
+    });
+    expect(createLinkedInMatcher([{ ...job, company: 'SAS' }])({ company: 'SAS', title: 'Platform Engineer' })).toEqual({
+      confidence: 'name',
+      job: { ...job, company: 'SAS' },
+    });
+  });
+
+  it('reads posting IDs from LinkedIn’s notification links', () => {
+    expect(linkedInJobId(`${origin}/comm/jobs/view/101/?trk=eml-email`)).toBe('101');
+    expect(linkedInJobId(`www.${LINKEDIN_HOST}/comm/jobs/view/platform-engineer-101`)).toBe('101');
+    expect(linkedInJobId('https://example.com/comm/jobs/view/101')).toBeUndefined();
+  });
+
   it('skips unrelated companies and falls back to the company for fuzzy titles', () => {
     const match = createLinkedInMatcher([job]);
     expect(match({ ...posting, company: 'Example.com' })).toBeUndefined();
@@ -133,9 +176,18 @@ describe('matching a LinkedIn posting', () => {
     expect(createLinkedInMatcher([saved])(role)).toBeUndefined();
   });
 
-  it('uses the company when this posting is tracked without an applied or rejected status', () => {
-    const saved = { ...job, url: `${origin}/jobs/view/101`, status: 'saved' as const, updatedAt: 1 };
-    expect(createLinkedInMatcher([job, saved])(posting)).toEqual({ confidence: 'company', job });
-    expect(createLinkedInMatcher([{ ...job, status: 'saved' as const }])(posting)).toBeUndefined();
+  it('keeps the applied row when the same posting is also tracked without an applied status', () => {
+    const saved = { ...job, url: `${origin}/jobs/view/101`, status: 'saved' as const, updatedAt: 2 };
+    expect(createLinkedInMatcher([job, saved])(posting)).toEqual({ confidence: 'name', job });
+    // A newer save next to an older application is still one posting: the application is what counts.
+    const applied = { ...job, url: `${origin}/jobs/view/101`, updatedAt: 1 };
+    const later = { ...applied, status: 'saved' as const, updatedAt: 3 };
+    expect(createLinkedInMatcher([applied, later])(posting)).toEqual({ confidence: 'id', job: applied });
+  });
+
+  it('leaves a posting tracked only as saved or filled unmarked', () => {
+    const saved = { ...job, status: 'saved' as const };
+    const filled = { ...job, status: 'filled' as const, updatedAt: 1 };
+    expect(createLinkedInMatcher([saved, filled])(posting)).toBeUndefined();
   });
 });

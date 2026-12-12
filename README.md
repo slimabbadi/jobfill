@@ -24,21 +24,33 @@ server’s HTTPS address and device token, test the connection, and choose **Tur
 
 ## On/off switch
 
-Use the **Jobfill on/off** switch in the toolbar popup to pause autofill, the keyboard
-shortcut, automatic tracking, saved-answer learning, and page controls across all tabs.
-The setting persists across browser restarts. Your dashboard and saved data remain
-available, and scheduled backups continue. Turn it on again to resume without reloading.
+Use the **Fill and track on all sites** switch in the toolbar popup to pause autofill, the
+keyboard shortcut, automatic tracking, saved-answer learning, and the page's fill button and
+panel across all tabs. The setting persists across browser restarts. Your dashboard and saved
+data remain available, and scheduled backups continue. Turn it on again to resume without
+reloading.
 
 ## Using it
 
 - **Fill:** on an application form, click **Fill application** at the bottom right, press
-  `Alt+Shift+F`, or use the toolbar popup. Filled fields get a green outline. Required
-  fields it couldn't answer get an amber one. It never submits for you.
-- **Side panel:** the **Jobfill** tab on the right edge of every page opens a panel that
-  lists the page's fields: missing from your profile, no saved answer, ready to fill, and
-  already filled. Edit any of them in place (profile values, saved answers, resume and
-  cover letter), click **Show** to jump to a field, or **Fill empty fields**. The tab can
-  be hidden in Backup and settings. Fields inside embedded frames aren't listed.
+  `Alt+Shift+F`, or click **Fill this form** in the toolbar popup. Filled fields get a green
+  outline. Required fields it couldn't answer get an amber one. When a form has a single file
+  field with a generic label, Jobfill asks **Attach** or **Skip** before putting your résumé
+  there; a field labelled résumé or cover letter is filled directly. It never submits for you.
+- **Panel:** **Open panel** in the toolbar popup lists the page's fields: needs your
+  confirmation, missing from your profile, no saved answer, ready to fill, and already filled
+  on the page. Edit values in place (profile values, saved answers, résumé and cover letter),
+  use **Go to field** or **Show** to scroll to the field and focus it, or **Copy** a saved value
+  exactly as fill would use it. **Fill empty fields** fills the rest, and **Dashboard** opens
+  your job list (the web app's board when sync is on). Fields inside embedded frames aren't
+  listed.
+- **Last fill:** **Review last fill** in the message after a fill opens the panel at a summary
+  of that fill: what changed, what it left alone and why, what it couldn't fill, and what waits
+  for your confirmation, each with its source (profile, saved answer, résumé or cover letter).
+  It shows labels and sources, never the values, and is dropped when the panel closes.
+- **LinkedIn:** turn on **LinkedIn job highlighter** under Tools in the dashboard to mark
+  LinkedIn jobs you've applied to or been rejected from, plus possible matches by title or
+  company. With sync on, the badge can open the job in the web app.
 - **German and English:** labels are matched in both languages (Vorname, PLZ, Ort,
   Gehaltsvorstellung, Kündigungsfrist, Deutschkenntnisse...), Ja/Nein answers, German
   date formats, and German ATSs (Personio, softgarden, JOIN, Recruitee, onlyfy, d.vinci,

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, jsonb, pgSequence, pgTable, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, jsonb, pgSequence, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 import { ACTIVITY_KINDS } from '../activity-kind';
 import type { JobContact } from '../job-reference';
@@ -91,6 +91,22 @@ export const statusEvents = pgTable(
     at: at('at').notNull(),
   },
   (t) => [index('status_events_job').on(t.jobId)],
+);
+
+/**
+ * One status timestamp the server moved or the owner corrected. Sync pushes can still carry the
+ * old (status, at) from an extension that has not pulled the correction yet; the merge drops it, so
+ * a correction never returns as a second event. Narrow and per job: the primary key is also the
+ * lookup index, and the row disappears with its job.
+ */
+export const supersededStatusEvents = pgTable(
+  'superseded_status_events',
+  {
+    jobId: text('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+    status: text('status', { enum: STATUSES }).notNull(),
+    at: at('at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.jobId, t.status, t.at] })],
 );
 
 export const emails = pgTable(

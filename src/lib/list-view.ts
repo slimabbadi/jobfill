@@ -1,5 +1,5 @@
 import { norm } from './text';
-import { STATUSES } from './types';
+import { STATUSES, STATUS_LABEL } from './types';
 import type { Status } from './types';
 
 export const DATE_FIELDS = { applied: 'Applied date', activity: 'Last activity', received: 'Received date' };
@@ -37,6 +37,7 @@ export interface ListItem {
   company?: string;
   title?: string;
   location?: string;
+  url?: string;
   source?: string;
   notes?: string;
   subject?: string;
@@ -106,7 +107,7 @@ export function filterItems<T extends ListItem>(
       const number = day(dayOf(value));
       if (number < bounds[0] || number > bounds[1]) return false;
     }
-    return !needle || matchesText(needle, row.company, row.title, row.location, row.subject, row.notes, row.source, ...(row.text ?? []));
+    return !needle || matchesText(needle, row.company, row.title, row.location, row.url, row.subject, row.notes, row.source, ...(row.text ?? []));
   });
 }
 
@@ -137,6 +138,57 @@ export function sortItems<T extends ListItem>(rows: T[], sort: ListView['sort'])
 
 export function hasFilters(view: ListView): boolean {
   return !!(view.query || view.statuses.length || view.source || view.company || view.date || view.flags.length);
+}
+
+/**
+ * Name the active filters for an export confirmation, e.g. `search “designer”, status Applied`.
+ * Sort order is left out because it does not change which rows are exported.
+ */
+export function describeFilters(view: ListView): string {
+  const parts: string[] = [];
+  const query = view.query.trim();
+  if (query) parts.push(`search “${query}”`);
+  if (view.statuses.length) parts.push(`status ${view.statuses.map((status) => STATUS_LABEL[status]).join(' or ')}`);
+  if (view.source) parts.push(`source ${view.source}`);
+  if (view.company) parts.push(`company ${view.company}`);
+  if (view.date) {
+    const field = DATE_FIELDS[view.dateField || 'applied'].toLowerCase();
+    const range = view.date.preset === 'custom'
+      ? `${view.date.from || 'any start'} to ${view.date.to || 'any end'}`
+      : DATE_PRESETS[view.date.preset].toLowerCase();
+    parts.push(`${field} ${range}`);
+  }
+  for (const flag of view.flags) parts.push(FLAGS[flag].toLowerCase());
+  return parts.join(', ');
+}
+
+/** A stored posting is only offered as a link when it opens an http(s) page. */
+export function safePostingUrl(value: string | undefined): string | null {
+  const text = value?.trim();
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ActivityItem {
+  updatedAt?: number;
+  history?: readonly { at: number }[];
+}
+
+/**
+ * The most recent local change to a job: a saved edit or a status change. The extension keeps no
+ * email data, so replies recorded on a Jobfill server never appear here.
+ */
+export function lastActivityAt(job: ActivityItem): number | undefined {
+  let latest = job.updatedAt;
+  for (const change of job.history ?? []) {
+    if (latest == null || change.at > latest) latest = change.at;
+  }
+  return latest;
 }
 
 const hasKey = <T extends object>(options: T, key: string): key is string & keyof T => Object.hasOwn(options, key);

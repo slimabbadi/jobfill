@@ -16,7 +16,7 @@ import { dayOf, dayLabel, daysSince, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
-import { getJob } from '@/lib/jobs';
+import { getJob, importedAppliedEvent } from '@/lib/jobs';
 import { readJobReference } from '@/lib/references';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 import { saveJobReferenceAction } from '@/lib/actions';
@@ -45,7 +45,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   const now = new Date();
   const today = dayOf(now);
   const timeline = [
-    ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
+    ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), day: dayOf(e.at), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
     ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) }, subject: e.subject, source: 'Email' })),
   ];
 
@@ -55,6 +55,12 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   const sentOn = job.appliedAt ? shortDate(job.appliedAt) : '';
 
   const search = mailbox && !emails.length ? gmailJobSearchUrl(job, mailbox) : null;
+  // An older add wrote its own date as the first status. The owner can put the job's own date
+  // back, one job at a time.
+  const staleApplied = importedAppliedEvent(job, events);
+  const correction = staleApplied && job.appliedAt
+    ? { event: shortDate(staleApplied.at), sent: shortDate(job.appliedAt) }
+    : undefined;
   const footer = !mailbox
     ? <GmailPrompt>Connect Gmail to see this job’s replies here.</GmailPrompt>
     : search && (
@@ -109,7 +115,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
           save={saveJobReferenceAction}
         />
         <div className="job">
-          <JobTimeline timeline={timeline} added={shortDate(job.createdAt)} timeZone={timeZone} footer={footer} />
+          <JobTimeline jobId={job.id} timeline={timeline} added={shortDate(job.createdAt)} timeZone={timeZone} correction={correction} footer={footer} />
           <section className="panel" aria-labelledby="details-h">
             <h2 id="details-h" className="panel-title">Details</h2>
             <JobForm job={{ id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, notes: job.notes, appliedOn: job.appliedAt ? dayOf(job.appliedAt) : '' }} />

@@ -1,13 +1,16 @@
 import type { CSSProperties } from 'react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay, sentSince, startOfDay, startOfWeek } from '@/lib/dates';
 import { updateApplication } from '@/lib/store';
+import { applicationsCsv, downloadText } from '@/lib/backup';
 import { isUnreachable, serverLink } from '@/lib/sync-status';
 import type { SyncStatus } from '@/lib/sync-status';
-import { JOB_SORTS, filterItems, sortItems, sourceLabel } from '@/lib/list-view';
+import {
+  JOB_SORTS, describeFilters, filterItems, hasFilters, lastActivityAt, safePostingUrl, sortItems, sourceLabel,
+} from '@/lib/list-view';
 import { Highlight, ListControls, listOptions } from '@/ui/ListControls';
 import { useListView } from './useListView';
 import { PickBox } from '@/ui/Bulk';
@@ -50,6 +53,7 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   const { view: filters, update, failed } = useListView('applications');
   const [view, setView] = useState<View>(() => (localStorage.getItem('jobfill:view') as View) || 'board');
   const [openId, setOpenId] = useState<string | 'new' | null>(null);
+  const [exported, setExported] = useState('');
 
   const week = sentSince(applications, startOfWeek());
   const today = sentSince(applications, startOfDay());
@@ -74,24 +78,50 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
 
   const open = openId === 'new' ? null : applications.find((a) => a.id === openId);
 
+  // A new filter makes the old export note misleading.
+  useEffect(() => setExported(''), [filters]);
+
+  function exportCsv() {
+    const summary = describeFilters(filters);
+    const rows = visible;
+    downloadText(
+      applicationsCsv(rows),
+      hasFilters(filters) ? 'jobfill-applications-filtered.csv' : 'jobfill-applications.csv',
+      'text/csv',
+    );
+    setExported(`Exported ${rows.length} ${rows.length === 1 ? 'application' : 'applications'}${summary ? ` matching ${summary}` : ''}.`);
+  }
+
   const list = (
     <>
-      <ListControls label="Search applications" placeholder="Search company, role, notes" view={filters} update={update}
+      <ListControls label="Search applications" placeholder="Search company, role, location, URL" view={filters} update={update}
         count={visible.length} total={applications.length} noun="applications" dates={['applied', 'activity']}
         statuses={STATUSES} sources={listOptions(applications.map((a) => sourceLabel(a.source)))}
         companies={listOptions(applications.map((a) => a.company))} sorts={JOB_SORTS}
         defaultSort="Recent applications" flags={['unnamed']}>
-        <div className="segmented" role="group" aria-label="View">
-          {(['board', 'list'] as const).map((v) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => switchView(v)}>
-              {v === 'board' ? 'Board' : 'List'}
-            </button>
-          ))}
+        <div className="toolbar-actions">
+          <div className="segmented" role="group" aria-label="View">
+            {(['board', 'list'] as const).map((v) => (
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => switchView(v)}>
+                {v === 'board' ? 'Board' : 'List'}
+              </button>
+            ))}
+          </div>
+          <button className="btn" type="button" disabled={!visible.length} onClick={exportCsv}
+            title="Download the applications shown here as a spreadsheet (CSV)">
+            Export CSV
+          </button>
+          <button className={serverOn ? 'btn' : 'btn primary'} type="button" onClick={() => setOpenId('new')}>
+            Add job
+          </button>
         </div>
-        <button className={serverOn ? 'btn' : 'btn primary'} type="button" onClick={() => setOpenId('new')}>
-          Add job
-        </button>
       </ListControls>
+      {applications.length > 0 && (
+        <p className="hint">
+          Last activity is when you last saved or moved a job in this browser. Email replies aren’t kept here, so they don’t count.
+        </p>
+      )}
+      {exported && <p className="form-message" role="status">{exported}</p>}
       {failed && <p className="problem" role="status">Couldn’t save your list settings in this browser.</p>}
 
       {applications.length === 0 ? (
@@ -108,7 +138,7 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
           </button>
         </div>
       ) : visible.length === 0 ? null : view === 'board' ? (
-        <Board query={filters.query} apps={visible} onOpen={setOpenId} />
+        <Board query={filters.query} filtered={hasFilters(filters)} apps={visible} onOpen={setOpenId} />
       ) : (
         <List query={filters.query} apps={visible} onOpen={setOpenId} picks={picks} />
       )}
@@ -172,7 +202,9 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
   );
 }
 
-function Board({ apps, onOpen, query }: { query: string; apps: Application[]; onOpen: (id: string) => void }) {
+function Board({ apps, onOpen, query, filtered }: {
+  query: string; filtered: boolean; apps: Application[]; onOpen: (id: string) => void;
+}) {
   const [over, setOver] = useState<Status | null>(null);
   return (
     <div className="board">
@@ -200,26 +232,34 @@ function Board({ apps, onOpen, query }: { query: string; apps: Application[]; on
               {STATUS_LABEL[status]}
               <span className="count">{column.length}</span>
             </h2>
-            <ul>
-              {column.map((a) => (
-                <li key={a.id}>
-                  <button
-                    type="button"
-                    className="card"
-                    draggable
-                    onDragStart={(e) => e.dataTransfer.setData('text/plain', a.id)}
-                    onClick={() => onOpen(a.id)}
-                  >
-                    <span className="card-company"><Highlight text={a.company || 'Unknown company'} query={query} /></span>
-                    <span className="card-title"><Highlight text={a.title || 'Untitled role'} query={query} /></span>
-                    <span className="card-meta">
-                      {relativeDay(a.appliedAt ?? a.createdAt)}
-                      {a.source ? `, ${a.source}` : ''}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {column.length === 0 ? (
+              <p className="column-empty">{filtered ? 'No matches.' : 'Nothing here yet.'}</p>
+            ) : (
+              <ul>
+                {column.map((a) => (
+                  <li key={a.id}>
+                    <button
+                      type="button"
+                      className="card"
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('text/plain', a.id)}
+                      onClick={() => onOpen(a.id)}
+                    >
+                      <span className="card-company"><Highlight text={a.company || 'Unknown company'} query={query} /></span>
+                      <span className="card-title"><Highlight text={a.title || 'Untitled role'} query={query} /></span>
+                      {(a.location || a.source) && (
+                        <span className="card-meta">
+                          <Highlight text={[a.location, a.source].filter(Boolean).join(', ')} query={query} />
+                        </span>
+                      )}
+                      <span className="card-when">
+                        last activity {relativeDay(lastActivityAt(a) ?? a.createdAt).toLowerCase()}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         );
       })}
@@ -229,8 +269,31 @@ function Board({ apps, onOpen, query }: { query: string; apps: Application[]; on
 
 function List({ apps, onOpen, picks, query }: { query: string; apps: Application[]; onOpen: (id: string) => void; picks: Selection }) {
   const all = apps.length > 0 && picks.count === apps.length;
+  const [copied, setCopied] = useState('');
+  const [copyFailed, setCopyFailed] = useState('');
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(''), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  async function copy(id: string, url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyFailed('');
+      setCopied(id);
+    } catch {
+      setCopied('');
+      setCopyFailed(id);
+    }
+  }
+
   return (
     <div className="table-wrap" onKeyDown={picks.onKeyDown}>
+      <p className="sr-only" role="status">
+        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
+      </p>
       <table className="table">
         <thead>
           <tr>
@@ -239,52 +302,64 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
             </th>
             <th>Company</th>
             <th>Role</th>
+            <th>Location</th>
             <th>Status</th>
             <th>Applied</th>
+            <th>Last activity</th>
             <th>Source</th>
-            <th>
-              <span className="sr-only">Posting</span>
-            </th>
+            <th>Posting</th>
           </tr>
         </thead>
         <tbody>
-          {apps.map((a) => (
-            <tr key={a.id} data-selected={picks.has(a.id) || undefined}>
-              <td className="pick-col">
-                <PickBox checked={picks.has(a.id)} label={`Select ${a.company || a.title || 'job'}`} onPick={(range) => picks.toggle(a.id, range)} />
-              </td>
-              <td>
-                <button type="button" className="linklike" onClick={() => onOpen(a.id)}>
-                  <Highlight text={a.company || 'Unknown company'} query={query} />
-                </button>
-              </td>
-              <td><Highlight text={a.title} query={query} /></td>
-              <td>
-                <span className="status-select" style={{ '--s': statusColor(a.status) } as CSSProperties}>
-                  <select
-                    aria-label={`Status for ${a.company}`}
-                    value={a.status}
-                    onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
-                  >
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {STATUS_LABEL[s]}
-                      </option>
-                    ))}
-                  </select>
-                </span>
-              </td>
-              <td className="nowrap">{a.appliedAt ? relativeDay(a.appliedAt) : ''}</td>
-              <td>{a.source}</td>
-              <td>
-                {a.url && (
-                  <a href={a.url} target="_blank" rel="noreferrer">
-                    Posting
-                  </a>
-                )}
-              </td>
-            </tr>
-          ))}
+          {apps.map((a) => {
+            const url = safePostingUrl(a.url);
+            const label = a.company || a.title || 'this job';
+            return (
+              <tr key={a.id} data-selected={picks.has(a.id) || undefined}>
+                <td className="pick-col">
+                  <PickBox checked={picks.has(a.id)} label={`Select ${label}`} onPick={(range) => picks.toggle(a.id, range)} />
+                </td>
+                <td>
+                  <button type="button" className="linklike" onClick={() => onOpen(a.id)}>
+                    <Highlight text={a.company || 'Unknown company'} query={query} />
+                  </button>
+                </td>
+                <td><Highlight text={a.title} query={query} /></td>
+                <td><Highlight text={a.location} query={query} /></td>
+                <td>
+                  <span className="status-select" style={{ '--s': statusColor(a.status) } as CSSProperties}>
+                    <select
+                      aria-label={`Status for ${a.company}`}
+                      value={a.status}
+                      onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
+                    >
+                      {STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {STATUS_LABEL[s]}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                </td>
+                <td className="nowrap">{a.appliedAt ? relativeDay(a.appliedAt) : ''}</td>
+                <td className="nowrap">{relativeDay(lastActivityAt(a) ?? a.createdAt)}</td>
+                <td>{a.source}</td>
+                <td className="nowrap">
+                  {url && (
+                    <span className="row-actions">
+                      <a href={url} target="_blank" rel="noreferrer noopener" aria-label={`Open posting for ${label}`}>
+                        Open
+                      </a>
+                      <button type="button" className="linklike" onClick={() => void copy(a.id, url)}
+                        aria-label={`Copy posting URL for ${label}`}>
+                        {copied === a.id ? 'Copied' : copyFailed === a.id ? 'Copy failed' : 'Copy'}
+                      </button>
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

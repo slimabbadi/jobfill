@@ -36,12 +36,22 @@ function readId(element: Element): string | undefined {
   return undefined;
 }
 
+/**
+ * LinkedIn repeats card text for screen readers and prefixes it with words like "Selected". The
+ * aria-hidden copy is the text on screen, so prefer it over the whole element.
+ */
+function visibleText(element: Element | null | undefined): string {
+  const hidden = element?.querySelector('[aria-hidden="true"]')?.textContent;
+  return cleanLabel(hidden?.trim() ? hidden : element?.textContent ?? '');
+}
+
 function readPosting(root: Element, page: URL, detail = false) {
   const link = root.querySelector(SELECTORS.jobLink);
   const href = link?.getAttribute('href');
   const postingUrl = href ? URL.parse(href, page) : null;
-  // New-layout cards have no classes to go by: the title is the first paragraph, the company the second.
-  const [firstLine, secondLine] = !detail && root.matches(NEW_CARD) ? root.querySelectorAll('p') : [];
+  // Cards with hashed classes have no title or company elements to go by: the title is the first
+  // paragraph, the company the second.
+  const [firstLine, secondLine] = detail ? [] : Array.from(root.querySelectorAll('p'));
   const title = root.querySelector(detail ? SELECTORS.detailTitle : SELECTORS.cardTitle) ?? link ?? firstLine;
   const company = detail
     ? root.querySelector(SELECTORS.detailCompany)
@@ -53,7 +63,7 @@ function readPosting(root: Element, page: URL, detail = false) {
       ?? (postingUrl ? linkedInJobId(postingUrl.href) : undefined)
       ?? (identifiedChild ? readId(identifiedChild) : undefined),
     title: cleanLabel(title?.getAttribute('aria-label') ?? title?.querySelector('[aria-hidden="true"]')?.textContent ?? title?.textContent ?? ''),
-    company: cleanLabel(company?.textContent ?? ''),
+    company: visibleText(company),
   };
 }
 

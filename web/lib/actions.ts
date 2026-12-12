@@ -8,6 +8,7 @@ import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { getAuth, requireOwner } from './auth';
 import { addActivity, completeActivity, deleteActivity, reopenActivity, updateActivity, readActivity } from './activities';
+import { dayMoment } from './dates';
 import { db } from './db';
 import { createDeviceToken, revokeDeviceToken } from './device-tokens';
 import { acceptEmail, addFound, foundEmailEvidence, ignoreFound, ignoreEmail, rematchCached } from './emails';
@@ -37,8 +38,8 @@ function readJob(form: FormData) {
     location: form.get('location') ?? '',
     url: String(form.get('url') ?? '').trim(),
     notes: form.get('notes') ?? '',
-    // Noon UTC, so the date doesn't slip a day across time zones.
-    appliedAt: day ? new Date(`${day}T12:00:00Z`) : null,
+    // A day, stored inside the owner's own calendar day so it can never slip to tomorrow.
+    appliedAt: day ? dayMoment(day) : null,
   });
 }
 
@@ -77,6 +78,28 @@ export async function deleteJobAction(jobId: string): Promise<void> {
   await store.deleteJob(db, id.parse(jobId));
   refresh();
   redirect('/board');
+}
+
+/** Puts an application an older add dated with its own run back on the job's own application date. */
+export async function correctAppliedDateAction(jobId: string): Promise<boolean> {
+  await requireOwner();
+  const corrected = await store.correctImportedAppliedDate(db, id.parse(jobId));
+  refresh();
+  return corrected;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Puts one interview, offer or rejection on the day the owner says it happened. */
+export async function setEventDateAction(jobId: string, eventId: string, expected: string, day: string): Promise<boolean> {
+  await requireOwner();
+  if (!DAY.test(day)) return false;
+  const from = new Date(expected);
+  if (Number.isNaN(from.getTime())) return false;
+  // The store places the event inside that day, between its neighbours in the history.
+  const saved = await store.retimeResponseEvent(db, id.parse(jobId), id.parse(eventId), from, dayMoment(day));
+  if (saved) refresh();
+  return saved;
 }
 
 export async function addActivityAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {

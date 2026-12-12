@@ -53,6 +53,10 @@ test('fills and follows the current Workday step in the built extension', async 
     const nodeId = await jobfillNode('aside:not([hidden])');
     return nodeId ? (await cdp.send('DOM.getOuterHTML', { nodeId })).outerHTML : '';
   }
+  /** The panel's fields for the step on screen; "Last fill" is history from the step before it. */
+  async function panelSectionsHtml() {
+    return (await panelHtml()).replace(/<section class="last-fill"[\s\S]*?<\/section>/, '');
+  }
 
   await clickJobfill('.fill.show .go');
   await expect(page.locator('#first')).toHaveValue('Ada');
@@ -64,13 +68,18 @@ test('fills and follows the current Workday step in the built extension', async 
   await expect(page.getByRole('heading', { name: 'Meine Informationen' })).toBeVisible();
   await expect(page.locator('#authorized-yes')).not.toBeChecked();
 
-  await clickJobfill('[aria-label="Open Jobfill panel"]');
+  // The panel has no tab of its own any more: the popup opens it with one worker message to the tab.
+  await worker.evaluate(async (target) => {
+    const tabs = await chrome.tabs.query({});
+    const tab = tabs.find((candidate) => candidate.url === target || candidate.pendingUrl === target);
+    if (tab?.id != null) await chrome.tabs.sendMessage(tab.id, { type: 'open-panel' }, { frameId: 0 });
+  }, url);
   await expect.poll(panelHtml).toContain('Vorname');
   await page.getByRole('button', { name: 'Speichern und weiter' }).click();
   await expect(page.getByRole('heading', { name: 'Bewerbungsfragen' })).toBeVisible();
   await expect(page).toHaveURL(url);
   await expect.poll(panelHtml).toContain('Frühestmöglicher Eintrittstermin');
-  await expect.poll(panelHtml).not.toContain('Vorname');
+  await expect.poll(panelSectionsHtml).not.toContain('Vorname');
   await clickJobfill('[aria-label="Close panel"]');
 
   await clickJobfill('.fill.show .go');

@@ -30,8 +30,8 @@ vi.mock('../src/lib/fill', () => ({
   captureAnswers: () => [],
   describePage: () => [],
 }));
-vi.mock('../src/content/panel', () => ({
-  createPanel: () => ({ setVisible: state.setVisible, refresh: vi.fn(), destroy: vi.fn(), isOpen: false }),
+vi.mock('../src/content/panel-loader', () => ({
+  createPanelLoader: () => ({ setVisible: state.setVisible, refresh: vi.fn(), destroy: vi.fn(), isOpen: false, open: vi.fn(async () => {}) }),
 }));
 import content from '../src/entrypoints/content';
 

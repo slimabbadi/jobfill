@@ -25,8 +25,10 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
 
 ## Operating Context
 
-- Extension: popup on the current tab (fill, mark applied, save for later), an injected side panel
-  on job sites, and a dashboard page (Applications, Profile, Saved answers, Backup and settings).
+- Extension: popup on the current tab (fill, open the field panel, mark applied, save for
+  later), a field-by-field panel injected into the job page and opened on request from the popup
+  or the fill message, and a dashboard page (Applications, Profile, Saved answers, Tools, Backup
+  and settings).
 - Web app: Today (replies to check, the schedule — follow-ups, application deadlines and
   interviews that are overdue, due today or in the next seven days — waiting to hear with a 14-day
   follow-up threshold, in conversation, not sent yet, and Found in your email: past applications
@@ -58,6 +60,12 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
 - Posting text and recruiter contacts are typed or pasted by the owner and kept with the job;
   nothing is scraped, and no contact is ever messaged automatically.
 - Extension backups include the profile and resume. Sync and web imports send only the job list.
+- The panel covers the page's own form: its field list, value copy, jump to field and Last fill
+  summary leave embedded frames alone. Last fill holds labels and sources in memory for the page
+  and drops them when the panel closes; it never holds values and is not stored or synced.
+- The LinkedIn job highlighter is off until the owner turns it on in Tools. It marks jobs on
+  linkedin.com/jobs that were applied to or rejected, or possibly so by title or company, and can
+  open the job in the web app when sync is on.
 - Web app: Next.js, Postgres via Drizzle. Extension: WXT, React. Shared types and UI live in `src/`.
 
 ## Brand Commitments

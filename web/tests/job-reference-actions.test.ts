@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { testDatabase } from './fixtures/database';
-import { addJob, deleteJob, listJobs } from '@/lib/jobs';
+import { addJob, deleteJob, getJob, listJobs, setStatus } from '@/lib/jobs';
+import { dayOf } from '@/lib/dates';
 import { parseJobReference } from '@/lib/job-reference';
 import { readJobReference } from '@/lib/references';
 import * as schema from '@/lib/db/schema';
@@ -84,5 +86,87 @@ describe('saving posting text and contacts is owner-only and validates what it i
     const [after] = await db.select({ revision: schema.jobs.revision }).from(schema.jobs);
     expect(after.revision).toBe(before.revision);
     expect(await listJobs(db)).toHaveLength(1);
+  });
+});
+
+describe('saving the job details keeps the exact date sent', () => {
+  beforeEach(() => {
+    requireOwner.mockReset();
+    requireOwner.mockResolvedValue(undefined);
+  });
+
+  it('keeps the stored moment and history time when notes save on the same day', async () => {
+    const sentAt = new Date('2026-12-11T09:15:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: sentAt }, 'applied')).id;
+    const form = new FormData();
+    form.set('company', 'Kake');
+    form.set('title', 'Developer');
+    form.set('location', '');
+    form.set('url', '');
+    form.set('notes', 'Later note');
+    form.set('appliedOn', '2026-12-11');
+
+    expect(await actions.saveJobAction(id, null, form)).toEqual({ message: 'Saved.' });
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.notes).toBe('Later note');
+    expect(job.appliedAt).toEqual(sentAt);
+    expect(events.find((event) => event.status === 'applied')!.at).toEqual(sentAt);
+  });
+});
+
+describe('correcting an imported applied date is owner-only', () => {
+  beforeEach(() => {
+    requireOwner.mockReset();
+    requireOwner.mockResolvedValue(undefined);
+  });
+
+  it('stops a stranger, then moves only the applied date for the owner', async () => {
+    const imported = new Date('2026-12-11T09:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: new Date('2026-09-05') }, 'applied')).id;
+    await db.update(schema.jobs).set({ createdAt: imported }).where(eq(schema.jobs.id, id));
+    await db.update(schema.statusEvents).set({ at: imported }).where(eq(schema.statusEvents.jobId, id));
+    const [before] = await db.select({ revision: schema.jobs.revision }).from(schema.jobs);
+
+    requireOwner.mockRejectedValue(new Error('NEXT_REDIRECT'));
+    await expect(actions.correctAppliedDateAction(id)).rejects.toThrow('NEXT_REDIRECT');
+    expect((await getJob(db, id))!.events).toEqual([expect.objectContaining({ at: imported })]);
+
+    requireOwner.mockResolvedValue(undefined);
+    await actions.correctAppliedDateAction(id);
+    expect((await getJob(db, id))!.events).toEqual([
+      expect.objectContaining({ status: 'applied', at: new Date('2026-09-05') }),
+    ]);
+    // The revision moves so the extension pulls the corrected history on its next sync.
+    const [after] = await db.select({ revision: schema.jobs.revision }).from(schema.jobs);
+    expect(after.revision).toBeGreaterThan(before.revision);
+  });
+});
+
+describe('correcting a response date is owner-only and refuses stale edits', () => {
+  beforeEach(() => {
+    requireOwner.mockReset();
+    requireOwner.mockResolvedValue(undefined);
+  });
+
+  it('stops a stranger, then moves only the chosen response event', async () => {
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-01T09:00:00Z'),
+    }, 'applied')).id;
+    await setStatus(db, id, 'rejected', new Date('2026-12-11T09:00:00Z'));
+    const event = (await getJob(db, id))!.events.find((row) => row.status === 'rejected')!;
+    const iso = event.at.toISOString();
+
+    requireOwner.mockRejectedValue(new Error('NEXT_REDIRECT'));
+    await expect(actions.setEventDateAction(id, event.id, iso, '2026-12-09')).rejects.toThrow('NEXT_REDIRECT');
+    expect((await getJob(db, id))!.events).toContainEqual(expect.objectContaining({ id: event.id, at: event.at }));
+
+    requireOwner.mockResolvedValue(undefined);
+    expect(await actions.setEventDateAction(id, event.id, iso, '2026-12-09')).toBe(true);
+    const moved = (await getJob(db, id))!.events.find((row) => row.id === event.id)!;
+    expect(moved).toMatchObject({ status: 'rejected' });
+    expect(dayOf(moved.at)).toBe('2026-12-09');
+    // A page drawn before that change cannot overwrite it.
+    expect(await actions.setEventDateAction(id, event.id, iso, '2026-12-08')).toBe(false);
+    expect(await actions.setEventDateAction(id, event.id, event.at.toISOString(), 'not-a-day')).toBe(false);
   });
 });

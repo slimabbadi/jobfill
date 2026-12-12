@@ -15,6 +15,7 @@ const BACKUP_ALARM = 'weekly-backup';
 
 type BackgroundMessage =
   | { type: 'open-dashboard'; tab?: string }
+  | { type: 'panel-script' }
   | { type: 'edit-application'; edit: ApplicationEdit }
   | { type: 'update-profile'; fields: unknown }
   | { type: 'edit-answer'; edit: AnswerEdit }
@@ -93,6 +94,15 @@ export default defineBackground(() => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return undefined;
     const msg = raw as BackgroundMessage;
     if (msg.type === 'open-dashboard') void openDashboard(msg.tab);
+    // The page's filler asks for the panel only when it is opened; the panel's DOM and
+    // styles are a separate content script, so pages that never open it never load them.
+    if (msg.type === 'panel-script') {
+      if (sender.tab?.id == null || (sender.frameId ?? 0) !== 0) return false;
+      return browser.scripting.executeScript({
+        target: { tabId: sender.tab.id, frameIds: [0] },
+        files: ['/content-scripts/panel.js'],
+      }).then((results) => results.some((result) => result.result === true));
+    }
     if (msg.type === 'edit-application') return editLocalApplication(msg.edit);
     if (msg.type === 'update-profile') return updateLocalProfile(msg.fields);
     if (msg.type === 'edit-answer') return editLocalAnswer(msg.edit);

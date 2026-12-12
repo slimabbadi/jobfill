@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
@@ -6,7 +6,8 @@ import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
 import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
-import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents } from './db/schema';
+import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
+import { dayMoment, dayOf } from './dates';
 import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
 
 const newId = () => crypto.randomUUID();
@@ -86,38 +87,291 @@ export async function getJob(db: Db, id: string) {
   return { job, events, emails: mail };
 }
 
-/** Returns the id of a job already tracked under this link or company and role, if there is one. */
-export function addJob(db: Db, input: JobInput, status: Status): Promise<{ id: string; existed: boolean }> {
+/**
+ * Adds a job. The date sent is an exact instant: a date-only field is turned into its day at the
+ * input boundary (the form and MCP both use `dayMoment`), and every stored value is read back with
+ * `dayOf`. Returns the id of a job already tracked under this link or company and role, if there is one.
+ */
+export function addJob(db: Db, input: JobInput, status: Status, now = new Date()): Promise<{ id: string; existed: boolean }> {
   const key = input.url ? urlKey(input.url) : '';
   return writeJobs(db, async (tx) => {
     const twin = await findDuplicate(tx, key, input.company, input.title);
     if (twin) return { id: twin.id, existed: true };
     const id = newId();
-    const now = new Date();
+    const appliedAt = isSent(status) ? (input.appliedAt ?? now) : null;
     await tx.insert(jobs).values({
       ...input,
       id,
       status,
       urlKey: key,
       source: input.url ? new URL(input.url).hostname.replace(/^www\./, '') : '',
-      appliedAt: isSent(status) ? (input.appliedAt ?? now) : null,
+      appliedAt,
       createdAt: now,
       updatedAt: now,
     });
-    await tx.insert(statusEvents).values({ id: newId(), jobId: id, status, at: now });
+    // "Applied" starts when the application was sent, not when it was added here: Gmail's found
+    // applications and the owner's own date both know that day, and the timeline must match it.
+    const at = status === 'applied' ? (appliedAt ?? now) : now;
+    await tx.insert(statusEvents).values({ id: newId(), jobId: id, status, at });
     return { id, existed: false };
   });
 }
 
+/** The statuses a reply brings; their date can be corrected by the owner. */
+const RESPONSE_STATUSES: Status[] = ['interviewing', 'offer', 'rejected'];
+
+type TimedEvent = { id: string; status: Status; at: Date };
+type AppliedEvent = TimedEvent;
+
+/** A narrow per-job answer to "which timestamps did the server already move away from?". */
+export interface BlockedEvents {
+  keys: Set<string>;
+  /** Exact moments of a superseded date sent. */
+  appliedAt: Set<number>;
+  /** Days of a superseded date sent, for a device that stores the same day at a different time. */
+  appliedDays: Set<string>;
+}
+
+const eventKey = (status: Status, at: Date | number) =>
+  `${status}:${typeof at === 'number' ? at : at.getTime()}`;
+
+/** Reads the timestamps the server moved away from for one job: one indexed lookup by job id. */
+export async function supersededEvents(db: Db, jobId: string): Promise<BlockedEvents> {
+  const rows = await db
+    .select({ status: supersededStatusEvents.status, at: supersededStatusEvents.at })
+    .from(supersededStatusEvents)
+    .where(eq(supersededStatusEvents.jobId, jobId));
+  const applied = rows.filter((row) => row.status === 'applied');
+  return {
+    keys: new Set(rows.map((row) => eventKey(row.status, row.at))),
+    appliedAt: new Set(applied.map((row) => row.at.getTime())),
+    appliedDays: new Set(applied.map((row) => dayOf(row.at))),
+  };
+}
+
+/** Remembers a timestamp the server moved away from, so a stale sync push cannot add it back. */
+async function supersede(db: Db, jobId: string, events: { status: Status; at: Date }[]): Promise<void> {
+  // The same old moment can be named by both the job's date and its event; write it once.
+  const unique = [...new Map(events.map((event) => [eventKey(event.status, event.at), event])).values()];
+  if (!unique.length) return;
+  await db
+    .insert(supersededStatusEvents)
+    .values(unique.map(({ status, at }) => ({ jobId, status, at })))
+    .onConflictDoNothing();
+}
+
+const byTime = (a: TimedEvent, b: TimedEvent) =>
+  a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+const sameMoment = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) < 1000;
+
+/**
+ * The applied event the job's own date came from: the event exactly at `from`, or the one old add
+ * left at the job's creation time while the job kept the date of its first email. Anything else is
+ * history the owner or a later import built, and guessing would move the wrong application.
+ */
+function appliedEventToMove(
+  job: { createdAt: Date },
+  applied: AppliedEvent[],
+  from: Date | null,
+): AppliedEvent | undefined {
+  const exact = from ? applied.filter((event) => event.at.getTime() === from.getTime()) : [];
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  const created = applied.filter((event) => sameMoment(event.at, job.createdAt));
+  return created.length === 1 ? created[0] : undefined;
+}
+
+/**
+ * The moment a corrected response event fits: on the owner's day, between the events around it.
+ * A day before the previous event or after the next one is out of order and is refused.
+ */
+function placeResponse(events: TimedEvent[], targetId: string, day: string, now: Date): Date | undefined {
+  const ordered = [...events].sort(byTime);
+  const index = ordered.findIndex((event) => event.id === targetId);
+  if (index < 0) return undefined;
+  const prev = ordered[index - 1];
+  const next = ordered[index + 1];
+  if (prev && dayOf(prev.at) > day) return undefined;
+  if (next && dayOf(next.at) < day) return undefined;
+  let at = dayMoment(day, now);
+  // Two date-only events on one day would land on the same noon; nudge this one past the earlier.
+  if (prev && dayOf(prev.at) === day && at <= prev.at) at = new Date(prev.at.getTime() + 1);
+  if (next && dayOf(next.at) === day && at >= next.at) at = new Date(next.at.getTime() - 1);
+  if (dayOf(at) !== day) return undefined;
+  if (prev && at <= prev.at) return undefined;
+  if (next && at >= next.at) return undefined;
+  return at;
+}
+
+/** Same-day neighbours are respected when the application date moves; other days are the owner's call. */
+function placeApplied(events: TimedEvent[], targetId: string, at: Date): Date {
+  const ordered = [...events].sort(byTime);
+  const index = ordered.findIndex((event) => event.id === targetId);
+  if (index < 0) return at;
+  const prev = ordered[index - 1];
+  const next = ordered[index + 1];
+  const day = dayOf(at);
+  let placed = at;
+  if (prev && dayOf(prev.at) === day && placed <= prev.at) placed = new Date(prev.at.getTime() + 1);
+  if (next && dayOf(next.at) === day && placed >= next.at) placed = new Date(next.at.getTime() - 1);
+  // A neighbour exactly at midnight leaves no room earlier that day; keep the day the owner chose.
+  return dayOf(placed) === day ? placed : at;
+}
+
+/**
+ * Moves the applied event `from` names to a new date, and forgets the old moment so a sync push
+ * still carrying it cannot bring it back. Other statuses keep their dates, and a second application
+ * stays where it is; without an exact or unambiguous match, only the old job date is forgotten.
+ */
+async function retimeAppliedEvent(
+  db: Db,
+  job: { id: string; createdAt: Date },
+  from: Date | null,
+  to: Date,
+): Promise<boolean> {
+  const events = await db
+    .select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at })
+    .from(statusEvents)
+    .where(eq(statusEvents.jobId, job.id))
+    .orderBy(asc(statusEvents.at), asc(statusEvents.id));
+  const target = appliedEventToMove(job, events.filter((event) => event.status === 'applied'), from);
+  if (!target) {
+    // No event to move, but the old job date is still superseded and must not come back.
+    if (from) await supersede(db, job.id, [{ status: 'applied', at: from }]);
+    return false;
+  }
+  const at = placeApplied(events, target.id, to);
+  if (at.getTime() === target.at.getTime()) {
+    if (from && from.getTime() !== target.at.getTime()) {
+      await supersede(db, job.id, [{ status: 'applied', at: from }]);
+    }
+    return true;
+  }
+  await supersede(db, job.id, [
+    { status: 'applied', at: target.at },
+    ...(from ? [{ status: 'applied' as const, at: from }] : []),
+  ]);
+  const moved = await db.update(statusEvents).set({ at })
+    .where(and(eq(statusEvents.id, target.id), eq(statusEvents.at, target.at)))
+    .returning({ id: statusEvents.id });
+  return moved.length > 0;
+}
+
+/**
+ * Puts an application an older add dated with its own run back on the job's own date. The owner
+ * asks for this for one job; only that applied event moves, and the job is touched so the extension
+ * pulls the corrected history too. A second application's events are left alone.
+ */
+export async function correctImportedAppliedDate(db: Db, id: string): Promise<boolean> {
+  return writeJobs(db, async (tx) => {
+    const [job] = await tx.select({ appliedAt: jobs.appliedAt, createdAt: jobs.createdAt }).from(jobs)
+      .where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    if (!job?.appliedAt) return false;
+    const events = await tx.select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at })
+      .from(statusEvents).where(eq(statusEvents.jobId, id));
+    const stale = importedAppliedEvent(job, events);
+    if (!stale) return false;
+    await supersede(tx, id, [{ status: 'applied', at: stale.at }]);
+    await tx.update(statusEvents).set({ at: job.appliedAt }).where(eq(statusEvents.id, stale.id));
+    await tx.update(jobs)
+      .set({ updatedAt: sql`greatest(clock_timestamp(), ${jobs.updatedAt} + interval '1 millisecond')` })
+      .where(eq(jobs.id, id));
+    return true;
+  });
+}
+
+/**
+ * The applied status an older add stamped with the day it ran instead of the day the application
+ * was sent. It created a job and its first status in one step, so that status carries the job's
+ * creation time while the job's own date came from the first email. Exactly one applied event at
+ * that moment is the leftover; a second application keeps its own date.
+ */
+export function importedAppliedEvent(
+  job: { appliedAt: Date | null; createdAt: Date },
+  events: AppliedEvent[],
+): AppliedEvent | undefined {
+  const sent = job.appliedAt;
+  if (!sent) return undefined;
+  const created = events.filter((event) => event.status === 'applied'
+    && sameMoment(event.at, job.createdAt) && event.at > sent);
+  return created.length === 1 ? created[0] : undefined;
+}
+
 export async function updateJob(db: Db, id: string, input: JobInput): Promise<void> {
   await writeJobs(db, async (tx) => {
+    const [job] = await tx.select({ id: jobs.id, appliedAt: jobs.appliedAt, createdAt: jobs.createdAt }).from(jobs)
+      .where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    // The form always sends a day, turned into its moment at the input boundary. Saving notes on
+    // the same day must not rewrite the moment the application actually went out; only a changed
+    // day moves the date sent and its history.
+    const next = input.appliedAt;
+    const sameDay = !!job?.appliedAt && !!next && dayOf(job.appliedAt) === dayOf(next);
+    const appliedAt = !next ? null : sameDay ? job!.appliedAt : next;
     await tx.update(jobs)
       .set({
         ...input,
+        appliedAt,
         urlKey: input.url ? urlKey(input.url) : '',
         updatedAt: sql`greatest(clock_timestamp(), ${jobs.updatedAt} + interval '1 millisecond')`,
       })
       .where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    // The date the owner types is the application date, so the history follows it too.
+    if (job?.appliedAt && next && !sameDay) {
+      await retimeAppliedEvent(tx, job, job.appliedAt, appliedAt!);
+    }
+  });
+}
+
+/**
+ * Moves one interview, offer or rejection to the day the owner says it happened. The event keeps
+ * its identity and status, and an edit drawn from a date that has since changed is refused rather
+ * than overwriting the newer one. A date before the application, after today, or outside the
+ * neighbouring events is refused, and the old moment is forgotten so a stale sync push cannot put
+ * it back. The job is touched so the extension pulls the history too.
+ */
+export async function retimeResponseEvent(
+  db: Db,
+  jobId: string,
+  eventId: string,
+  from: Date,
+  to: Date,
+  now = new Date(),
+): Promise<boolean> {
+  return writeJobs(db, async (tx) => {
+    const [job] = await tx.select({ id: jobs.id, appliedAt: jobs.appliedAt }).from(jobs)
+      .where(and(eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+    if (!job) return false;
+    const day = dayOf(to);
+    if (dayOf(dayMoment(day, now)) !== day) return false;
+    if (day > dayOf(now)) return false;
+    if (job.appliedAt && day < dayOf(job.appliedAt)) return false;
+    const events = await tx
+      .select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at })
+      .from(statusEvents)
+      .where(eq(statusEvents.jobId, jobId))
+      .orderBy(asc(statusEvents.at), asc(statusEvents.id));
+    const target = events.find((event) => event.id === eventId
+      && RESPONSE_STATUSES.includes(event.status)
+      && event.at.getTime() === from.getTime());
+    if (!target) return false;
+    const at = placeResponse(events, eventId, day, now);
+    if (!at) return false;
+    if (at.getTime() === target.at.getTime()) return true;
+    await supersede(tx, jobId, [{ status: target.status, at: target.at }]);
+    const moved = await tx.update(statusEvents)
+      .set({ at })
+      .where(and(
+        eq(statusEvents.id, eventId),
+        eq(statusEvents.jobId, jobId),
+        eq(statusEvents.at, from),
+        inArray(statusEvents.status, RESPONSE_STATUSES),
+      ))
+      .returning({ id: statusEvents.id });
+    if (!moved.length) return false;
+    await tx.update(jobs)
+      .set({ updatedAt: sql`greatest(clock_timestamp(), ${jobs.updatedAt} + interval '1 millisecond')` })
+      .where(eq(jobs.id, jobId));
+    return true;
   });
 }
 

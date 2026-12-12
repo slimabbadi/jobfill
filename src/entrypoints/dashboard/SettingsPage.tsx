@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { browser } from 'wxt/browser';
-import type { Settings } from '@/lib/types';
+import type { Resume, Settings } from '@/lib/types';
 import { updateSettings } from '@/lib/store';
 import { applicationsCsv, downloadText, restoreJson } from '@/lib/backup';
+import { documentFileName, downloadStoredDocuments, storedDocuments } from '@/lib/csv';
 import type { StoreData } from '@/ui/useStore';
 import { exportBackup } from './App';
 import { SyncSettings } from './SyncSettings';
@@ -10,7 +11,9 @@ import { SyncSettings } from './SyncSettings';
 export function SettingsPage({ data }: { data: StoreData }) {
   const { settings } = data;
   const [message, setMessage] = useState('');
+  const [documentMessage, setDocumentMessage] = useState('');
   const set = (patch: Partial<Settings>) => updateSettings(patch);
+  const documents = storedDocuments(data);
 
   async function restore(file: File | undefined) {
     setMessage('');
@@ -22,6 +25,35 @@ export function SettingsPage({ data }: { data: StoreData }) {
     } catch (e) {
       setMessage((e as Error).message);
     }
+  }
+
+  async function saveDocument(file: Resume): Promise<void> {
+    const filename = documentFileName(file.name);
+    try {
+      await browser.downloads.download({ url: file.dataUrl, filename });
+    } catch {
+      // Firefox can refuse data: URLs in the downloads API; an anchor saves the same local file.
+      const link = document.createElement('a');
+      link.href = file.dataUrl;
+      link.download = filename;
+      link.click();
+    }
+  }
+
+  async function download(file: Resume, label: string) {
+    setDocumentMessage('');
+    const started = await downloadStoredDocuments([{ label, file }], saveDocument);
+    setDocumentMessage(started
+      ? `Downloading ${label.toLowerCase()}: ${file.name}.`
+      : `Couldn’t download ${file.name}. Try again from this page.`);
+  }
+
+  async function downloadAll() {
+    setDocumentMessage('');
+    const started = await downloadStoredDocuments(documents, saveDocument);
+    setDocumentMessage(started === documents.length
+      ? `Started ${started} ${started === 1 ? 'download' : 'downloads'}.`
+      : `Started ${started} of ${documents.length} downloads. Check your Downloads folder.`);
   }
 
   const last = settings.lastBackupAt ? new Date(settings.lastBackupAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : null;
@@ -53,12 +85,19 @@ export function SettingsPage({ data }: { data: StoreData }) {
           <button
             className="btn"
             type="button"
-            onClick={() => downloadText(applicationsCsv(data.applications), 'jobfill-applications.csv', 'text/csv')}
+            onClick={() => {
+              downloadText(applicationsCsv(data.applications), 'jobfill-applications.csv', 'text/csv');
+              setMessage(`Exported all ${data.applications.length} applications to a CSV file.`);
+            }}
             disabled={!data.applications.length}
           >
-            Export spreadsheet (CSV)
+            Export all applications (CSV)
           </button>
         </div>
+        <p className="hint">
+          Columns: company, role, location, status, applied date, added date, source, posting URL and notes. Fields with
+          commas or quotes are quoted so spreadsheets read them correctly.
+        </p>
         {message && (
           <p className="form-message" role="status">
             {message}
@@ -72,6 +111,40 @@ export function SettingsPage({ data }: { data: StoreData }) {
             <span className="muted small">Goes to your Downloads folder, under jobfill-backups.</span>
           </span>
         </label>
+      </section>
+
+      <section className="panel">
+        <h2>Documents</h2>
+        <p className="muted">The files saved with your profile. They stay in this browser; downloading copies them to your Downloads folder.</p>
+        {documents.length === 0 ? (
+          <p className="hint">
+            No files saved yet. Add a resume or cover letter on the <a href="#profile">Profile page</a>.
+          </p>
+        ) : (
+          documents.map(({ label, file }) => (
+            <div className="resume" key={label}>
+              <p>
+                <span className="doc-label">{label}</span>
+                <strong>{file.name}</strong> <span className="muted">({Math.max(1, Math.round(file.size / 1024))} KB)</span>
+              </p>
+              <button className="btn" type="button" onClick={() => void download(file, label)}>
+                Download
+              </button>
+            </div>
+          ))
+        )}
+        {documents.length > 1 && (
+          <div className="actions">
+            <button className="btn" type="button" onClick={() => void downloadAll()}>
+              Download all ({documents.length})
+            </button>
+          </div>
+        )}
+        {documentMessage && (
+          <p className="form-message" role="status">
+            {documentMessage}
+          </p>
+        )}
       </section>
 
       <section className="panel">
@@ -89,15 +162,11 @@ export function SettingsPage({ data }: { data: StoreData }) {
           </span>
         </label>
         <label className="check">
-          <input type="checkbox" checked={settings.showSideTab} onChange={(e) => void set({ showSideTab: e.target.checked })} />
-          <span>
-            Show the Jobfill tab on the side of every page
-            <br />
-            <span className="muted small">Opens a panel listing the page’s fields, what Jobfill can fill and what’s missing.</span>
-          </span>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={settings.overwriteFilled} onChange={(e) => void set({ overwriteFilled: e.target.checked })} />
+          <input
+            type="checkbox"
+            checked={settings.overwriteFilled}
+            onChange={(e) => void set({ overwriteFilled: e.target.checked })}
+          />
           <span>
             Replace answers already in a form
             <br />
