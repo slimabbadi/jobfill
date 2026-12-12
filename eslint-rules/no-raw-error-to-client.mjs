@@ -8,7 +8,7 @@
 // sink (`new Response(x)`, `Response.json(x)`, `NextResponse.*(x)`, `json(x)`, `redirect(x)`, `res.send(x)`).
 // Calls that log are fine: `console.*`, `logger.*`, or any function that is not a response sink.
 //   // eslint-disable-next-line jobfill/no-raw-error-to-client -- <why the text is safe to show>
-import { keyName, memberName, unwrap, variableOf } from './util.mjs';
+import { keyName, memberName, unwrap } from './util.mjs';
 
 const LEAKY = new Set(['message', 'stack', 'cause']);
 const SERVER_FILE = /(^|\/)web\/(lib\/actions[^/]*\.ts|app\/.*\/route\.ts)$/;
