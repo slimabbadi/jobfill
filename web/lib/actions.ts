@@ -68,10 +68,15 @@ export async function saveJobAction(jobId: string, _: FormResult | null, form: F
   await requireOwner();
   const input = readJob(form);
   if (!input.success) return { message: BAD_FIELDS };
-  await store.updateJob(db, id.parse(jobId), input.data);
-  await rematchCached(db, undefined, await currentJudge(db));
-  refresh();
-  return { message: 'Saved.' };
+  try {
+    await store.updateJob(db, id.parse(jobId), input.data);
+    await rematchCached(db, undefined, await currentJudge(db));
+    refresh();
+    return { message: 'Saved.' };
+  } catch (error) {
+    console.error('Saving the job failed', error);
+    return { message: 'The job couldn’t be saved. Check your connection and try again.' };
+  }
 }
 
 export async function setStatusAction(jobId: string, next: Status): Promise<void> {
@@ -211,15 +216,21 @@ export async function importCsvAction(input: unknown): Promise<CsvImportResultMe
   const parsed = csvImportInput.safeParse(input);
   if (!parsed.success) return { ok: false, message: 'That file is too large or not a spreadsheet.' };
   if (!mapped(parsed.data)) return { ok: false, message: 'Map a Company or Role column before importing.' };
+  let result: CsvImportResult;
   try {
-    const result = await importCsv(db, parsed.data);
-    await rematchCached(db, undefined, await currentJudge(db));
-    refresh();
-    return { ok: true, result };
+    result = await importCsv(db, parsed.data);
   } catch (error) {
     console.error('CSV import failed', error);
     return { ok: false, message: 'Nothing was imported. Check your connection and try again.' };
   }
+  // The write is committed. A later judge/rematch failure must not tell the owner it wasn't.
+  try {
+    await rematchCached(db, undefined, await currentJudge(db));
+  } catch (error) {
+    console.error('CSV import saved, but rematching replies failed', error);
+  }
+  refresh();
+  return { ok: true, result };
 }
 
 export async function createDeviceTokenAction(_: { token: string } | { message: string } | null, form: FormData) {

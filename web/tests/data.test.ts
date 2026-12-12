@@ -301,6 +301,22 @@ describe('jobs', () => {
     expect(jobInput.safeParse({ ...blank, url: 'javascript:alert(1)' }).success).toBe(false);
   });
 
+  it('rejects invisible characters in a job field with a field error', () => {
+    const salary = jobInput.safeParse({ ...blank, company: 'Acme', salary: '9\u0000k €' });
+    expect(salary.success).toBe(false);
+    if (!salary.success) {
+      expect(salary.error.issues).toContainEqual(expect.objectContaining({
+        path: ['salary'], message: 'Remove the invisible characters.',
+      }));
+    }
+
+    const notes = jobInput.safeParse({ ...blank, company: 'Acme', notes: 'line\u0007break' });
+    expect(notes.success).toBe(false);
+    if (!notes.success) {
+      expect(notes.error.issues).toContainEqual(expect.objectContaining({ path: ['notes'] }));
+    }
+  });
+
   it('imports a backup once, and does not revive deleted jobs', async () => {
     const backup = backupJobs.parse([
       { id: 'b1', company: 'Acme', title: 'Dev', status: 'applied', appliedAt: 1, createdAt: 1, updatedAt: 1, history: [{ status: 'applied', at: 1 }] },
@@ -1632,6 +1648,22 @@ describe('saved posting text and contacts', () => {
       { ...fileJob({ id: 'bad-job' }), activities: [{ kind: 'interview', day: '2026-12-15', time: null, notes: '' }] },
     ]);
     expect(mixed.success).toBe(false);
+  });
+
+  it('refuses a backup with an empty or invisible tag, and trims what it accepts', () => {
+    const empty = backupJobs.safeParse([fileJob({ tags: [''] })]);
+    expect(empty.success).toBe(false);
+
+    const nul = backupJobs.safeParse([fileJob({ tags: ['a\u0000b'] })]);
+    expect(nul.success).toBe(false);
+    if (!nul.success) expect(nul.error.issues[0].message).toBe('Remove the invisible characters.');
+
+    const spaced = backupJobs.safeParse([fileJob({ salary: '  90k €  ', tags: [' Frontend '] })]);
+    expect(spaced.success).toBe(true);
+    if (spaced.success) {
+      expect(spaced.data[0].salary).toBe('90k €');
+      expect(spaced.data[0].tags).toEqual(['Frontend']);
+    }
   });
 
   it('keeps an imported item open when the file leaves it open', async () => {

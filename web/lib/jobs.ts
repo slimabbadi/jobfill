@@ -1,17 +1,16 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
-import { ARRANGEMENTS, STATUSES } from '@shared/types';
+import { ARRANGEMENTS, STATUSES, isSent } from '@shared/types';
 import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
 import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
 import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
-import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
+import { INVISIBLE, hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
 
 const newId = () => crypto.randomUUID();
-const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
 
 export function writeJobs<T>(db: Db, write: (tx: Db) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
@@ -33,16 +32,21 @@ export async function findDuplicate(db: Db, key: string, company: string, title:
   );
 }
 
+const visible = (value: string) => !INVISIBLE.test(value);
+const visibleMessage = { message: 'Remove the invisible characters.' };
+const visibleText = (max: number) =>
+  z.string().trim().max(max).refine(visible, visibleMessage);
+
 export const jobInput = z.object({
-  company: z.string().trim().max(200),
-  title: z.string().trim().max(300),
-  location: z.string().trim().max(200),
+  company: visibleText(200),
+  title: visibleText(300),
+  location: visibleText(200),
   // Rendered as a link, so nothing but http(s).
-  url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
-  notes: z.string().max(20_000),
-  salary: z.string().trim().max(120).default(''),
+  url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).refine(visible, visibleMessage),
+  notes: z.string().max(20_000).refine(visible, visibleMessage),
+  salary: visibleText(120).default(''),
   arrangement: z.enum(ARRANGEMENTS).nullable().default(null),
-  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  tags: z.array(z.string().trim().min(1).max(40).refine(visible, visibleMessage)).max(20).default([]),
   favourite: z.boolean().default(false),
   appliedAt: z.date().nullable(),
 });
@@ -472,11 +476,12 @@ export const backupJobs = z.array(
     createdAt: time,
     updatedAt: time,
     notes: z.string().default(''),
-    // Version 2 files written before these fields existed still import: every one has a default.
-    salary: z.string().max(120).default(''),
-    arrangement: z.enum(ARRANGEMENTS).nullable().default(null),
-    tags: z.array(z.string().max(40)).max(20).default([]),
-    favourite: z.boolean().default(false),
+    // The same rules as the form, so a backup can't smuggle in an empty tag, NUL or stray spacing.
+    // Every field has a default, so version 2 files written before they existed still import.
+    salary: jobInput.shape.salary,
+    arrangement: jobInput.shape.arrangement,
+    tags: jobInput.shape.tags,
+    favourite: jobInput.shape.favourite,
     history: z.array(z.object({ status: z.enum(STATUSES), at: time })).default([]),
     // Version 2 files also carry each job's posting text, contacts and schedule.
     reference: jobReferenceSchema.optional(),

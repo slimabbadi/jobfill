@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Status } from '@shared/types';
-import { STATUS_LABEL, STATUSES } from '@shared/types';
+import { STATUS_LABEL, STATUSES, isSent } from '@shared/types';
 import type { Arrangement } from '@shared/types';
 import { norm, tagList } from '@shared/text';
 import { urlKey } from '@shared/job';
@@ -252,8 +252,6 @@ const ARRANGEMENT_WORDS: Record<string, Arrangement> = {
 const YES = new Set(['true', 'yes', 'y', '1', 'ja', 'x']);
 const NO = new Set(['false', 'no', 'n', '0', 'nein', '']);
 
-const sent = (status: Status) => status !== 'saved' && status !== 'filled';
-
 /** Base its source on the posting's host when the file leaves Source blank, as Add job does. */
 function sourceOf(value: string, url: string): string {
   if (value) return value.slice(0, 100);
@@ -275,6 +273,8 @@ export function validateCsvRows(
   now = new Date(),
   /** Today in the owner's time zone; passed in so this stays usable in the browser. */
   today = now.toISOString().slice(0, 10),
+  /** A date is only needed when the owner keeps the file's status; otherwise the row is saved. */
+  withStatus = false,
 ): { rows: CsvRow[]; rejected: CsvRejection[] } {
   const accepted: CsvRow[] = [];
   const rejected: CsvRejection[] = [];
@@ -325,7 +325,9 @@ export function validateCsvRows(
       if (appliedText > today) return reject('Applied date is in the future.');
       appliedDay = appliedText;
     }
-    if (sent(status) && !appliedDay) return reject(`Status “${STATUS_LABEL[status]}” needs an applied date.`);
+    if (withStatus && isSent(status) && !appliedDay) {
+      return reject(`Status “${STATUS_LABEL[status]}” needs an applied date.`);
+    }
 
     const arrangementText = cell(row, 'arrangement').toLowerCase();
     const arrangement = arrangementText ? ARRANGEMENT_WORDS[arrangementText] : null;
@@ -381,8 +383,9 @@ export function planCsvImport(
   existing: ExistingJob[],
   now = new Date(),
   today = now.toISOString().slice(0, 10),
+  withStatus = false,
 ): CsvPlan {
-  const { rows: valid, rejected } = validateCsvRows(rows, mapping, now, today);
+  const { rows: valid, rejected } = validateCsvRows(rows, mapping, now, today, withStatus);
   const links = new Set(existing.map((job) => job.urlKey).filter(Boolean));
   const identities = new Set(existing.map((job) => identity(job.company, job.title)).filter(Boolean));
   const seenLinks = new Set<string>();

@@ -30,6 +30,9 @@ export const ARRANGEMENT_LABEL: Record<Arrangement, string> = {
   remote: 'Remote',
 };
 
+/** True once the application left the owner's hands: saved and filled are not sent yet. */
+export const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
+
 export const STATUS_LABEL: Record<Status, string> = {
   saved: 'Saved',
   filled: 'Filled, not sent',

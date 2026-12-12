@@ -6,7 +6,7 @@ import { addJob } from '@/lib/jobs';
 import { dayOf } from '@/lib/dates';
 import { stageSpans } from '@/lib/analytics';
 import {
-  MAX_CSV_BYTES, csvFileSizeError, detectDelimiter, guessMapping, parseCsv,
+  MAX_CSV_BYTES, MAX_CSV_ROWS, csvFileSizeError, detectDelimiter, guessMapping, parseCsv,
   type ParsedCsvRow,
 } from '@/lib/csv-file';
 import { importCsv, previewCsvImport } from '@/lib/csv-import';
@@ -76,6 +76,25 @@ describe('CSV parsing and mapping', () => {
 });
 
 describe('CSV import', () => {
+  it('needs an applied date only when the file’s status is kept', async () => {
+    const noDate = (company: string) => [row({ 0: company, 1: 'Engineer', 3: 'Applied' })];
+
+    // Saved as it stands when the status is not kept, exactly as the checkbox hint says.
+    const savedPreview = await previewCsvImport(db, input(noDate('Saved no date'), false), now);
+    expect(savedPreview).toMatchObject({ ready: 1, rejected: [] });
+    const saved = await importCsv(db, input(noDate('Saved no date'), false), now);
+    expect(saved).toMatchObject({ added: 1, withStatus: 0, saved: 1 });
+    const [savedJob] = await db.select().from(schema.jobs).where(eq(schema.jobs.company, 'Saved no date'));
+    expect(savedJob).toMatchObject({ status: 'saved', appliedAt: null });
+
+    // The same row cannot keep a status it has no date for.
+    const kept = await importCsv(db, input(noDate('Kept no date'), true), now);
+    expect(kept.added).toBe(0);
+    expect(kept.rejected).toEqual([
+      { line: 2, reason: 'Status “Applied” needs an applied date.' },
+    ]);
+  });
+
   it('rejects malformed rows with reasons and writes nothing on a dry run', async () => {
     const preview = await previewCsvImport(db, input([
       row({ 0: 'Acme', 1: 'Developer' }),
@@ -86,7 +105,7 @@ describe('CSV import', () => {
       row({ 0: 'No date', 3: 'Applied' }),
       row({ 0: 'Bad place', 9: 'Moon base' }),
       row({ 0: 'Invisible\u0000Co' }),
-    ]), now);
+    ], true), now);
 
     expect(preview.ready).toBe(1);
     expect(preview.rejected).toEqual([
@@ -201,6 +220,25 @@ describe('CSV import', () => {
     expect(queries).toHaveLength(4);
     expect(queries.filter((query) => /^insert into "jobs"/i.test(query))).toHaveLength(1);
     expect(queries.filter((query) => /^insert into "status_events"/i.test(query))).toHaveLength(1);
+  });
+
+  it('chunks past one insert without reaching the bind-parameter limit', async () => {
+    const rows = Array.from({ length: 501 }, (_, index) =>
+      row({ 0: `Chunk ${index}`, 1: 'Engineer' }));
+    queries.length = 0;
+
+    expect((await importCsv(db, input(rows), now)).added).toBe(501);
+
+    // 500 + 1: two inserts for each table, not one per row and not one oversized statement.
+    expect(queries.filter((query) => /^insert into "jobs"/i.test(query))).toHaveLength(2);
+    expect(queries.filter((query) => /^insert into "status_events"/i.test(query))).toHaveLength(2);
+  });
+
+  it('imports a file at the documented row limit', async () => {
+    const rows = Array.from({ length: MAX_CSV_ROWS }, (_, index) =>
+      row({ 0: `Limit ${index}`, 1: 'Engineer' }));
+
+    expect((await importCsv(db, input(rows), now)).added).toBe(MAX_CSV_ROWS);
   });
 
   it('refuses a mapping with neither company nor role, before reading any row', async () => {

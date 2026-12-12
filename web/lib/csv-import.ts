@@ -1,5 +1,5 @@
 import { asc, isNull } from 'drizzle-orm';
-import type { Status } from '@shared/types';
+import { isSent, type Status } from '@shared/types';
 import { urlKey } from '@shared/job';
 import type { Db } from './db';
 import { jobs, statusEvents } from './db/schema';
@@ -41,7 +41,7 @@ export async function previewCsvImport(db: Db, input: CsvImportInput, now = new 
   if (mapping.company === undefined && mapping.title === undefined) {
     throw new Error('Map a Company or Role column before importing.');
   }
-  const plan = planCsvImport(parsed.rows, mapping, await existingJobs(db), now, dayOf(now));
+  const plan = planCsvImport(parsed.rows, mapping, await existingJobs(db), now, dayOf(now), parsed.withStatus);
   return {
     total: parsed.rows.length,
     ready: plan.insert.length,
@@ -59,8 +59,6 @@ export interface CsvImportResult {
   withStatus: number;
   saved: number;
 }
-
-const sent = (status: Status) => status !== 'saved' && status !== 'filled';
 
 interface Addition {
   id: string;
@@ -85,7 +83,7 @@ export async function importCsv(
     throw new Error('Map a Company or Role column before importing.');
   }
   // Validate before the lock and the write, so a malformed file never starts a transaction.
-  const { rows: valid, rejected } = validateCsvRows(parsed.rows, mapping, now, dayOf(now));
+  const { rows: valid, rejected } = validateCsvRows(parsed.rows, mapping, now, dayOf(now), parsed.withStatus);
   let duplicates: CsvRejection[] = [];
   let inserted = 0;
   let withStatus = 0;
@@ -93,7 +91,7 @@ export async function importCsv(
   if (valid.length) {
     await writeJobs(db, async (tx) => {
       // Re-check against live rows inside the lock, so two imports can't add the same job.
-      const plan = planCsvImport(parsed.rows, mapping, await existingJobs(tx), now, dayOf(now));
+      const plan = planCsvImport(parsed.rows, mapping, await existingJobs(tx), now, dayOf(now), parsed.withStatus);
       duplicates = plan.duplicates;
       const additions: Addition[] = plan.insert.map((row) => {
         const status = parsed.withStatus ? row.status : 'saved';
@@ -102,7 +100,7 @@ export async function importCsv(
           row,
           status,
           // dayMoment is the same boundary the form uses, so an imported day keeps its own date.
-          appliedAt: sent(status) && row.appliedDay ? dayMoment(row.appliedDay, now) : null,
+          appliedAt: isSent(status) && row.appliedDay ? dayMoment(row.appliedDay, now) : null,
         };
       });
 

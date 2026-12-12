@@ -38,11 +38,16 @@ test('spreadsheet import reviews, rejects and writes a file', async ({ page }) =
   await expect(page.getByText('3 rows', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Company' })).toHaveValue('0');
   await page.getByRole('button', { name: 'Preview import' }).click();
-  await expect(page.getByRole('heading', { name: '2 jobs are ready' })).toBeVisible();
+  const summary = page.getByRole('heading', { name: '2 jobs are ready' });
+  await expect(summary).toBeVisible();
   await expect(page.getByText(/1 rejected/)).toBeVisible();
   await expect(page.getByText('Rejected rows (1)')).toBeVisible();
 
+  // The dry run belongs to the setting it was made with; toggling asks for a new one.
   await page.getByRole('checkbox', { name: /Keep the status/ }).check();
+  await expect(summary).toHaveCount(0);
+  await page.getByRole('button', { name: 'Preview import' }).click();
+  await expect(summary).toBeVisible();
   await page.getByRole('button', { name: 'Import 2 jobs' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Added 2 jobs.' })).toBeVisible();
 

@@ -195,7 +195,17 @@ export function CsvImport() {
       </fieldset>
 
       <label className={styles.keepStatus}>
-        <input type="checkbox" checked={withStatus} onChange={(event) => setWithStatus(event.target.checked)} disabled={!!busy} />
+        <input
+          type="checkbox"
+          checked={withStatus}
+          onChange={(event) => {
+            setWithStatus(event.target.checked);
+            // The dry run proved the other setting; ask for a fresh one.
+            setPreview(null);
+            setMessage('');
+          }}
+          disabled={!!busy}
+        />
         <span>
           Keep the status from the file
           <span className={styles.hint}>Without this, every imported row is a saved job with no date sent, whatever the file says.</span>

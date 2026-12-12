@@ -29,7 +29,7 @@ export interface WeekPoint {
 
 /** Where applications came from, and how many of them reached interviewing or later. */
 export interface SourcePoint {
-  /** The stored source, or empty when no source was recorded. */
+  /** The display label the page draws, or empty when no source was recorded. */
   source: string;
   sent: number;
   interviewing: number;
