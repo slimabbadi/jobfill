@@ -526,6 +526,103 @@ function comboboxValue(el: HTMLElement): string {
   return (el as HTMLInputElement).value?.trim() ?? '';
 }
 
+/** One control's value before a fill, for the undo offered right after it. */
+interface FormStateField {
+  el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+  value?: string;
+  checked?: boolean;
+  hadFiles?: boolean;
+}
+
+export interface FormState {
+  fields: FormStateField[];
+}
+
+/**
+ * The values of every control a fill can touch, for undoing that fill. File inputs record only
+ * whether they held a file: Jobfill clears the ones it attached and never detaches a file the
+ * applicant chose.
+ */
+export function captureFormState(doc: Document, opts: EngineOptions = {}): FormState {
+  const seen = new Set<Element>();
+  const fields: FormStateField[] = [];
+  const add = (el: Element) => {
+    if (seen.has(el)) return;
+    seen.add(el);
+    if (el instanceof HTMLInputElement) {
+      const type = el.type.toLowerCase();
+      if (SKIP_TYPES.has(type)) return;
+      if (type === 'file') {
+        fields.push({ el, hadFiles: !!el.files?.length });
+        return;
+      }
+      if (type === 'radio' || type === 'checkbox') {
+        fields.push({ el, checked: el.checked });
+        return;
+      }
+      fields.push({ el, value: el.value });
+      return;
+    }
+    if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) fields.push({ el, value: el.value });
+  };
+
+  for (const t of analyse(doc, opts).targets) {
+    if (t.kind === 'radio' || t.kind === 'checkgroup') {
+      for (const input of t.group) add(input);
+      continue;
+    }
+    add(t.el);
+    // A flow's date or prompt target can be a container holding several inputs.
+    for (const inner of Array.from(t.el.querySelectorAll('input, select, textarea'))) add(inner);
+  }
+  return { fields };
+}
+
+/** Put every control back the way captureFormState found it. Returns how many changed. */
+export function restoreFormState(state: FormState): number {
+  let changed = 0;
+  for (const field of state.fields) {
+    const { el } = field;
+    if (!el.isConnected) continue;
+    if (el instanceof HTMLInputElement && el.type === 'file') {
+      if (!field.hadFiles && el.files?.length) {
+        el.value = '';
+        // Some engines keep the file list after clearing the value; a fresh DataTransfer empties it.
+        if (el.files?.length) {
+          try {
+            el.files = new DataTransfer().files;
+          } catch {
+            // No DataTransfer: the cleared value is the best this engine allows.
+          }
+        }
+        fire(el, 'change');
+        changed++;
+      }
+      continue;
+    }
+    if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) {
+      if (el.checked === field.checked) continue;
+      el.checked = field.checked!;
+      fire(el, 'input');
+      fire(el, 'change');
+      changed++;
+      continue;
+    }
+    if (el.value === field.value) continue;
+    if (el instanceof HTMLSelectElement) {
+      // An option the page replaced since the fill can't be restored; leave that control alone.
+      if (!Array.from(el.options).some((option) => option.value === field.value)) continue;
+      el.value = field.value!;
+      fire(el, 'input');
+      fire(el, 'change');
+    } else {
+      setNativeValue(el, field.value!);
+    }
+    changed++;
+  }
+  return changed;
+}
+
 const FILLED_STYLE = '2px solid #2F9461';
 const ATTENTION_STYLE = '2px solid #D99A1E';
 

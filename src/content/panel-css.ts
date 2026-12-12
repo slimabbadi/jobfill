@@ -181,6 +181,17 @@ input:focus, select:focus, textarea:focus {
 .empty p { margin: 0 0 6px; }
 .empty p:last-child { margin-bottom: 0; }
 
+.report { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.report h3 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.report p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
+.report pre {
+  margin: 0; padding: 10px 12px; overflow-x: auto;
+  background: var(--ground-input); border: 1px solid var(--line); border-radius: 6px;
+  color: var(--text-muted); font: 400 11.5px/1.5 ui-monospace, 'SF Mono', monospace;
+}
+.report .check { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.4; color: var(--text-muted); cursor: pointer; }
+.report .check input { flex: none; width: 15px; height: 15px; margin: 1px 0 0; padding: 0; }
+
 @media (pointer: coarse) {
   .btn, .close { min-height: 44px; }
   .btn { height: 44px; }

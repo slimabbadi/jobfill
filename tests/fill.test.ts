@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureAnswers, collectTargets, describePage, documentFor, fillPage, looksLikeApplication, useFlow } from '../src/lib/fill';
-import { classify } from '../src/lib/fields';
+import { captureAnswers, captureFormState, collectTargets, describePage, documentFor, fillPage, looksLikeApplication, restoreFormState, useFlow } from '../src/lib/fill';
+import { classify, COUNTED_PROFILE_FIELDS, PROFILE_FIELDS, profileCompleteness, SENSITIVE_PROFILE_KEYS } from '../src/lib/fields';
 import { summariseFill } from '../src/content/last-fill';
 import { confirmUpload } from '../src/content/upload-confirm';
 import type { FillData } from '../src/lib/types';
@@ -586,6 +586,90 @@ describe('Workday application wizard', () => {
     expect($<HTMLInputElement>('#attachment').files?.[0]?.name).toBe('cv.pdf');
     expect(attached.filled).toBe(10);
     expect(attached.fields?.find((field) => field.source.kind === 'resume')).toMatchObject({ outcome: 'filled' });
+  });
+});
+
+describe('profile completeness', () => {
+  it('counts only non-sensitive fields and never lists sensitive ones as gaps', () => {
+    const profile = {
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      birthDate: '1990-05-01',
+      nationality: 'German',
+      gender: 'female',
+      pronouns: 'she/her',
+      hispanic: 'no',
+      race: 'white',
+      veteran: 'no',
+      disability: 'decline',
+    };
+    const result = profileCompleteness(profile);
+
+    expect(result.total).toBe(COUNTED_PROFILE_FIELDS.length);
+    expect(result.total).toBe(PROFILE_FIELDS.length - PROFILE_FIELDS.filter((field) => SENSITIVE_PROFILE_KEYS.has(field.key)).length);
+    expect(result.filled).toBe(3);
+    const missing = result.missing.map((field) => field.key);
+    for (const key of SENSITIVE_PROFILE_KEYS) expect(missing).not.toContain(key);
+    // The gaps are exactly the non-sensitive blanks, in profile order.
+    expect(missing).toEqual(
+      COUNTED_PROFILE_FIELDS.filter((field) => !(profile as Record<string, string>)[field.key]).map((field) => field.key),
+    );
+  });
+
+  it('counts a profile holding only sensitive answers as none of its counted fields', () => {
+    const result = profileCompleteness({
+      gender: 'female',
+      birthDate: '1990-05-01',
+      nationality: 'German',
+      disability: 'decline',
+    });
+
+    expect(result.filled).toBe(0);
+    expect(result.missing).toHaveLength(result.total);
+    expect(result.missing.every((field) => !SENSITIVE_PROFILE_KEYS.has(field.key))).toBe(true);
+  });
+});
+
+describe('autofill undo', () => {
+  it('restores every field the fill changed, including values the page already held', async () => {
+    load('greenhouse.html');
+    $<HTMLInputElement>('#first_name').value = 'Grace';
+    const before = captureFormState(document, opts);
+
+    await fillPage(document, { ...data, overwrite: true, resume }, opts);
+    expect($<HTMLInputElement>('#first_name').value).toBe('Ada');
+    expect(selectedText('#q3')).toBe('Yes');
+    expect($<HTMLInputElement>('#resume').files?.[0]?.name).toBe('cv.pdf');
+
+    const restored = restoreFormState(before);
+
+    expect(restored).toBeGreaterThan(0);
+    expect($<HTMLInputElement>('#first_name').value).toBe('Grace');
+    expect($<HTMLInputElement>('#last_name').value).toBe('');
+    expect(selectedText('#q3')).toBe('--');
+    expect($<HTMLSelectElement>('#gender').value).toBe('');
+    expect($<HTMLInputElement>('#resume').files).toHaveLength(0);
+  });
+
+  it('restores a radio group the fill answered', async () => {
+    document.body.innerHTML = `
+      <form>
+        <fieldset>
+          <legend>Will you require visa sponsorship?</legend>
+          <label><input type="radio" name="sponsor" value="yes"> Yes</label>
+          <label><input type="radio" name="sponsor" value="no"> No</label>
+        </fieldset>
+      </form>`;
+    const before = captureFormState(document, opts);
+
+    await fillPage(document, { ...data, profile: { needsSponsorship: 'no' } }, opts);
+    const no = $<HTMLInputElement>('input[value="no"]');
+    expect(no.checked).toBe(true);
+
+    expect(restoreFormState(before)).toBe(1);
+    expect(no.checked).toBe(false);
+    expect($<HTMLInputElement>('input[value="yes"]').checked).toBe(false);
   });
 });
 

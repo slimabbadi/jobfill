@@ -271,6 +271,8 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
   const all = apps.length > 0 && picks.count === apps.length;
   const [copied, setCopied] = useState('');
   const [copyFailed, setCopyFailed] = useState('');
+  // Withdrawn jobs fold away under the list; the fold's state survives a reload.
+  const [folded, setFolded] = useState(() => localStorage.getItem('jobfill:withdrawn-folded') !== 'open');
 
   useEffect(() => {
     if (!copied) return;
@@ -289,29 +291,31 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
     }
   }
 
-  return (
-    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
-      <p className="sr-only" role="status">
-        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
-      </p>
+  const active = apps.filter((a) => a.status !== 'withdrawn');
+  const withdrawn = apps.filter((a) => a.status === 'withdrawn');
+
+  function table(items: Application[], head: boolean) {
+    return (
       <table className="table">
-        <thead>
-          <tr>
-            <th className="pick-col">
-              <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
-            </th>
-            <th>Company</th>
-            <th>Role</th>
-            <th>Location</th>
-            <th>Status</th>
-            <th>Applied</th>
-            <th>Last activity</th>
-            <th>Source</th>
-            <th>Posting</th>
-          </tr>
-        </thead>
+        {head && (
+          <thead>
+            <tr>
+              <th className="pick-col">
+                <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
+              </th>
+              <th>Company</th>
+              <th>Role</th>
+              <th>Location</th>
+              <th>Status</th>
+              <th>Applied</th>
+              <th>Last activity</th>
+              <th>Source</th>
+              <th>Posting</th>
+            </tr>
+          </thead>
+        )}
         <tbody>
-          {apps.map((a) => {
+          {items.map((a) => {
             const url = safePostingUrl(a.url);
             const label = a.company || a.title || 'this job';
             return (
@@ -362,6 +366,29 @@ function List({ apps, onOpen, picks, query }: { query: string; apps: Application
           })}
         </tbody>
       </table>
+    );
+  }
+
+  return (
+    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
+      <p className="sr-only" role="status">
+        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
+      </p>
+      {table(active, true)}
+      {withdrawn.length > 0 && (
+        <details
+          className="fold"
+          open={!folded}
+          onToggle={(e) => {
+            const open = e.currentTarget.open;
+            setFolded(!open);
+            localStorage.setItem('jobfill:withdrawn-folded', open ? 'open' : 'folded');
+          }}
+        >
+          <summary>Withdrawn ({withdrawn.length})</summary>
+          {table(withdrawn, false)}
+        </details>
+      )}
     </div>
   );
 }

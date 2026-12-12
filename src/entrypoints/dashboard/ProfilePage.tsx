@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PROFILE_FIELDS } from '@/lib/fields';
+import { PROFILE_FIELDS, profileCompleteness } from '@/lib/fields';
 import type { Profile, Resume } from '@/lib/types';
 import { getProfile, onChange, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
 import type { StoreData } from '@/ui/useStore';
@@ -75,6 +75,8 @@ export function ProfilePage({ data }: { data: StoreData }) {
     timer.current = setTimeout(flush, 400);
   }
 
+  const completeness = profileCompleteness(profile);
+
   return (
     <>
       <header className="page-head">
@@ -88,6 +90,27 @@ export function ProfilePage({ data }: { data: StoreData }) {
           {status}
         </p>
       </header>
+
+      <section className="panel completeness" aria-labelledby="completeness-h">
+        <h2 id="completeness-h">Profile completeness</h2>
+        <p className="muted">
+          {completeness.filled} of {completeness.total} fields filled. Age, gender, nationality, disability,
+          photo and the other voluntary self-identification questions are never counted or asked for here:
+          leave them blank and answer them case by case.
+        </p>
+        {completeness.missing.length ? (
+          <>
+            <p className="small">Still missing ({completeness.missing.length}):</p>
+            <ul className="gaps small">
+              {completeness.missing.map((field) => (
+                <li key={field.key}>{field.label}</li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="small">Every field Jobfill counts is filled.</p>
+        )}
+      </section>
 
       <section className="panel">
         <h2>Documents</h2>

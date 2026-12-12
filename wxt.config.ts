@@ -38,6 +38,10 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+F' },
         description: 'Fill the application form on this page',
       },
+      'open-dashboard': {
+        suggested_key: { default: 'Alt+Shift+D' },
+        description: 'Open the Jobfill dashboard',
+      },
     },
   },
 });

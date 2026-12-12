@@ -135,6 +135,45 @@ export const PROFILE_FIELDS: ProfileField[] = [
 
 export const FIELD_BY_KEY = new Map(PROFILE_FIELDS.map((f) => [f.key, f]));
 
+/**
+ * Fields profile completeness never counts and never names as gaps. Age (date of birth), gender and
+ * pronouns, nationality, and the voluntary self-identification answers are the applicant's to share
+ * case by case; a photo is excluded by the same rule even though the profile has no field for one.
+ */
+export const SENSITIVE_PROFILE_KEYS: ReadonlySet<string> = new Set([
+  'birthDate',
+  'nationality',
+  'gender',
+  'pronouns',
+  'hispanic',
+  'race',
+  'veteran',
+  'disability',
+  'photo',
+]);
+
+export const isSensitiveProfileKey = (key: string) => SENSITIVE_PROFILE_KEYS.has(key);
+
+/** The profile form's fields minus everything sensitive. */
+export const COUNTED_PROFILE_FIELDS = PROFILE_FIELDS.filter((f) => !isSensitiveProfileKey(f.key));
+
+export interface ProfileCompleteness {
+  /** Non-sensitive fields the profile form offers */
+  total: number;
+  filled: number;
+  /** Non-sensitive fields still blank, in profile order */
+  missing: ProfileField[];
+}
+
+/**
+ * How complete the profile is for filling forms. Sensitive fields are left out of both the count
+ * and the gaps, so the dashboard never nags the owner for information they chose not to save.
+ */
+export function profileCompleteness(profile: Profile): ProfileCompleteness {
+  const missing = COUNTED_PROFILE_FIELDS.filter((field) => !(profile[field.key] ?? '').trim());
+  return { total: COUNTED_PROFILE_FIELDS.length, filled: COUNTED_PROFILE_FIELDS.length - missing.length, missing };
+}
+
 interface Rule {
   key: string;
   test: RegExp;

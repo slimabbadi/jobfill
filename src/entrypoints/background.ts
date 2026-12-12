@@ -7,7 +7,7 @@ import { isStale } from '@/lib/dates';
 import type { Settings } from '@/lib/types';
 import {
   configureSync, editLocalAnswer, editLocalApplication, getSyncStatus, kickSync, pauseSync, restoreLocalBackup,
-  serverLink, SYNC_ALARM, SYNC_RETRY, testConnection, updateLocalProfile,
+  serverLink, SYNC_ALARM, SYNC_RETRY, syncNow, testConnection, updateLocalProfile,
   updateLocalSettings,
 } from '@/lib/sync-client';
 
@@ -21,7 +21,7 @@ type BackgroundMessage =
   | { type: 'edit-answer'; edit: AnswerEdit }
   | { type: 'update-settings'; patch: Partial<Settings> }
   | { type: 'restore-backup'; data: Backup }
-  | { type: 'sync-open' | 'sync-status' | 'sync-pause' }
+  | { type: 'sync-open' | 'sync-status' | 'sync-pause' | 'sync-now' }
   | { type: 'sync-test' | 'sync-enable'; url: string; token: string };
 
 async function startSync() {
@@ -85,6 +85,10 @@ export default defineBackground(() => {
   });
 
   browser.commands.onCommand.addListener(async (command) => {
+    if (command === 'open-dashboard') {
+      await openDashboard('applications');
+      return;
+    }
     if (command !== 'fill-form' || !(await getSettings()).enabled) return;
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (tab?.id != null) browser.tabs.sendMessage(tab.id, { type: 'fill' }).catch(() => undefined);
@@ -114,6 +118,7 @@ export default defineBackground(() => {
       case 'restore-backup': return restoreLocalBackup(msg.data);
       case 'sync-open': return startSync();
       case 'sync-status': return getSyncStatus();
+      case 'sync-now': return syncNow();
       case 'sync-test': return syncSettings(() => testConnection(msg.url, msg.token));
       case 'sync-enable': return syncSettings(() => configureSync(msg.url, msg.token));
       case 'sync-pause': return syncSettings(pauseSync);

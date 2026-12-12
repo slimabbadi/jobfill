@@ -191,6 +191,24 @@
   margin-top: 16px;
 }
 
+/* Withdrawn jobs fold under the list; the summary reads as the last row of the same card. */
+.fold {
+  border-top: 1px solid var(--line);
+}
+
+.fold > summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 12px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.fold > summary:hover {
+  color: var(--text);
+}
+
 .list-toolbar .btn.primary { margin-inline-start: auto; }
 
 /* The view switch, export and add-job sit together at the end of the toolbar instead of
@@ -675,6 +693,15 @@ body:has(.bulk-bar) .toast-area {
 
 .save-status {
   min-height: 1.5em;
+}
+
+/* The non-sensitive fields still blank on the profile, in two columns where room allows. */
+.gaps {
+  margin: 0;
+  padding-left: 18px;
+  columns: 2;
+  column-gap: 24px;
+  color: var(--text-2);
 }
 
 .actions {

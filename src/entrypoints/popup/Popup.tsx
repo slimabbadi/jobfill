@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { FillReport, Message, PageInfo } from '@/lib/types';
 import { STATUS_LABEL } from '@/lib/types';
@@ -49,6 +49,9 @@ export function Popup() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState(false);
+  // Today's goal is decided once per popup open, from the day it was last shown.
+  const [goal, setGoal] = useState<{ count: number; target: number } | null>(null);
+  const goalChecked = useRef(false);
 
   const say = (text: string, error = false) => setNotice({ text, error });
 
@@ -66,6 +69,17 @@ export function Popup() {
   useEffect(() => {
     void loadPage();
   }, []);
+
+  // At most once per local day, and only when the owner left the prompt on. Recording the day as
+  // seen means dismissing it early or reopening the popup later the same day keeps it hidden.
+  useEffect(() => {
+    if (!data || goalChecked.current) return;
+    goalChecked.current = true;
+    const day = startOfDay();
+    if (!data.settings.dailyGoalPrompt || data.settings.dailyGoal <= 0 || data.settings.lastGoalSeen === day) return;
+    setGoal({ count: sentSince(data.applications, day), target: data.settings.dailyGoal });
+    void updateSettings({ lastGoalSeen: day }).catch(() => undefined);
+  }, [data]);
 
   async function fill() {
     setBusy(true);
@@ -158,6 +172,19 @@ export function Popup() {
 
         {enabled && (
           <>
+            {goal && (
+              <div className="popup-goal" role="status">
+                <p>
+                  <strong>{goal.count >= goal.target ? 'Daily goal met.' : `${goal.count} of ${goal.target} today.`}</strong>{' '}
+                  {goal.count >= goal.target
+                    ? `You’ve sent ${goal.count} today.`
+                    : `${goal.target - goal.count} ${goal.target - goal.count === 1 ? 'application' : 'applications'} to go.`}
+                </p>
+                <button className="btn quiet small" type="button" onClick={() => setGoal(null)}>
+                  Dismiss
+                </button>
+              </div>
+            )}
             {unreachable ? (
               <div className="popup-job">
                 <p className="popup-job-company">Can’t read this page</p>

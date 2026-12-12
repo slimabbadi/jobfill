@@ -28,6 +28,8 @@ vi.mock('../src/lib/fill', () => ({
   looksLikeApplication: () => true,
   fillPage: state.fillPage,
   captureAnswers: () => [],
+  captureFormState: () => ({ fields: [] }),
+  restoreFormState: () => 0,
   describePage: () => [],
 }));
 vi.mock('../src/content/panel-loader', () => ({

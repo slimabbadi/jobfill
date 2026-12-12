@@ -5,7 +5,7 @@ import type { SyncChange, SyncMutation } from './sync-protocol';
 import { editAnswers, editApplications, getAnswers, getApplications, getSettings, mergeProfile, saveAnswers, saveSettings } from './store';
 import type { AnswerEdit, ApplicationEdit, Backup, Shape } from './store';
 import type { Application, Settings } from './types';
-import { DOWN, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
+import { DOWN, getSyncStatus, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
 import type { SyncState } from './sync-status';
 
 export { getSyncStatus, isUnreachable, serverJobLink, serverLink } from './sync-status';
@@ -13,6 +13,10 @@ export type { SyncStatus } from './sync-status';
 
 export const SYNC_ALARM = 'job-sync';
 export const SYNC_RETRY = 'job-sync-retry';
+
+/** After this many failed runs in a row, automatic retries stop until the owner chooses Sync now. */
+export const SYNC_RETRY_LIMIT = 5;
+export const RETRY_LIMIT_REACHED = `Sync stopped after ${SYNC_RETRY_LIMIT} failed attempts. Check your server, then choose Sync now to try again.`;
 
 interface Credentials {
   url: string;
@@ -223,6 +227,8 @@ async function resetForChangedEpoch(state: SyncState, epoch: string | undefined)
 async function syncOnce() {
   let state = await readState();
   if (!state?.token) return;
+  // Automatic runs stay stopped once the retry limit is reached; only Sync now clears it.
+  if ((state.failures ?? 0) >= SYNC_RETRY_LIMIT) return;
   const config = { url: state.url, token: state.token };
   const { generation } = state;
   if (state.retryAt && state.retryAt > Date.now()) {
@@ -291,11 +297,55 @@ async function syncOnce() {
       const current = await readState();
       if (current?.generation !== generation) return;
       const failures = (current.failures ?? 0) + 1;
-      const retryAt = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (failures - 1));
       const message = error instanceof Error ? error.message : 'Sync failed. Jobfill will try again.';
+      if (failures >= SYNC_RETRY_LIMIT) {
+        // Stop here: no alarm and no next retry until the owner asks for one.
+        await browser.storage.local.set({ syncState: { ...current, failures, retryAt: undefined, error: RETRY_LIMIT_REACHED } });
+        return;
+      }
+      const retryAt = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (failures - 1));
       await browser.storage.local.set({ syncState: { ...current, failures, retryAt, error: message } });
       await browser.alarms.create(SYNC_RETRY, { when: retryAt });
     });
+  }
+}
+
+let starting = false;
+
+export interface SyncNowResult {
+  ok: boolean;
+  /** Another run was in flight, so this one did nothing. */
+  busy?: boolean;
+  /** Sync is off, so there is nothing to run. */
+  disabled?: boolean;
+  /** Why the run didn't finish cleanly. */
+  error?: string;
+}
+
+/**
+ * The dashboard's Sync now. It goes through the same backoff state as automatic runs, refuses to
+ * start while another run is in flight, and clears the retry limit so the owner can try again.
+ */
+export async function syncNow(): Promise<SyncNowResult> {
+  if (running || starting) return { ok: false, busy: true };
+  starting = true;
+  try {
+    const state = await readState();
+    if (!state?.token) return { ok: false, disabled: true };
+    if ((state.failures ?? 0) >= SYNC_RETRY_LIMIT) {
+      await write(async () => {
+        const current = await readState();
+        if (current?.generation !== state.generation) return;
+        await browser.storage.local.set({
+          syncState: { ...current, failures: undefined, retryAt: undefined, error: undefined },
+        });
+      });
+    }
+    await kickSync();
+    const status = await getSyncStatus();
+    return { ok: !status.error, ...(status.error ? { error: status.error } : {}) };
+  } finally {
+    starting = false;
   }
 }
 
