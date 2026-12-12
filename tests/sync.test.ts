@@ -4,7 +4,7 @@ import type { SyncMutation } from '../src/lib/sync-protocol';
 import type { Application } from '../src/lib/types';
 import {
   SYNC_CHANGE_KEYS, SYNC_HISTORY_KEYS, SYNC_JOB_KEYS, SYNC_MUTATION_KEYS, SYNC_PULL_KEYS,
-} from './sync-contract';
+} from '../src/lib/sync-contract';
 
 const { storage, read, alarm, fetchServer } = vi.hoisted(() => {
   const storage = new Map<string, unknown>();
@@ -338,7 +338,7 @@ const variants = (union: { def: { options: readonly { shape: object }[] } }) =>
     return [kind.def.values[0], keysOf({ kind, ...rest })];
   }));
 
-it('pins the keys the sync protocol sends and accepts, so a new field needs PRODUCT.md and tests/sync-contract.ts', () => {
+it('pins the keys the sync protocol sends and accepts, so a new field needs PRODUCT.md and src/lib/sync-contract.ts', () => {
   expect(keysOf(syncApplication.shape)).toEqual(SYNC_JOB_KEYS);
   expect(keysOf(syncApplication.shape.history.def.element.shape)).toEqual(SYNC_HISTORY_KEYS);
   expect(variants(syncMutation)).toEqual(SYNC_MUTATION_KEYS);

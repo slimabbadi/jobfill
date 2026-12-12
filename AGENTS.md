@@ -16,7 +16,7 @@ Fill in the [PR template](.github/pull_request_template.md); `Closes #N` needs e
 - Implement every lifecycle end the spec names (navigation, abort, error) and test each.
 - Build results from the operation's return value, not from stored status fields.
 - Write at least one adversarial test per criterion. Never pin a behaviour change nobody asked for. Back every code comment and PR claim about behaviour with a test on the production path.
-- New data: list every place it enters and leaves (sync push and pull, export, import, sanitizers on every write path, soft delete and undelete) and cover each. [tests/sync-contract.ts](tests/sync-contract.ts) and `export completeness` in [web/tests/data.test.ts](web/tests/data.test.ts) fail when keys or columns are added without a decision.
+- New data: list every place it enters and leaves (sync push and pull, export, import, sanitizers on every write path, soft delete and undelete) and cover each. [src/lib/sync-contract.ts](src/lib/sync-contract.ts) and `export completeness` in [web/tests/data.test.ts](web/tests/data.test.ts) fail when keys or columns are added without a decision.
 - Jobs are soft-deleted (`markDeleted`). Test delete behaviour through the production path, never a hard `DELETE`.
 - Forms: follow [web/components/job-form.tsx](web/components/job-form.tsx) for `<form action>` with `useActionState`; React 19 resets uncontrolled fields after an action returns. Key a form by the record it edits, never by a derived count like `key={items.length}`.
 - If the spec assumes something that does not exist, or would send new data to the server, stop and report.

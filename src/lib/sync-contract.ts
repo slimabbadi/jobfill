@@ -5,7 +5,7 @@
  * accepts. Changing a list here changes what leaves the browser, so it needs the owner's decision recorded in
  * PRODUCT.md in the same PR. The pr-guards workflow fails when this file, the sync protocol or the server's
  * sync endpoint change without PRODUCT.md. Never widen a list just to make a test pass: if a key is not here,
- * the code that sends it is the bug.
+ * the code that sends it is the bug. Test data only: no shipped code imports this file.
  */
 export const SYNC_JOB_KEYS = [
   'appliedAt', 'company', 'createdAt', 'history', 'id', 'location', 'notes', 'source', 'status', 'title',

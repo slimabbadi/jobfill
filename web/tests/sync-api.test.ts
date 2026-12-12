@@ -6,7 +6,7 @@ import { GET, POST } from '@/app/api/sync/route';
 import { createDeviceToken, listDeviceTokens, revokeDeviceToken } from '@/lib/device-tokens';
 import * as schema from '@/lib/db/schema';
 import { syncPull } from '@shared/sync-protocol';
-import { SYNC_CHANGE_KEYS, SYNC_HISTORY_KEYS, SYNC_JOB_KEYS, SYNC_PULL_KEYS } from '../../tests/sync-contract';
+import { SYNC_CHANGE_KEYS, SYNC_HISTORY_KEYS, SYNC_JOB_KEYS, SYNC_PULL_KEYS } from '@shared/sync-contract';
 
 const { getDb, viewer } = vi.hoisted(() => ({ getDb: vi.fn(), viewer: vi.fn() }));
 vi.mock('@/lib/db', () => ({ get db() { return getDb(); } }));

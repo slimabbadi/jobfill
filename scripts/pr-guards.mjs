@@ -3,10 +3,10 @@
 //   PR_BODY=... GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/pr-guards.mjs closing-issues
 import { fileURLToPath } from 'node:url';
 
-/** Files that decide what syncs between the extension and the server. Keep in step with tests/sync-contract.ts. */
+/** Files that decide what syncs between the extension and the server. Keep in step with src/lib/sync-contract.ts. */
 export const SYNC_FILES = [
   'src/lib/sync-protocol.ts',
-  'tests/sync-contract.ts',
+  'src/lib/sync-contract.ts',
   'web/app/api/sync/route.ts',
   'web/lib/sync-jobs.ts',
 ];
