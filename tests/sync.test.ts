@@ -465,8 +465,8 @@ it('restores variant files in the same write and keeps merging jobs when sync ha
     version: 2,
     applications: [older, newer],
     variants: [{
-      ...variant, id: variantId, deletedAt: null,
-      file: { name: 'cv-en.pdf', type: 'application/pdf', size: 10, dataUrl: 'data:application/pdf;base64,AAAA' },
+      ...variant, id: variantId, size: 3, deletedAt: null,
+      file: { name: 'cv-en.pdf', type: 'application/pdf', size: 3, dataUrl: 'data:application/pdf;base64,AAAA' },
     }],
     variantLinks: { 'restored-job': { variantId, at: 300, source: 'chosen', corrections: [] } },
   });
@@ -475,8 +475,56 @@ it('restores variant files in the same write and keeps merging jobs when sync ha
   // The newer local copy wins, the restored job is added, and the variant and its bytes land together.
   expect(storage.get('applications')).toEqual([local, newer]);
   expect(storage.get(`variant:${variantId}`)).toEqual({
-    name: 'cv-en.pdf', type: 'application/pdf', size: 10, dataUrl: 'data:application/pdf;base64,AAAA',
+    name: 'cv-en.pdf', type: 'application/pdf', size: 3, dataUrl: 'data:application/pdf;base64,AAAA',
   });
   expect(storage.get('variantLinks')).toEqual({ 'restored-job': { variantId, at: 300, source: 'chosen', corrections: [] } });
   expect(storage.get('syncState')).toMatchObject({ url: server, token });
+});
+
+/** A version 2 backup file as Settings hands it to the background. */
+const backupTextV2 = (data: Record<string, unknown>) => JSON.stringify({ format: 'jobfill-backup', version: 2, ...data });
+
+it('keeps the link of a local job the backup doesn’t contain', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const { restoreJson } = await import('../src/lib/backup');
+  background['restore-backup'] = (message) => engine.restoreLocalBackup(message.data as never);
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.configureSync(server, token);
+  storage.set('variants', [variant]);
+  const local = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!local) throw new Error('Expected the local job to be saved');
+
+  const remote: Application = {
+    id: 'remote-job', ...job, title: 'Other', status: 'applied', appliedAt: 5, createdAt: 1, updatedAt: 5,
+    notes: '', history: [],
+  };
+  await restoreJson(backupTextV2({ applications: [remote] }));
+
+  expect(storage.get('applications')).toEqual([local, remote]);
+  expect(storage.get('variantLinks')).toMatchObject({
+    [local.id]: { variantId: variant.id, source: 'chosen', corrections: [] },
+  });
+});
+
+it('keeps the local link of a job the backup would replace with an older copy', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const { restoreJson } = await import('../src/lib/backup');
+  background['restore-backup'] = (message) => engine.restoreLocalBackup(message.data as never);
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.configureSync(server, token);
+  storage.set('variants', [variant]);
+  const local = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!local) throw new Error('Expected the local job to be saved');
+
+  const older = { ...local, updatedAt: local.updatedAt - 10 };
+  const otherVariant = 'f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b';
+  await restoreJson(backupTextV2({
+    applications: [older],
+    variantLinks: { [local.id]: { variantId: otherVariant, at: 1, source: 'chosen', corrections: [] } },
+  }));
+
+  expect(storage.get('applications')).toEqual([local]);
+  expect(storage.get('variantLinks')).toMatchObject({
+    [local.id]: { variantId: variant.id, at: local.updatedAt, source: 'chosen' },
+  });
 });

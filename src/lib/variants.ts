@@ -8,12 +8,26 @@ import type { ResumeVariant, VariantLink } from './types';
 export const MAX_VARIANTS = 6;
 export const MAX_VARIANT_BYTES = 8 * 1024 * 1024;
 export const MAX_VARIANT_TOTAL_BYTES = 30 * 1024 * 1024;
-/** A base64 data URL of an 8 MB file is about 10.7 MB, so a restored file is bounded at 12 MB of text. */
-export const MAX_VARIANT_DATA_URL = 12 * 1024 * 1024;
+/** Room for any `data:` MIME type we store and its `;base64,` separator. */
+const DATA_URL_PREFIX_ALLOWANCE = 128;
+/** Base64 is 4 characters per 3 bytes, so an 8 MB file is at most this many characters plus the prefix. */
+export const MAX_VARIANT_DATA_URL = Math.ceil(MAX_VARIANT_BYTES / 3) * 4 + DATA_URL_PREFIX_ALLOWANCE;
 /** Corrections keep the trail without keeping every tap of a dropdown forever. */
 export const MAX_CORRECTIONS = 20;
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
+
+/**
+ * How many bytes a base64 data URL decodes to, measured from the string itself. A restore trusts this, never
+ * the sizes claimed beside the file: a hand-edited backup can declare one byte and carry a megabyte.
+ */
+export function dataUrlBytes(dataUrl: string): number | undefined {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return undefined;
+  const payload = dataUrl.slice(comma + 1);
+  const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  return Math.floor((payload.length * 3) / 4) - padding;
+}
 
 /** Tombstones stay in the list so a past link can still read its name, but they hold no bytes. */
 export const liveVariants = (variants: ResumeVariant[]): ResumeVariant[] =>
@@ -40,8 +54,9 @@ export function lastVariant(
 
 /**
  * The link to write when an application is recorded: the variant the owner picked, or the default above
- * when they picked none. A variant that no longer exists (not even as a tombstone) is never linked, and a
- * link the application already has wins, so filling a form again before submitting does not rewrite it.
+ * when they picked none. A choice the owner made is never rewritten by a later fill, but an assumed link
+ * is replaced when they pick one, and their pick then becomes the most recent choice. A variant that no
+ * longer exists (not even as a tombstone) is never linked.
  */
 export function linkFor(
   variants: ResumeVariant[],
@@ -51,12 +66,14 @@ export function linkFor(
   at = Date.now(),
 ): VariantLink | undefined {
   const existing = links[applicationId];
-  if (existing) return existing;
+  if (existing?.source === 'chosen') return existing;
   if (variantId) {
     // Deleted variants keep their links, so a tombstone is a legitimate choice; an id nothing knows is not.
     const chosen = variants.find((variant) => variant.id === variantId);
-    return chosen ? { variantId: chosen.id, at, source: 'chosen', corrections: [] } : undefined;
+    if (!chosen) return existing;
+    return { variantId: chosen.id, at, source: 'chosen', corrections: [] };
   }
+  if (existing) return existing;
   const fallback = lastVariant(variants, links);
   return fallback ? { variantId: fallback.id, at, source: 'default', corrections: [] } : undefined;
 }
@@ -90,7 +107,7 @@ export function variantUsage(variants: ResumeVariant[]): { count: number; bytes:
 /** The caps as one answer, so adding, replacing and restoring a variant refuse for the same reasons. */
 export function variantCapProblem(variants: ResumeVariant[]): string | undefined {
   const { count, bytes } = variantUsage(variants);
-  if (count > MAX_VARIANTS) return `Keep at most ${MAX_VARIANTS} résumé variants; this one has ${count}.`;
+  if (count > MAX_VARIANTS) return `${count} résumé variants is more than the ${MAX_VARIANTS} allowed.`;
   const tooBig = liveVariants(variants).find((variant) => variant.size > MAX_VARIANT_BYTES);
   if (tooBig) return `${tooBig.name || 'One file'} is larger than ${megabytes(MAX_VARIANT_BYTES)}.`;
   if (bytes > MAX_VARIANT_TOTAL_BYTES) {

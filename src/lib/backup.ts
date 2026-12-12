@@ -10,23 +10,27 @@ const VERSION = 2;
 
 /**
  * A variant's bytes live under their own key, so the file is resolved here and nested in the backup.
- * A tombstone's bytes are already gone: its name travels, the file does not.
+ * A tombstone's bytes are already gone: its name travels, the file does not. A live variant whose bytes
+ * are missing travels as a tombstone too, because a backup this reader would refuse is worse than a record
+ * that says plainly the file is gone.
  */
-async function exportedVariants(variants: ResumeVariant[]) {
+async function exportedVariants(variants: ResumeVariant[], at: number) {
   return Promise.all(variants.map(async (variant) => {
     const file = variant.deletedAt ? null : await getVariantFile(variant.id);
+    if (!variant.deletedAt && !file) return { ...variant, deletedAt: at };
     return { ...variant, deletedAt: variant.deletedAt ?? null, ...(file ? { file } : {}) };
   }));
 }
 
 export async function backupJson(): Promise<string> {
   const data = await getAll();
+  const exportedAt = new Date();
   return JSON.stringify({
     format: FORMAT,
     version: VERSION,
-    exportedAt: new Date().toISOString(),
+    exportedAt: exportedAt.toISOString(),
     ...data,
-    variants: await exportedVariants(data.variants),
+    variants: await exportedVariants(data.variants, exportedAt.getTime()),
   }, null, 2);
 }
 
@@ -39,7 +43,8 @@ export function backupFileName(date = new Date()): string {
 
 /**
  * Replace everything with a backup's contents. Throws with a readable message on bad input.
- * Version 1 (or a file from before versions) restores what it holds and invents no variant.
+ * A version of 1, or no version at all, restores what the file holds and invents no variant; a file from a
+ * newer Jobfill is refused, because this reader would silently drop what it doesn't know.
  */
 export async function restoreJson(text: string): Promise<RestoreCounts> {
   let parsed: Record<string, unknown>;
@@ -50,13 +55,10 @@ export async function restoreJson(text: string): Promise<RestoreCounts> {
   }
   if (parsed.format !== FORMAT) throw new Error('This file isn’t a Jobfill backup.');
   const { version } = parsed;
-  if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) {
-    throw new Error('This file doesn’t say which Jobfill version made it. Choose a file exported from Jobfill.');
-  }
-  // Reading the version is what stops an older extension from quietly dropping what it doesn't know.
   if (typeof version === 'number' && version > VERSION) {
     throw new Error('This backup was made by a newer Jobfill. Update the extension to restore it.');
   }
+  const v2 = version === 2;
   const applications = parsed.applications ?? [];
   const answers = Array.isArray(parsed.answers) ? parsed.answers : [];
   return replaceAll({
@@ -66,8 +68,8 @@ export async function restoreJson(text: string): Promise<RestoreCounts> {
     answers,
     applications,
     settings: parsed.settings,
-    variants: version === 2 ? parsed.variants ?? [] : [],
-    variantLinks: version === 2 ? parsed.variantLinks ?? {} : {},
+    variants: v2 ? parsed.variants ?? [] : [],
+    variantLinks: v2 ? parsed.variantLinks ?? {} : {},
   });
 }
 

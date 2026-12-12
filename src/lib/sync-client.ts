@@ -11,7 +11,8 @@ import type { Application, Resume, ResumeVariant, Settings, VariantLink } from '
 import { DOWN, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
 import type { SyncState } from './sync-status';
 import {
-  applyLinkCorrection, linkFor, MAX_CORRECTIONS, MAX_VARIANT_BYTES, MAX_VARIANT_DATA_URL, variantCapProblem,
+  applyLinkCorrection, dataUrlBytes, linkFor, MAX_CORRECTIONS, MAX_VARIANT_BYTES, MAX_VARIANT_DATA_URL,
+  variantCapProblem,
 } from './variants';
 
 export { getSyncStatus, isUnreachable, serverJobLink, serverLink } from './sync-status';
@@ -34,16 +35,23 @@ function write<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The variant link a write has to change, if any, built from the operation itself: a record links a job
- * that has no link yet (the owner's choice, else the last choice), and a deletion drops the link with the
- * job so nothing reads a link for a job that is gone. Returns undefined when no link key has to be written.
+ * The variant link a write has to change, if any, built from the operation itself: a record that creates the
+ * application or moves its status forward links it (the owner's choice, else the last choice), and a
+ * deletion drops the link with the job. Recording a job you already sent never claims a résumé for it.
+ * Returns undefined when no link key has to be written.
  */
-async function variantLinksFor(edit: ApplicationEdit, job: Application | undefined): Promise<Record<string, VariantLink> | undefined> {
-  if (edit.kind === 'record' && job) {
+async function variantLinksFor(
+  edit: ApplicationEdit,
+  job: Application | undefined,
+  recorded: boolean,
+): Promise<Record<string, VariantLink> | undefined> {
+  if (edit.kind === 'record' && job && recorded) {
     const links = await getVariantLinks();
-    if (links[job.id]) return undefined;
+    const existing = links[job.id];
+    if (existing?.source === 'chosen') return undefined;
+    // `linkFor` hands back the same object when the link should stay, so identity says whether to write.
     const link = linkFor(await getVariants(), links, job.id, edit.variantId);
-    return link ? { ...links, [job.id]: link } : undefined;
+    return link && link !== existing ? { ...links, [job.id]: link } : undefined;
   }
   if (edit.kind === 'delete') {
     const links = await getVariantLinks();
@@ -57,11 +65,11 @@ async function variantLinksFor(edit: ApplicationEdit, job: Application | undefin
 
 export async function editLocalApplication(edit: ApplicationEdit): Promise<Application | undefined> {
   const job = await write(async () => {
-    const { apps, job, change } = editApplications(await getApplications(), edit);
+    const { apps, job, change, recorded = false } = editApplications(await getApplications(), edit);
     if (!change) return job;
     // The link is written in the same set as the job it describes, so the board and the attribution can
     // never disagree: a failed job write takes the link with it.
-    const variantLinks = await variantLinksFor(edit, job);
+    const variantLinks = await variantLinksFor(edit, job, recorded);
     const state = await readState();
     if (state) state.queue.push(change);
     await browser.storage.local.set({
@@ -115,7 +123,7 @@ export const updateLocalSettings = (patch: Partial<Settings>) =>
 /** A restored timestamp: the same bounds the sync protocol uses. */
 const restoredTime = z.int().check(z.minimum(0), z.maximum(8_640_000_000_000_000));
 
-/** A variant's bytes as a backup nests them. An 8 MB file is about 10.7 MB of base64 text. */
+/** A variant's bytes as a backup nests them. Base64 turns an 8 MB file into at most `MAX_VARIANT_DATA_URL`. */
 const restoredFile = z.object({
   name: z.string().check(z.maxLength(300)),
   type: z.string().check(z.maxLength(200)),
@@ -147,13 +155,6 @@ const restoredLinks = z.record(z.string().check(z.minLength(1), z.maxLength(200)
   })).check(z.maxLength(MAX_CORRECTIONS)),
 }));
 
-/** A restore replaces everything: bytes for variants it doesn't carry would sit in storage unread. */
-async function dropUnrestoredVariantFiles(restored: Record<string, Resume>) {
-  const all = await browser.storage.local.get(null) as Record<string, unknown>;
-  const stale = Object.keys(all).filter((key) => key.startsWith('variant:') && !(key.slice('variant:'.length) in restored));
-  if (stale.length) await browser.storage.local.remove(stale);
-}
-
 type RestoreReply = { ok: true; counts: RestoreCounts } | { ok: false; error: string };
 
 /** Validated here rather than in the dashboard, so the pages don't load zod. */
@@ -174,12 +175,26 @@ export async function restoreLocalBackup(backup: Backup): Promise<RestoreReply> 
     }
     seen.add(metadata.id);
     const tombstone = deletedAt != null;
+    if (tombstone) {
+      // A tombstone's bytes are gone by definition; a file beside it would be bytes nothing can use.
+      restored.push({ ...metadata, deletedAt });
+      continue;
+    }
     // A live variant without its bytes would restore a name that can never fill a form.
-    if (!tombstone && !file) {
+    if (!file) {
       return { ok: false, error: `The backup is missing the file for “${metadata.name}”, so nothing was changed.` };
     }
-    restored.push(tombstone ? { ...metadata, deletedAt } : metadata);
-    if (file && !tombstone) files[metadata.id] = file;
+    // Measure the bytes instead of trusting the declared sizes: a hand-edited file can claim one byte and
+    // carry a megabyte, which would slip past a cap that counts what the backup says.
+    const bytes = dataUrlBytes(file.dataUrl);
+    if (bytes === undefined || bytes !== file.size || bytes !== metadata.size) {
+      return {
+        ok: false,
+        error: `The backup’s file for “${metadata.name}” doesn’t match its recorded size, so nothing was changed.`,
+      };
+    }
+    restored.push({ ...metadata, size: bytes });
+    files[metadata.id] = file;
   }
   const over = variantCapProblem(restored);
   if (over) return { ok: false, error: `That backup is over the limit: ${over} Nothing was changed.` };
@@ -200,20 +215,45 @@ export async function restoreLocalBackup(backup: Backup): Promise<RestoreReply> 
     };
     const items: Record<string, unknown> = { ...data };
     for (const [id, file] of Object.entries(files)) items[variantFileKey(id)] = file;
+    // Files of variants this backup doesn't carry would sit in storage unread. The old metadata names them,
+    // so no scan of the whole store is needed.
+    const stale = (await getVariants())
+      .filter((variant) => !(variant.id in files))
+      .map((variant) => variantFileKey(variant.id));
     const state = await readState();
     if (!state) {
       // Jobs, variants, their files and their links land in one write, so a stuck restore writes nothing.
       await browser.storage.local.set(items);
     } else {
       const applications = new Map((await getApplications()).map((app) => [app.id, app]));
+      const mergedLinks = { ...(await getVariantLinks()) };
       for (const job of data.applications) {
         const current = applications.get(job.id);
-        if (!current || job.updatedAt > current.updatedAt) applications.set(job.id, job);
+        if (!current || job.updatedAt > current.updatedAt) {
+          applications.set(job.id, job);
+          // A job taken from the backup takes the backup's link; a local job that survived keeps its own,
+          // including a variant chosen after the backup was made.
+          const restoredLink = links.data[job.id];
+          if (restoredLink) mergedLinks[job.id] = restoredLink;
+          else delete mergedLinks[job.id];
+        }
         state.queue.push({ kind: 'upsert', job });
       }
-      await browser.storage.local.set({ ...items, applications: [...applications.values()], syncState: state });
+      await browser.storage.local.set({
+        ...items,
+        applications: [...applications.values()],
+        variantLinks: mergedLinks,
+        syncState: state,
+      });
     }
-    await dropUnrestoredVariantFiles(files);
+    if (stale.length) {
+      try {
+        await browser.storage.local.remove(stale);
+      } catch (error) {
+        // The restore itself is done and correct; leftover bytes only cost storage.
+        console.error('Jobfill couldn’t remove résumé variant files the restore replaced.', error);
+      }
+    }
   });
   kickSync();
   return {

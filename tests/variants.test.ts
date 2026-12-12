@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import {
-  applyLinkCorrection, lastVariant, linkFor, liveVariants, MAX_CORRECTIONS, MAX_VARIANT_BYTES,
-  MAX_VARIANT_TOTAL_BYTES, MAX_VARIANTS, variantCapProblem, variantUsage,
+  applyLinkCorrection, dataUrlBytes, lastVariant, linkFor, liveVariants, MAX_CORRECTIONS, MAX_VARIANT_BYTES,
+  MAX_VARIANT_DATA_URL, MAX_VARIANT_TOTAL_BYTES, MAX_VARIANTS, variantCapProblem, variantUsage,
 } from '../src/lib/variants';
 import type { ResumeVariant, VariantLink } from '../src/lib/types';
 
@@ -22,6 +22,22 @@ const link = (variantId: string, at: number, over: Partial<VariantLink> = {}): V
 
 it('keeps the caps the design chose', () => {
   expect([MAX_VARIANTS, MAX_VARIANT_BYTES, MAX_VARIANT_TOTAL_BYTES]).toEqual([6, 8 * 1024 * 1024, 30 * 1024 * 1024]);
+});
+
+it('bounds a file’s data URL by the bytes it may decode to, not by a round number', () => {
+  // Base64 is 4 characters per 3 bytes: a full 8 MB file must still fit, and nothing larger may.
+  expect(MAX_VARIANT_DATA_URL).toBe(Math.ceil(MAX_VARIANT_BYTES / 3) * 4 + 128);
+  // 8 MB is not a multiple of 3, so its base64 ends with one '='.
+  const fullFile = `${'A'.repeat(Math.ceil(MAX_VARIANT_BYTES / 3) * 4 - 1)}=`;
+  expect(dataUrlBytes(`data:application/pdf;base64,${fullFile}`)).toBe(MAX_VARIANT_BYTES);
+  expect(`data:application/pdf;base64,${fullFile}`.length).toBeLessThanOrEqual(MAX_VARIANT_DATA_URL);
+});
+
+it('measures a file from its base64 payload', () => {
+  expect(dataUrlBytes('data:application/pdf;base64,AAAA')).toBe(3);
+  expect(dataUrlBytes('data:application/pdf;base64,AAA=')).toBe(2);
+  expect(dataUrlBytes('data:application/pdf;base64,AA==')).toBe(1);
+  expect(dataUrlBytes('not a data url')).toBeUndefined();
 });
 
 it('defaults to the variant of the most recent link', () => {
@@ -58,10 +74,32 @@ it('links the variant the owner picked, and marks an unpicked one as assumed', (
   });
 });
 
-it('keeps the link an application already has, so filling a form again does not rewrite it', () => {
+it('keeps a link the owner chose, so a later fill does not rewrite it', () => {
   const chosen = variant();
   const existing = link(chosen.id, 100);
   expect(linkFor([chosen], { 'app-1': existing }, 'app-1', undefined, 500)).toBe(existing);
+});
+
+it('keeps an assumed link when nothing new is picked', () => {
+  const assumed = variant();
+  const existing = link(assumed.id, 100, { source: 'default' });
+  expect(linkFor([assumed], { 'app-1': existing }, 'app-1', undefined, 500)).toBe(existing);
+});
+
+it('replaces an assumed link with a later explicit choice', () => {
+  const assumed = variant({ name: 'Backend' });
+  const picked = variant({ name: 'Frontend' });
+  const existing = link(assumed.id, 100, { source: 'default' });
+  expect(linkFor([assumed, picked], { 'app-1': existing }, 'app-1', picked.id, 500)).toEqual({
+    variantId: picked.id, at: 500, source: 'chosen', corrections: [],
+  });
+});
+
+it('never links a variant nothing knows, but keeps the link the application has', () => {
+  const assumed = variant();
+  const existing = link(assumed.id, 100, { source: 'default' });
+  expect(linkFor([assumed], { 'app-1': existing }, 'app-1', 'no-such-id', 500)).toBe(existing);
+  expect(linkFor([assumed], { 'app-1': existing }, 'app-2', 'no-such-id', 500)).toBeUndefined();
 });
 
 it('never links a variant nothing knows, and keeps a deleted one linkable', () => {
@@ -106,7 +144,7 @@ it('counts and weighs live variants only, because a tombstone holds no bytes', (
 
 it('names the cap a variant set breaks, and passes one that fits', () => {
   expect(variantCapProblem([variant()])).toBeUndefined();
-  expect(variantCapProblem(Array.from({ length: MAX_VARIANTS + 1 }, () => variant()))).toContain('at most 6');
+  expect(variantCapProblem(Array.from({ length: MAX_VARIANTS + 1 }, () => variant()))).toContain('more than the 6');
   expect(variantCapProblem([variant({ name: 'Huge', size: MAX_VARIANT_BYTES + 1 })])).toContain('Huge');
   const filling = Array.from({ length: 4 }, () => variant({ size: MAX_VARIANT_BYTES }));
   expect(variantCapProblem(filling)).toContain('30 MB');

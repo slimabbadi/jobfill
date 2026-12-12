@@ -183,6 +183,8 @@ export async function deleteApplication(id: string): Promise<void> {
 
 export function editApplications(apps: Application[], edit: ApplicationEdit): {
   apps: Application[]; job?: Application; change?: SyncMutation;
+  /** A record created this application or moved its status forward, so this is an application event now. */
+  recorded?: boolean;
 } {
   const existing = 'job' in edit
     ? findApplication(apps, edit.job)
@@ -200,6 +202,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
   if (edit.kind === 'update' && !existing) return { apps };
 
   let job: Application;
+  let recorded = false;
   if (edit.kind === 'add') {
     job = edit.job;
   } else if (edit.kind === 'update' && existing) {
@@ -213,6 +216,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
     if (existing) {
       // Filling a form you already sent must not demote that application.
       const forward = rank(edit.status) > rank(existing.status) && rank(existing.status) < rank('applied');
+      recorded = forward;
       job = {
         ...existing,
         company: existing.company || edit.job.company,
@@ -224,6 +228,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
         updatedAt: now,
       };
     } else {
+      recorded = true;
       job = {
         id: id(), ...edit.job, status: edit.status,
         appliedAt: edit.status === 'applied' ? now : undefined,
@@ -237,6 +242,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
     apps: existing ? apps.map((item) => item.id === existing.id ? job : item) : [job, ...apps],
     job,
     change: { kind: 'upsert', job },
+    recorded,
   };
 }
 
