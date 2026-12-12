@@ -28,6 +28,8 @@ const refresh = () => revalidatePath('/', 'layout');
 export interface FormResult {
   message: string;
   jobId?: string;
+  /** Set only when the write landed, so callers close a form on the outcome, not on its wording. */
+  ok?: boolean;
 }
 
 function readJob(form: FormData) {
@@ -109,7 +111,7 @@ export async function addActivityAction(jobId: string, _: FormResult | null, for
   const added = await addActivity(db, id.parse(jobId), input.data);
   if (!added) return { message: 'This job is no longer on your list, so nothing was scheduled.' };
   refresh();
-  return { message: 'Scheduled.' };
+  return { message: 'Scheduled.', ok: true };
 }
 
 export async function saveActivityAction(activityId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
@@ -119,7 +121,7 @@ export async function saveActivityAction(activityId: string, _: FormResult | nul
   const saved = await updateActivity(db, id.parse(activityId), input.data);
   if (!saved) return { message: 'This scheduled item is no longer on your list.' };
   refresh();
-  return { message: 'Rescheduled.' };
+  return { message: 'Rescheduled.', ok: true };
 }
 
 export async function completeActivityAction(activityId: string): Promise<void> {

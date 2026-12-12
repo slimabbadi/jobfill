@@ -83,7 +83,8 @@ export function ReplyList({ emails, jobs, timeZone }: {
     >
       <ListControls label="Search replies" placeholder="Search subject, company or role" view={view} update={update}
         count={visible.length} total={emails.length} noun="replies" busy={viewBusy} dates={['received']} statuses={MAIL_STATUSES}
-        companies={listOptions(rows.map((e) => e.company))} sorts={MAIL_SORTS} defaultSort="Newest first" flags={['disputed', 'unnamed']} />
+        companies={listOptions(rows.map((e) => e.company))} sorts={MAIL_SORTS} defaultSort="Newest first"
+        flags={['unsure', 'disputed', 'unnamed']} />
       <div id="today-replies-list" className="replies" aria-busy={busy || undefined} onKeyDown={picks.onKeyDown}>
         {shown.map((e) => (
           <ReviewEmail

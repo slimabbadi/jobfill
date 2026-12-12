@@ -9,7 +9,7 @@ export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SLOW_DOWN = new GmailProblem('Gmail asked to slow down. Checking again in 15 minutes.', 15 * 60 * 1000);
-const SIGNED_OUT = new GmailProblem('Google disconnected Gmail. Connect it again below.');
+const SIGNED_OUT = new GmailProblem('Google no longer accepts this connection. Reconnect Gmail to keep reading replies.', 0, true);
 
 function key(): Buffer {
   const secret = process.env.BETTER_AUTH_SECRET;
@@ -171,15 +171,61 @@ export async function saveAccount(db: Db, email: string, refreshToken: string): 
   const [existing] = await db.select().from(gmailAccount).limit(1);
   // Another mailbox starts over, so its cache isn't mixed with the old one.
   if (existing && existing.email !== email) await forgetAccount(db);
-  const values = { email, refreshToken: seal(refreshToken), pausedUntil: null, problem: '' };
+  // A fresh connection is trusted again; the first check after it decides the health line from there.
+  const values = { email, refreshToken: seal(refreshToken), pausedUntil: null, problem: '', needsReauth: false };
   await db
     .insert(gmailAccount)
     .values({ id: 'me', ...values })
     .onConflictDoUpdate({ target: gmailAccount.id, set: values });
 }
 
+/** How long without a successful check before a connected mailbox is shown as stale. */
+export const GMAIL_STALE_MS = 6 * 60 * 60 * 1000;
+
+export type GmailHealthState = 'never' | 'stale' | 'reauth' | 'error' | 'ok';
+
+export interface GmailHealth {
+  state: GmailHealthState;
+  /** The connected address, empty when Gmail was never connected. */
+  email: string;
+  /** When the last check actually finished reading Gmail, not when it last tried. */
+  lastSuccessAt: Date | null;
+  /** The last error, empty when the last run had none. */
+  problem: string;
+}
+
+type HealthRow = Pick<typeof gmailAccount.$inferSelect, 'email' | 'lastSuccessAt' | 'needsReauth' | 'problem'>;
+
+/**
+ * What the owner needs to know about Gmail, from what the worker recorded. A mailbox is stale when
+ * no check has succeeded for a while: new mail is not arriving, so saying "watching" would be
+ * untrue. The live watch is not part of this — without it the hourly check still finds mail.
+ */
+export function gmailHealth(account: HealthRow | null, now = new Date()): GmailHealth {
+  if (!account) return { state: 'never', email: '', lastSuccessAt: null, problem: '' };
+  const { email, lastSuccessAt, needsReauth, problem } = account;
+  if (needsReauth) return { state: 'reauth', email, lastSuccessAt, problem };
+  if (problem) return { state: 'error', email, lastSuccessAt, problem };
+  const fresh = !!lastSuccessAt && now.getTime() - lastSuccessAt.getTime() < GMAIL_STALE_MS;
+  return { state: fresh ? 'ok' : 'stale', email, lastSuccessAt, problem };
+}
+
 export async function getAccount(db: Db) {
   const [account] = await db.select().from(gmailAccount).limit(1);
+  return account ?? null;
+}
+
+/**
+ * Only what a health line reads. The sealed refresh token is not selected, so a page that just
+ * says how the connection is doing never carries it.
+ */
+export async function gmailHealthRow(db: Db): Promise<HealthRow | null> {
+  const [account] = await db.select({
+    email: gmailAccount.email,
+    lastSuccessAt: gmailAccount.lastSuccessAt,
+    needsReauth: gmailAccount.needsReauth,
+    problem: gmailAccount.problem,
+  }).from(gmailAccount).limit(1);
   return account ?? null;
 }
 

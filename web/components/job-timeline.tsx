@@ -22,6 +22,8 @@ interface Event {
   status: Status | null;
   /** `open` and `search` are Gmail links; search is null when the email has no subject or sender to search by. */
   email: { from: string; excerpt: string; open: string; search: string | null } | null;
+  /** A reply linked to this job that still waits for the owner's decision on Today. */
+  waiting?: boolean;
   source: string;
 }
 
@@ -42,7 +44,8 @@ export function JobTimeline({ jobId, timeline, added, timeZone, correction, foot
   correction?: AppliedDateCorrection;
   footer?: React.ReactNode;
 }) {
-  const { view, update, busy: viewBusy } = useListView('history-');
+  // One search per job: the same URL prefix, but this job's own saved view.
+  const { view, update, busy: viewBusy } = useListView('history-', `history-${jobId}`);
   const show = useNotice();
   const [fixing, fix] = useTransition();
   const [saving, save] = useTransition();
@@ -121,6 +124,7 @@ export function JobTimeline({ jobId, timeline, added, timeZone, correction, foot
             )}
             <span className="event-meta">
               <time dateTime={new Date(event.updatedAt).toISOString()}>{event.when}</time>
+              {event.waiting && <a className="btn quiet date-edit" href="/#replies">Waiting for your check</a>}
               {event.status && RESPONSE_STATUSES.has(event.status) && (
                 editing === event.id ? (
                   <form className="event-date" onSubmit={(submit) => {

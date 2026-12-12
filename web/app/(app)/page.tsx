@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Icon } from '@shared-ui/icons';
 import { FoldAll } from '@/components/bulk';
-import { GmailPrompt } from '@/components/gmail-prompt';
+import { GmailHealthPanel } from '@/components/gmail-health';
 import { FoundApplications } from '@/components/found-applications';
 import { TodayJobs } from '@/components/today-jobs';
 import { ReplyList } from '@/components/reply-list';
@@ -13,7 +13,7 @@ import { dueActivities } from '@/lib/activities';
 import { ago, agoInline, dayLabel, dayOf, daysSince, isThisWeek, longDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { contradicts, foundApplications, pendingEmails } from '@/lib/emails';
-import { connectedMailbox } from '@/lib/gmail-account';
+import { gmailHealth, gmailHealthRow } from '@/lib/gmail-account';
 import { jobCard, listJobCards } from '@/lib/jobs';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 import { TodaySchedule } from '@/components/today-schedule';
@@ -22,13 +22,16 @@ export const metadata: Metadata = { title: 'Today' };
 
 export default async function Today() {
   await requireOwner();
-  const [jobs, emails, found, mailbox, due] = await Promise.all([
+  const [jobs, emails, found, account, due] = await Promise.all([
     listJobCards(db),
     pendingEmails(db),
     foundApplications(db),
-    connectedMailbox(db),
+    gmailHealthRow(db),
     dueActivities(db),
   ]);
+  const mailbox = account?.email ?? '';
+  // What the worker last recorded, so the line below never claims more than happened.
+  const health = gmailHealth(account);
   const now = new Date();
   const todayDay = dayOf(now);
   const sent = jobs.flatMap((j) => (j.appliedAt ? [j.appliedAt] : []));
@@ -198,7 +201,7 @@ export default async function Today() {
           <TodayJobs jobs={cards} timeZone={timeZone} />
         )}
 
-        {jobs.length > 0 && !mailbox && <GmailPrompt>Connect Gmail so replies to your applications show up here.</GmailPrompt>}
+        {jobs.length > 0 && <GmailHealthPanel health={health} />}
       </div>
     </>
   );

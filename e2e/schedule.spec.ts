@@ -80,6 +80,29 @@ test('a follow-up lands on Today, leaves when it is done, and comes back on reop
   expect(await serverStatus(id)).toBe('applied');
 });
 
+test('a follow-up from a waiting row opens prefilled and is saved only when confirmed', async ({ page }) => {
+  const id = await seedJob('schedule-quick-followup', 'Quickfollow Co');
+  await page.goto(`${server()}/`);
+
+  const waiting = page.getByRole('region', { name: /Waiting to hear \d/ });
+  const row = waiting.getByRole('listitem').filter({ hasText: 'Quickfollow Co' });
+  await row.getByRole('button', { name: 'Follow up' }).click();
+
+  // The schedule form opens filled in for a follow-up on this job, today, and nothing is saved yet.
+  const form = row.locator('form');
+  await expect(form.getByLabel('Kind')).toHaveValue('follow-up');
+  await expect(form.getByLabel('When')).toHaveValue(ownerDay(0));
+  await expect(row.getByText('The job’s status stays as it is.')).toBeVisible();
+  await expect(scheduleOnToday(page).getByRole('link', { name: /Quickfollow Co/ })).toHaveCount(0);
+
+  await form.getByLabel('Notes', { exact: true }).fill('Nudge about the next step');
+  await form.getByRole('button', { name: 'Schedule' }).click();
+
+  // Confirming puts it on the schedule; the job itself is exactly where it was.
+  await expect(scheduleOnToday(page).getByRole('link', { name: /Quickfollow Co/ })).toContainText('Nudge about the next step');
+  expect(await serverStatus(id)).toBe('applied');
+});
+
 test('an interview keeps its time of day, and rescheduling moves it between groups', async ({ page }) => {
   const id = await seedJob('schedule-interview', 'Interview Co');
   await page.goto(`${server()}/jobs/${id}`);

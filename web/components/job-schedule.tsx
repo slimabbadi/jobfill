@@ -71,7 +71,7 @@ function ScheduleRow({ item }: { item: ScheduleItem }) {
 
   // A save that landed takes the row back out of edit mode; the list redraws from the server.
   useEffect(() => {
-    if (result?.message === 'Rescheduled.') setEditing(false);
+    if (result?.ok) setEditing(false);
   }, [result]);
 
   if (editing) {
@@ -124,7 +124,8 @@ function ScheduleRow({ item }: { item: ScheduleItem }) {
   );
 }
 
-function ScheduleForm({ action, busy, today, item, submit, result }: {
+/** The add and edit form. Today opens it prefilled for a follow-up, so both places schedule the same way. */
+export function ScheduleForm({ action, busy, today, item, submit, result }: {
   action: (form: FormData) => void;
   busy: boolean;
   today: string;
@@ -136,10 +137,10 @@ function ScheduleForm({ action, busy, today, item, submit, result }: {
   const [kind, setKind] = useState<ActivityKind>(item?.kind ?? 'follow-up');
   // A landed add starts the form over; the rows above show what was scheduled.
   useEffect(() => {
-    if (!item && result?.message === 'Scheduled.') setKind('follow-up');
+    if (!item && result?.ok) setKind('follow-up');
   }, [item, result]);
   // A landed edit closes the form, so only what went wrong is worth saying here.
-  const problem = item && result?.message === 'Rescheduled.' ? null : result?.message;
+  const problem = item && result?.ok ? null : result?.message;
   return (
     <form action={action} className={styles.form} key={item ? `${item.id} ${item.day} ${item.time ?? ''} ${item.done}` : 'add'}>
       <label className={`field ${styles.formField}`}><span>Kind</span>

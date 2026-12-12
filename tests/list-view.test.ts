@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_VIEW, describeFilters, filterItems, lastActivityAt, matchesText, readListView, safePostingUrl, sortItems,
-  writeListView,
+  DEFAULT_VIEW, describeFilters, filterItems, hasViewParams, lastActivityAt, loadSessionView, matchesText,
+  readListView, safePostingUrl, saveSessionView, sortItems, viewStorageKey, writeListView,
 } from '../src/lib/list-view';
 import type { ListItem, ListView } from '../src/lib/list-view';
 
@@ -85,6 +85,64 @@ describe('job and mail list views', () => {
     expect(readListView(new URLSearchParams('status=wrong&sort=constructor&date=custom&from=2026-02-31&flag=bad'))).toEqual(range({
       preset: 'custom', from: '', to: '',
     }));
+  });
+
+  it('filters replies whose classification is still open', () => {
+    const replies = [
+      { subject: 'Offer', unsure: true, hasReplies: true },
+      { subject: 'Confirmed', unsure: false, hasReplies: true },
+      { subject: 'Plain', hasReplies: true },
+    ];
+    expect(filterItems(replies, { ...DEFAULT_VIEW, flags: ['unsure'] })).toEqual([replies[0]]);
+    expect(filterItems(replies, DEFAULT_VIEW)).toEqual(replies);
+  });
+
+  it('keeps a search for the rest of the session and forgets it once cleared', () => {
+    const stored = new Map<string, string>();
+    const store = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    };
+    const view: ListView = {
+      ...DEFAULT_VIEW, query: 'Müller', statuses: ['applied'], flags: ['unsure'], dateField: 'received',
+      date: { preset: '30d' }, sort: 'received',
+    };
+
+    // Nothing stored yet, so a fresh list stays as it is.
+    expect(loadSessionView(store, 'replies-', 'replies-')).toBeNull();
+    saveSessionView(store, 'replies-', view, 'replies-');
+    expect(loadSessionView(store, 'replies-', 'replies-')).toEqual(view);
+    // The key is scoped per list, and the URL can tell whether a page brought its own search.
+    expect(stored.has(viewStorageKey('replies-'))).toBe(true);
+    expect(loadSessionView(store, 'jobs-', 'jobs-')).toBeNull();
+    expect(hasViewParams(new URLSearchParams('q=designer'), 'replies-')).toBe(false);
+    expect(hasViewParams(new URLSearchParams('replies-q=designer'), 'replies-')).toBe(true);
+
+    // Clearing the search stores nothing to restore, so a later visit really is clean.
+    saveSessionView(store, 'replies-', DEFAULT_VIEW, 'replies-');
+    expect(loadSessionView(store, 'replies-', 'replies-')).toBeNull();
+    expect(stored.size).toBe(0);
+
+    // A damaged or foreign value is ignored rather than drawn.
+    stored.set(viewStorageKey(''), 'sort=constructor&status=wrong');
+    expect(loadSessionView(store)).toBeNull();
+    stored.set(viewStorageKey(''), 'q=engineer&sort=constructor');
+    expect(loadSessionView(store)).toEqual({ ...DEFAULT_VIEW, query: 'engineer' });
+  });
+
+  it('keeps one saved search per list instance, so two job timelines do not share one', () => {
+    const stored = new Map<string, string>();
+    const store = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    };
+    const search: ListView = { ...DEFAULT_VIEW, query: 'interview' };
+    saveSessionView(store, 'history-job-a', search, 'history-');
+    expect(loadSessionView(store, 'history-job-a', 'history-')).toEqual(search);
+    // The other job's timeline is a different list, even though it shares the URL prefix.
+    expect(loadSessionView(store, 'history-job-b', 'history-')).toBeNull();
   });
 
   it('finds a job by its posting URL as well as its text', () => {

@@ -27,8 +27,11 @@ export class HistoryGone extends Error {}
 
 /** A problem to show in Settings. Nothing is lost: the queue waits for the next run. */
 export class GmailProblem extends Error {
-  /** How long to leave Gmail alone, when it asked to slow down. */
-  constructor(message: string, readonly pauseMs = 0) {
+  /**
+   * How long to leave Gmail alone, when it asked to slow down. `reauth` marks a token Google no
+   * longer accepts, which only connecting again can fix.
+   */
+  constructor(message: string, readonly pauseMs = 0, readonly reauth = false) {
     super(message);
   }
 }
@@ -167,15 +170,18 @@ export async function syncGmail(db: Db, gmail: GmailClient, options: Options = {
       result.downloaded++;
       if (outcome === 'linked' || outcome === 'needs_review' || outcome === 'found') result.filed++;
     }
-    await save({ lastRunAt: now, pausedUntil: null, problem: '' });
+    // A run only counts as a successful read once the history or search finished.
+    await save({ lastRunAt: now, lastSuccessAt: now, pausedUntil: null, problem: '', needsReauth: false });
   } catch (error) {
     const problem =
       error instanceof GmailProblem ? error : new GmailProblem('Gmail could not be reached. Trying again soon.');
     if (!(error instanceof GmailProblem)) console.error('Gmail sync failed', error);
     await save({
       lastRunAt: now,
+      // lastSuccessAt is left alone: a failed run read nothing, and the health line must not say it did.
       pausedUntil: problem.pauseMs ? new Date(now.getTime() + problem.pauseMs) : null,
       problem: problem.message,
+      needsReauth: problem.reauth,
     });
     result.state = 'problem';
   }

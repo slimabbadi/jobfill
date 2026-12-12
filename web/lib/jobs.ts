@@ -6,7 +6,7 @@ import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
 import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
-import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
+import { emails, jobAliases, jobActivities, jobReferences, jobs, jobViews, LINKED_EMAIL_STATES, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
 import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
 
@@ -55,22 +55,63 @@ export function listJobCards(db: Db) {
     subjects: sql<string[]>`array_agg(${emails.subject})`.as('subjects'),
     latest: sql`max(${emails.receivedAt})`.mapWith(emails.receivedAt).as('latest'),
     disputed: sql<boolean>`bool_or(${emails.wordsKind} is distinct from ${emails.kind} and ${emails.wordsKind} is not null)`.as('disputed'),
-  }).from(emails).where(and(sql`${emails.jobId} is not null`, inArray(emails.state, ['accepted', 'pending'])))
-    .groupBy(emails.jobId).as('job_mail');
+    // Replies found after the owner last opened the job. Filed time, not delivery: a reply can be
+    // days old when the job or the search reaches it. A job never opened counts them all.
+    unread: sql<number>`count(*) filter (where ${emails.filedAt} > coalesce(${jobViews.viewedAt}, 'epoch'::timestamptz))::int`.as('unread'),
+  }).from(emails).leftJoin(jobViews, eq(jobViews.jobId, emails.jobId))
+    .where(and(sql`${emails.jobId} is not null`, inArray(emails.state, LINKED_EMAIL_STATES)))
+    .groupBy(emails.jobId, jobViews.viewedAt).as('job_mail');
   return db.select({
     id: jobs.id, company: jobs.company, title: jobs.title, location: jobs.location,
     source: jobs.source, status: jobs.status, notes: jobs.notes, appliedAt: jobs.appliedAt, createdAt: jobs.createdAt,
     updatedAt: sql`greatest(${jobs.updatedAt}, ${mail.latest})`.mapWith(jobs.updatedAt),
-    subjects: mail.subjects, disputed: mail.disputed, latestEmail: mail.latest,
+    subjects: mail.subjects, disputed: mail.disputed, latestEmail: mail.latest, unread: mail.unread,
   }).from(jobs).leftJoin(mail, eq(mail.jobId, jobs.id)).where(isNull(jobs.deletedAt)).orderBy(desc(jobs.updatedAt), jobs.id);
 }
 
 export function jobCard(row: Awaited<ReturnType<typeof listJobCards>>[number]) {
-  const { appliedAt, createdAt, updatedAt, subjects, disputed, latestEmail, ...job } = row;
+  const { appliedAt, createdAt, updatedAt, subjects, disputed, latestEmail, unread, ...job } = row;
   return {
     ...job, appliedAt: appliedAt?.getTime() ?? null, createdAt: createdAt.getTime(), updatedAt: updatedAt.getTime(),
     receivedAt: latestEmail?.getTime(), text: subjects ?? [], hasReplies: !!subjects?.length, disputed: disputed ?? false,
+    newReplies: unread ?? 0,
   };
+}
+
+/**
+ * Records that the owner has seen one job's mail, inside the caller's transaction. The job page's
+ * visit and every action that files a reply under a job use this, so acting on a reply never
+ * leaves it marked new. Display-only: no status, email state or timeline entry changes.
+ */
+export async function seeJob(db: Db, jobId: string, now = new Date()): Promise<void> {
+  await db.insert(jobViews).values({ jobId, viewedAt: now })
+    .onConflictDoUpdate({ target: jobViews.jobId, set: { viewedAt: now } });
+}
+
+/**
+ * Whether one job has a reply the owner has not looked at yet. The job page only records a visit
+ * when there is something to clear, so opening a quiet job writes nothing.
+ */
+export async function jobHasNewReplies(db: Db, jobId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: emails.id })
+    .from(emails)
+    .leftJoin(jobViews, eq(jobViews.jobId, emails.jobId))
+    .where(and(
+      eq(emails.jobId, jobId),
+      inArray(emails.state, LINKED_EMAIL_STATES),
+      sql`${emails.filedAt} > coalesce(${jobViews.viewedAt}, 'epoch'::timestamptz)`,
+    ))
+    .limit(1);
+  return !!row;
+}
+
+/** seeJob for a job that may be gone: a deleted job is left alone. */
+export async function markJobViewed(db: Db, jobId: string, now = new Date()): Promise<boolean> {
+  const [job] = await db.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+  if (!job) return false;
+  await seeJob(db, jobId, now);
+  return true;
 }
 
 export async function getJob(db: Db, id: string) {
@@ -81,8 +122,11 @@ export async function getJob(db: Db, id: string) {
   if (!job) return undefined;
   const [events, mail] = await Promise.all([
     db.select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at }).from(statusEvents).where(eq(statusEvents.jobId, id)),
-    db.select({ id: emails.id, from: emails.from, subject: emails.subject, excerpt: emails.excerpt, receivedAt: emails.receivedAt })
-      .from(emails).where(and(eq(emails.jobId, id), eq(emails.state, 'accepted'))),
+    // The same states the reply marker counts, so a marker never points at mail this page hides.
+    db.select({
+      id: emails.id, from: emails.from, subject: emails.subject, excerpt: emails.excerpt,
+      receivedAt: emails.receivedAt, state: emails.state,
+    }).from(emails).where(and(eq(emails.jobId, id), inArray(emails.state, LINKED_EMAIL_STATES))),
   ]);
   return { job, events, emails: mail };
 }

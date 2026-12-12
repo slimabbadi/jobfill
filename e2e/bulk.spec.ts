@@ -376,6 +376,93 @@ test('accepts every reply that has a job, together, and undoes it', async ({ pag
   }
 });
 
+test('Today’s Gmail line tells never connected, stale and needs reconnecting apart, with a way back', async ({ page }) => {
+  const ids = await seedJobs('gmail-health', ['Healthco']);
+  const gmail = (args: string[]) =>
+    run('pnpm', ['--dir', 'web', 'exec', 'tsx', 'scripts/e2e-gmail.ts', ...args], {
+      cwd: root, env: { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL },
+    });
+  const panel = () => page.getByRole('region', { name: 'Gmail connection' });
+  try {
+    // Google no longer accepts the token: the last successful read is still named, and the way out is here.
+    await gmail([JSON.stringify({
+      needsReauth: true, problem: 'Google no longer accepts this connection.',
+      lastSuccessAt: Date.now() - 5 * 60_000, lastRunAt: Date.now(),
+    })]);
+    await page.goto(`${server()}/`);
+    await expect(panel()).toContainText('Needs reconnecting');
+    await expect(panel().getByRole('alert')).toContainText('Google no longer accepts this connection.');
+    await expect(panel()).toContainText(/Last successful check/);
+    await expect(panel()).toContainText('catches up on what arrived while it couldn’t check');
+    await expect(panel().getByRole('link', { name: 'Reconnect Gmail' })).toHaveAttribute('href', '/api/gmail/connect');
+    // Settings offers the same reconnect, and says what it will read again.
+    await page.goto(`${server()}/settings`);
+    await expect(page.getByRole('link', { name: 'Reconnect Gmail' })).toHaveAttribute('href', '/api/gmail/connect');
+    await expect(page.getByRole('region', { name: 'Gmail' })).toContainText('Last successful check');
+
+    // Connected, but no check has succeeded for hours: it does not claim to be watching.
+    await page.goto(`${server()}/`);
+    await gmail([JSON.stringify({ lastSuccessAt: Date.now() - 7 * 3_600_000, lastRunAt: Date.now() - 3_600_000 })]);
+    await page.reload();
+    await expect(panel()).toContainText('not checking');
+    await expect(panel()).toContainText(/Last successful check (today|yesterday)\./);
+
+    // Nothing recorded at all: the line says Gmail isn’t connected rather than implying it was read.
+    await gmail(['--clear']);
+    await page.reload();
+    await expect(panel()).toContainText('Gmail isn’t connected');
+    await expect(panel().getByRole('link', { name: 'Connect Gmail' })).toHaveAttribute('href', '/api/gmail/connect');
+    await expect(panel().getByRole('link', { name: 'Reconnect Gmail' })).toHaveCount(0);
+  } finally {
+    await gmail(['--clear']);
+    await forget(ids);
+  }
+});
+
+test('a reply since the last visit is marked on Today and the board, and opening the job clears it', async ({ page }) => {
+  const ids = await seedJobs('new-reply', ['Replymark Co']);
+  const [id] = ids as [string];
+  const mail = (args: string[]) =>
+    run('pnpm', ['--dir', 'web', 'exec', 'tsx', 'scripts/e2e-emails.ts', ...args], {
+      cwd: root, env: { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL },
+    });
+  await mail([JSON.stringify([{ id: 'new-reply-mail', jobId: id, subject: 'Replymark Co interview', kind: 'interview' }])]);
+  const waiting = page.getByRole('region', { name: /Waiting to hear/ });
+  const waitingRow = () => waiting.getByRole('listitem').filter({ hasText: 'Replymark Co' });
+  const boardCard = () => page.locator('.board .card').filter({ hasText: 'Replymark Co' });
+  try {
+    await page.goto(`${server()}/`);
+    await expect(waitingRow().getByText('New reply')).toBeVisible();
+
+    await page.goto(`${server()}/board?q=Replymark`);
+    await expect(boardCard().getByText('New reply')).toBeVisible();
+    // The marker is display only: the reply is still waiting and the status is untouched.
+    expect(await statuses([id])).toEqual({ [id]: 'applied' });
+
+    // Opening the job is the owner looking at it. The marker goes; the reply and the status stay.
+    const marked = page.waitForResponse((response) => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/jobs/${id}/viewed`);
+    await boardCard().getByRole('link', { name: /Replymark Co/ }).click();
+    await marked;
+    await expect(page.getByRole('heading', { name: 'Engineer' })).toBeVisible();
+
+    // Back to the board, and a client-side trip to Today and back, all show it already cleared.
+    await page.goBack();
+    await expect(boardCard().getByText('New reply')).toHaveCount(0);
+    const main = page.getByRole('navigation', { name: 'Main' });
+    await main.getByRole('link', { name: 'Today' }).click();
+    await expect(waitingRow().getByText('New reply')).toHaveCount(0);
+    // The reply itself is untouched: it is still waiting to be checked, and the status is the same.
+    await expect(page.getByRole('region', { name: /Replies to check \d/ })).toContainText('Replymark Co interview');
+    await main.getByRole('link', { name: 'Jobs' }).click();
+    await expect(boardCard().getByText('New reply')).toHaveCount(0);
+    expect(await statuses([id])).toEqual({ [id]: 'applied' });
+  } finally {
+    await mail(['--delete', JSON.stringify(['new-reply-mail'])]);
+    await forget(ids);
+  }
+});
+
 test('a job’s filed emails link to Gmail from the job page', async ({ page }) => {
   const ids = await seedJobs('gmail-link', ['Mailco']);
   const [id] = ids as [string];
@@ -444,6 +531,15 @@ test('date and status filters survive history navigation and limit a bulk move',
     await page.reload();
     await expect(page.getByLabel('Search jobs')).toHaveValue('Filterco');
 
+    // Leaving the list and coming back within the session brings the search and its results along.
+    const main = page.getByRole('navigation', { name: 'Main' });
+    await main.getByRole('link', { name: 'Today' }).click();
+    await expect(page).toHaveURL(`${server()}/`);
+    await main.getByRole('link', { name: 'Jobs' }).click();
+    await expect(page.getByLabel('Search jobs')).toHaveValue('Filterco');
+    await expect(page).toHaveURL(/q=Filterco/);
+    await expect(page.getByLabel('Select Filterco Old')).toHaveCount(0);
+
     await page.getByLabel('Select Filterco Recent').check();
     await page.getByRole('button', { name: /^Select all \d+$/ }).click();
     await expect(page.getByText('2 selected')).toBeVisible();
@@ -456,6 +552,58 @@ test('date and status filters survive history navigation and limit a bulk move',
     });
   } finally {
     await forget(rows.map((row) => row.id));
+  }
+});
+
+test('a search kept for the session stays gone once Back returns to the unfiltered list', async ({ page }) => {
+  const ids = await seedJobs('view-session', ['Sessionco One', 'Sessionco Two']);
+  const search = page.getByLabel('Search jobs');
+  try {
+    await page.goto(`${server()}/board`);
+    await search.fill('Sessionco One');
+    await expect(page).toHaveURL(/q=Sessionco/);
+
+    // Back is the owner undoing the search: the list is clean now, and coming back later keeps it clean.
+    await page.goBack();
+    await expect(search).toHaveValue('');
+    const main = page.getByRole('navigation', { name: 'Main' });
+    await main.getByRole('link', { name: 'Today' }).click();
+    await main.getByRole('link', { name: 'Jobs' }).click();
+    await expect(search).toHaveValue('');
+  } finally {
+    await forget(ids);
+  }
+});
+
+test('each job’s timeline keeps its own search', async ({ page }) => {
+  const now = Date.now();
+  const day = 86_400_000;
+  const job = (id: string, company: string) => ({
+    kind: 'upsert',
+    job: {
+      id, company, title: 'Engineer', location: '', url: '', urlKey: '', source: '', status: 'interviewing', notes: '',
+      appliedAt: now - 4 * day, createdAt: now - 4 * day, updatedAt: now,
+      history: [
+        { status: 'applied', at: now - 4 * day }, { status: 'interviewing', at: now - 3 * day },
+        { status: 'offer', at: now - 2 * day }, { status: 'interviewing', at: now - day },
+      ],
+    },
+  });
+  await push(job('timeline-a', 'Timeline Alpha'));
+  await push(job('timeline-b', 'Timeline Bravo'));
+  try {
+    await page.goto(`${server()}/jobs/timeline-a`);
+    await page.getByLabel('Search job history').fill('Offer');
+    await expect(page).toHaveURL(/history-q=Offer/);
+
+    // Another job's timeline is another list, so its search starts empty.
+    await page.goto(`${server()}/jobs/timeline-b`);
+    await expect(page.getByLabel('Search job history')).toHaveValue('');
+    // And the first job still has its own.
+    await page.goto(`${server()}/jobs/timeline-a`);
+    await expect(page.getByLabel('Search job history')).toHaveValue('Offer');
+  } finally {
+    await forget(['timeline-a', 'timeline-b']);
   }
 });
 
