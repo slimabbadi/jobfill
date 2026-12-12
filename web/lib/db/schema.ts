@@ -3,6 +3,7 @@ import { bigint, check, date, index, jsonb, pgSequence, pgTable, primaryKey, rea
 import { STATUSES } from '@shared/types';
 import { ACTIVITY_KINDS } from '../activity-kind';
 import type { JobContact } from '../job-reference';
+import type { FollowUpTemplates } from '../templates';
 
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
 export type EmailKind = (typeof EMAIL_KINDS)[number];
@@ -22,6 +23,12 @@ export const jobs = pgTable('jobs', {
   source: text('source').notNull(),
   status: text('status', { enum: STATUSES }).notNull(),
   notes: text('notes').notNull(),
+  /**
+   * The posting's text as the owner pasted it in the extension, carried by sync so the job page can
+   * offer it without the posting. Nothing is scraped, and this copy is only ever written by a sync
+   * push; the job's saved posting text stays in `job_references`.
+   */
+  postingText: text('posting_text').notNull().default(''),
   appliedAt: at('applied_at'),
   createdAt: at('created_at').notNull(),
   updatedAt: at('updated_at').notNull(),
@@ -81,6 +88,24 @@ export const jobReferences = pgTable('job_references', {
   contacts: jsonb('contacts').$type<JobContact[]>().notNull().default([]),
   updatedAt: at('updated_at').notNull().defaultNow(),
 });
+
+/**
+ * One round of interview preparation for a job: what to remember and the questions to ask. Every
+ * save adds an entry instead of overwriting the last one, so notes from an earlier interview stay
+ * readable. Web-only: never synced, and never touching the job's status.
+ */
+export const jobPrepNotes = pgTable(
+  'job_prep_notes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    jobId: text('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+    notes: text('notes').notNull().default(''),
+    questions: text('questions').notNull().default(''),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [index('job_prep_notes_job').on(t.jobId)],
+);
 
 export const statusEvents = pgTable(
   'status_events',
@@ -198,6 +223,8 @@ export const appSettings = pgTable('app_settings', {
   /** What decides whether an email is a rejection, offer, interview or receipt. */
   judge: text('judge', { enum: JUDGES }).notNull().default('words'),
   syncEpoch: uuid('sync_epoch').notNull().defaultRandom(),
+  /** The owner's follow-up messages in German and English. Null until Settings saves them. */
+  followUpTemplates: jsonb('follow_up_templates').$type<FollowUpTemplates>(),
 });
 
 export const WAITLIST_LOCALES = ['de', 'en'] as const;

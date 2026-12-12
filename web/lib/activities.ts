@@ -111,6 +111,7 @@ export function listJobActivities(db: Db, jobId: string) {
   return db.select({
     id: jobActivities.id, kind: jobActivities.kind, day: jobActivities.day, time: jobActivities.time,
     notes: jobActivities.notes, completedAt: jobActivities.completedAt,
+    createdAt: jobActivities.createdAt, updatedAt: jobActivities.updatedAt,
   }).from(jobActivities).where(eq(jobActivities.jobId, jobId))
     .orderBy(sql`${jobActivities.completedAt} asc nulls first`, jobActivities.day, sql`${jobActivities.time} asc nulls last`);
 }

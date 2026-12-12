@@ -6,9 +6,11 @@ import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
 import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
-import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
+import { emails, jobAliases, jobActivities, jobPrepNotes, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
 import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
+import { PREP_LIMITS } from './prep';
+import { POSTING_TEXT_LIMIT, sanitizePostingText } from './posting-text';
 
 const newId = () => crypto.randomUUID();
 const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
@@ -76,7 +78,7 @@ export function jobCard(row: Awaited<ReturnType<typeof listJobCards>>[number]) {
 export async function getJob(db: Db, id: string) {
   const [job] = await db.select({
     id: jobs.id, company: jobs.company, title: jobs.title, location: jobs.location, url: jobs.url,
-    notes: jobs.notes, status: jobs.status, createdAt: jobs.createdAt, appliedAt: jobs.appliedAt,
+    notes: jobs.notes, postingText: jobs.postingText, status: jobs.status, createdAt: jobs.createdAt, appliedAt: jobs.appliedAt,
   }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
   if (!job) return undefined;
   const [events, mail] = await Promise.all([
@@ -406,6 +408,15 @@ export async function markDeleted(db: Db, id: string, at: Date) {
 }
 
 const time = z.number().transform((ms) => new Date(ms));
+
+/** One round of preparation as a file carries it. Its saved moment identifies it. */
+const prepNoteFile = z.object({
+  // The same control-character cleaning as posting text; a hand-edited file cannot store a NUL.
+  notes: z.string().max(PREP_LIMITS.notes).default('').transform(sanitizePostingText),
+  questions: z.string().max(PREP_LIMITS.questions).default('').transform(sanitizePostingText),
+  createdAt: time,
+});
+
 export const backupJobs = z.array(
   z.object({
     id: z.string().min(1),
@@ -420,31 +431,43 @@ export const backupJobs = z.array(
     createdAt: time,
     updatedAt: time,
     notes: z.string().default(''),
+    // Pasted in the extension; absent from older backups, which simply have none. The same cleaning
+    // as a sync push, so a hand-edited file cannot put a NUL into Postgres.
+    postingText: z.string().max(POSTING_TEXT_LIMIT).default('').transform(sanitizePostingText),
     history: z.array(z.object({ status: z.enum(STATUSES), at: time })).default([]),
     // Version 2 files also carry each job's posting text, contacts and schedule.
     reference: jobReferenceSchema.optional(),
     activities: z.array(activityFile).max(500).default([]),
+    // Version 3 files also carry each job's interview preparation.
+    prepNotes: z.array(prepNoteFile).max(500).default([]),
   }),
 );
 
 /**
  * A backup can name a job this server already tracks, under this id, an alias or a duplicate link.
- * Its posting text and schedule still belong with that live job: the reference fills in only when
- * none is saved, and activities are added only when no identical item exists. Nothing the owner
- * already saved is overwritten, and importing the same file twice changes nothing.
+ * Its posting text, schedule and preparation still belong with that live job: the posting text and
+ * reference fill in only when none is saved, and activities and prep notes are added only when no
+ * identical item exists. Nothing the owner already saved is overwritten, and importing the same
+ * file twice changes nothing.
  */
 async function attachExtras(
   db: Db,
   jobId: string,
   reference: JobReference | undefined,
   activities: ActivityFile[],
+  postingText: string,
+  prepNotes: { notes: string; questions: string; createdAt: Date }[],
 ): Promise<boolean> {
-  if (!reference && !activities.length) return false;
-  const [job] = await db.select({ id: jobs.id }).from(jobs)
+  if (!reference && !activities.length && !postingText && !prepNotes.length) return false;
+  const [job] = await db.select({ id: jobs.id, postingText: jobs.postingText }).from(jobs)
     .where(and(eq(jobs.id, jobId), isNull(jobs.deletedAt)));
   if (!job) return false;
   let changed = false;
   const now = new Date();
+  if (postingText && !job.postingText.trim()) {
+    await db.update(jobs).set({ postingText }).where(eq(jobs.id, jobId));
+    changed = true;
+  }
   // An empty reference in the file is nothing to fill in; storing it would claim the row
   // and block a later, real one, besides leaving a row the panel reads as "nothing saved".
   if (hasJobReference(reference)) {
@@ -476,6 +499,22 @@ async function attachExtras(
       changed = true;
     }
   }
+  if (prepNotes.length) {
+    const existing = await db.select({
+      notes: jobPrepNotes.notes, questions: jobPrepNotes.questions, createdAt: jobPrepNotes.createdAt,
+    }).from(jobPrepNotes).where(eq(jobPrepNotes.jobId, jobId));
+    const seen = new Set(existing.map((note) => [note.notes, note.questions, note.createdAt.getTime()].join('\n')));
+    const fresh = prepNotes.flatMap((note) => {
+      const key = [note.notes, note.questions, note.createdAt.getTime()].join('\n');
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ jobId, notes: note.notes, questions: note.questions, createdAt: note.createdAt, updatedAt: now }];
+    });
+    if (fresh.length) {
+      await db.insert(jobPrepNotes).values(fresh);
+      changed = true;
+    }
+  }
   return changed;
 }
 
@@ -487,23 +526,23 @@ export async function importJobs(
   let added = 0;
   let filled = 0;
   await writeJobs(db, async (tx) => {
-    for (const { history, appliedAt, reference, activities, ...job } of backup) {
+    for (const { history, appliedAt, reference, activities, prepNotes, ...job } of backup) {
       const safeUrl = /^https?:\/\//i.test(job.url) ? job.url : '';
       const key = safeUrl ? urlKey(safeUrl) : '';
       const knownId = await resolveJobId(tx, job.id);
       if (knownId !== job.id) {
-        if (await attachExtras(tx, knownId, reference, activities)) filled++;
+        if (await attachExtras(tx, knownId, reference, activities, job.postingText, prepNotes)) filled++;
         continue;
       }
       const [existing] = await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, job.id));
       if (existing) {
-        if (await attachExtras(tx, job.id, reference, activities)) filled++;
+        if (await attachExtras(tx, job.id, reference, activities, job.postingText, prepNotes)) filled++;
         continue;
       }
       const twin = await findDuplicate(tx, key, job.company, job.title);
       if (twin) {
         await tx.insert(jobAliases).values({ id: job.id, jobId: twin.id });
-        if (await attachExtras(tx, twin.id, reference, activities)) filled++;
+        if (await attachExtras(tx, twin.id, reference, activities, job.postingText, prepNotes)) filled++;
         continue;
       }
       const inserted = await tx
@@ -525,6 +564,12 @@ export async function importJobs(
           jobId: job.id, kind: a.kind, day: a.day, time: a.time, notes: a.notes,
           completedAt: a.completedAt != null ? new Date(a.completedAt) : null,
           createdAt: now, updatedAt: now,
+        })));
+      }
+      if (prepNotes.length) {
+        await tx.insert(jobPrepNotes).values(prepNotes.map((note) => ({
+          jobId: job.id, notes: note.notes, questions: note.questions,
+          createdAt: note.createdAt, updatedAt: note.createdAt,
         })));
       }
     }

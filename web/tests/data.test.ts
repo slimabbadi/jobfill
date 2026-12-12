@@ -16,10 +16,13 @@ import { dayMoment, dayOf } from '@/lib/dates';
 import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
 import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
 import { readJobReference, saveJobReference } from '@/lib/references';
+import { addPrepNote, deletePrepNote, listPrepNotes, prepNoteInput, updatePrepNote } from '@/lib/prep';
 import { parseJobReference } from '@/lib/job-reference';
 import type { JobReference } from '@/lib/job-reference';
 import { exportJobs, exportJson } from '@/lib/export';
 import { mutateJob, pullChanges } from '@/lib/sync-jobs';
+import { readFollowUpTemplates, importFollowUpTemplates, saveFollowUpTemplates, storedFollowUpTemplates } from '@/lib/template-store';
+import { DEFAULT_FOLLOW_UP_TEMPLATES } from '@/lib/templates';
 import type { Application } from '@shared/types';
 
 const queries: string[] = [];
@@ -53,7 +56,7 @@ describe('jobs', () => {
     });
     expect(cards.find((job) => job.id === otherId)).toMatchObject({ text: [], hasReplies: false, disputed: false });
     expect(queries).toHaveLength(1);
-    expect(queries[0]).not.toMatch(/"(excerpt|revision|url_key)"/);
+    expect(queries[0]).not.toMatch(/"(excerpt|revision|url_key|posting_text)"/);
   });
 
   it('does not add the same posting twice', async () => {
@@ -291,6 +294,8 @@ describe('jobs', () => {
   it('exports live jobs with notes and history but no email, in a file the import takes back', async () => {
     const kept = (await addJob(db, { ...blank, company: 'Acme', title: 'Dev', url: 'https://acme.io/jobs/1', notes: 'Ask about visa' }, 'saved')).id;
     await setStatus(db, kept, 'applied', new Date('2030-01-02T09:00:00Z'));
+    await db.update(schema.jobs).set({ postingText: 'Pasted posting' }).where(eq(schema.jobs.id, kept));
+    await addPrepNote(db, kept, { notes: 'Reread the posting', questions: 'Ask about on-call' });
     await deleteJob(db, await add('Gone'));
     await db.insert(schema.emails).values({
       id: 'mail', jobId: kept, subject: 'Private subject', excerpt: 'private excerpt', state: 'accepted', kind: 'received',
@@ -299,21 +304,97 @@ describe('jobs', () => {
     queries.length = 0;
 
     const exported = await exportJobs(db);
-    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(4);
+    // Jobs, history, references, activities and prep notes: one narrow query each.
+    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(5);
     expect(queries.join('\n')).not.toMatch(/"(emails|gmail_messages)"/);
     expect(exported).toEqual([expect.objectContaining({
-      id: kept, company: 'Acme', notes: 'Ask about visa', status: 'applied', appliedAt: Date.parse('2030-01-02T09:00:00Z'),
+      id: kept, company: 'Acme', notes: 'Ask about visa', postingText: 'Pasted posting', status: 'applied', appliedAt: Date.parse('2030-01-02T09:00:00Z'),
       history: [expect.objectContaining({ status: 'saved' }), { status: 'applied', at: Date.parse('2030-01-02T09:00:00Z') }],
+      prepNotes: [expect.objectContaining({ notes: 'Reread the posting', questions: 'Ask about on-call', createdAt: expect.any(Number) })],
     })]);
     expect(JSON.stringify(exported)).not.toMatch(/Gone|Private subject|private excerpt|hr@acme/);
 
     const file = JSON.parse(exportJson(exported, new Date('2026-12-12T10:00:00Z')));
-    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 2, exportedAt: '2026-12-12T10:00:00.000Z' });
+    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 3, exportedAt: '2026-12-12T10:00:00.000Z' });
+    // Nothing was saved on Settings, so the starter text is not written as the owner's own.
+    expect(file).not.toHaveProperty('templates');
     await db.delete(schema.emails);
     await db.delete(schema.statusEvents);
     await db.delete(schema.jobs);
     expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await exportJobs(db)).toEqual(exported);
+  });
+
+  it('keeps every round of interview preparation instead of overwriting the last one', async () => {
+    const id = await add('Acme');
+
+    expect(await addPrepNote(db, id, { notes: 'First round: reread the posting', questions: 'Ask about on-call' })).toBe(true);
+    expect(await addPrepNote(db, id, { notes: 'Second round: salary', questions: '' })).toBe(true);
+    let notes = await listPrepNotes(db, id);
+    expect(notes.map((note) => note.notes).sort()).toEqual(['First round: reread the posting', 'Second round: salary']);
+
+    const first = notes.find((note) => note.notes.startsWith('First'))!;
+    expect(await updatePrepNote(db, id, first.id, { notes: 'First round, corrected', questions: 'Ask about on-call' })).toBe(true);
+    notes = await listPrepNotes(db, id);
+    expect(notes).toHaveLength(2);
+    expect(notes.find((note) => note.id === first.id)?.notes).toBe('First round, corrected');
+
+    expect(await deletePrepNote(db, id, first.id)).toBe(true);
+    expect((await listPrepNotes(db, id)).map((note) => note.notes)).toEqual(['Second round: salary']);
+  });
+
+  it('lists one job’s prep notes newest first with one narrow query', async () => {
+    const id = await add('Acme');
+    const other = await add('Other');
+    const at = (day: string) => new Date(`${day}T09:00:00Z`);
+    await db.insert(schema.jobPrepNotes).values([
+      { jobId: id, notes: 'Oldest', questions: '', createdAt: at('2026-12-01'), updatedAt: at('2026-12-01') },
+      { jobId: id, notes: 'Newest', questions: 'One question', createdAt: at('2026-12-03'), updatedAt: at('2026-12-03') },
+      { jobId: other, notes: 'Another job', questions: '', createdAt: at('2026-12-02'), updatedAt: at('2026-12-02') },
+    ]);
+    queries.length = 0;
+
+    const notes = await listPrepNotes(db, id);
+    expect(notes.map((note) => note.notes)).toEqual(['Newest', 'Oldest']);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/^select "job_prep_notes"\."id", "job_prep_notes"\."notes", "job_prep_notes"\."questions", "job_prep_notes"\."created_at", "job_prep_notes"\."updated_at" from "job_prep_notes"/);
+    // One join, only for whether the job is still on the board.
+    expect(queries[0]).toMatch(/inner join "jobs" on "jobs"\."id" = "job_prep_notes"\."job_id"/);
+    expect(queries[0]).not.toMatch(/"jobs"\."(company|title|notes|status)"/);
+  });
+
+  it('refuses an empty prep note and keeps typed text as it is', () => {
+    expect(prepNoteInput.safeParse({ notes: '  \n', questions: '' }).success).toBe(false);
+    expect(prepNoteInput.parse({ notes: 'Ask about on-call\r\nand the team', questions: '' })).toEqual({
+      notes: 'Ask about on-call\nand the team',
+      questions: '',
+    });
+    expect(prepNoteInput.safeParse({ notes: '', questions: 'Where is the team?' }).success).toBe(true);
+  });
+
+  it('hides a deleted job’s preparation and refuses to change it through the old page', async () => {
+    const id = await add('Acme');
+    await addPrepNote(db, id, { notes: 'Remember this', questions: 'Ask about on-call' });
+    const [note] = await listPrepNotes(db, id);
+
+    await deleteJob(db, id);
+
+    // Deleting is the app's own soft delete; the rows stay for the day the job comes back but the
+    // job page reads as having nothing, like its schedule.
+    expect(await listPrepNotes(db, id)).toEqual([]);
+    expect(await addPrepNote(db, id, { notes: 'Too late', questions: '' })).toBe(false);
+    expect(await updatePrepNote(db, id, note.id, { notes: 'Too late', questions: '' })).toBe(false);
+    expect(await deletePrepNote(db, id, note.id)).toBe(false);
+    expect(await db.select().from(schema.jobPrepNotes)).toHaveLength(1);
+
+    // A sync that revives the job brings its preparation back with it, like the schedule.
+    const now = Date.now();
+    await mutateJob(db, { kind: 'upsert', job: {
+      id, company: 'Acme', title: 'Developer', location: '', url: '', urlKey: '', source: '',
+      status: 'applied', notes: '', createdAt: now - 1_000, updatedAt: now + 60_000,
+      history: [{ status: 'applied', at: now - 1_000 }],
+    } });
+    expect((await listPrepNotes(db, id)).map((entry) => entry.notes)).toEqual(['Remember this']);
   });
 });
 
@@ -501,6 +582,38 @@ describe('job sync', () => {
     const { job, events } = (await getJob(db, id))!;
     expect(job.appliedAt).toEqual(appliedDay);
     expect(events).toEqual([expect.objectContaining({ status: 'applied', at: appliedDay })]);
+  });
+
+  it('carries the posting text the owner pasted, and a device that has none cannot clear it', async () => {
+    const text = 'Senior Engineer\n\nWe build things. Ask about on-call.';
+    await upsert({ ...posting, id: 'with-posting', postingText: text });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe(text);
+    expect(await pullChanges(db, 0)).toMatchObject({
+      changes: [expect.objectContaining({ kind: 'upsert', job: expect.objectContaining({ id: 'with-posting', postingText: text }) })],
+    });
+
+    // An older device sends no posting text: the saved one stays.
+    await upsert({ ...posting, id: 'with-posting', notes: 'Later note', updatedAt: Date.now() + 60_000 });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe(text);
+
+    // A repaste is normalized: Windows line endings become plain ones and NUL is dropped.
+    await upsert({ ...posting, id: 'with-posting', postingText: 'one\r\ntwo\u0000', updatedAt: Date.now() + 120_000 });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe('one\ntwo');
+
+    // An explicit empty value is the owner clearing it, which does clear.
+    await upsert({ ...posting, id: 'with-posting', postingText: '', updatedAt: Date.now() + 180_000 });
+    expect((await getJob(db, 'with-posting'))!.job.postingText).toBe('');
+  });
+
+  it('keeps the saved posting text when an older device sends a new id for a known job', async () => {
+    await upsert({ ...posting, id: 'known', postingText: 'Saved posting', updatedAt: 100 });
+
+    // The device never had the field, and its own id is new: the posting URL makes it this job.
+    const change = await upsert({ ...posting, id: 'device-b', updatedAt: 200 });
+
+    expect(change).toMatchObject({ kind: 'upsert', job: { id: 'known', postingText: 'Saved posting' } });
+    expect((await getJob(db, 'known'))!.job.postingText).toBe('Saved posting');
+    expect(await listJobs(db)).toHaveLength(1);
   });
 });
 
@@ -1515,22 +1628,24 @@ describe('saved posting text and contacts', () => {
     expect((await pullChanges(db, cursor)).changes).toEqual([]);
   });
 
-  it('exports posting details and the schedule with each job, and the import takes them back', async () => {
+  it('exports posting details, the schedule and the preparation with each job, and the import takes them back', async () => {
     const kept = (await addJob(db, { ...blank, company: 'Acme', title: 'Dev', url: 'https://acme.io/jobs/1' }, 'applied')).id;
     await saveJobReference(db, kept, reference());
     await addActivity(db, kept, { kind: 'follow-up', day: '2026-12-14', time: null, notes: 'Ask for feedback' });
     await addActivity(db, kept, { kind: 'interview', day: '2026-12-15', time: '10:00', notes: '' });
     const [first] = await listJobActivities(db, kept);
     await completeActivity(db, first.id);
-    // A deleted job takes neither its details nor its schedule into the file.
+    await addPrepNote(db, kept, { notes: 'Reread the posting', questions: 'Ask about on-call' });
+    // A deleted job takes neither its details, its schedule nor its preparation into the file.
     const gone = await add('Gone Co');
     await saveJobReference(db, gone, reference({ description: 'Private posting' }));
     await addActivity(db, gone, { kind: 'deadline', day: '2026-12-13', time: null, notes: '' });
+    await addPrepNote(db, gone, { notes: 'Private preparation', questions: '' });
     await deleteJob(db, gone);
     queries.length = 0;
 
     const exported = await exportJobs(db);
-    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(4);
+    expect(queries.filter((query) => /^select/i.test(query))).toHaveLength(5);
     expect(exported).toHaveLength(1);
     expect(exported[0]).toMatchObject({
       id: kept,
@@ -1539,11 +1654,13 @@ describe('saved posting text and contacts', () => {
         expect.objectContaining({ kind: 'follow-up', day: '2026-12-14', completedAt: expect.any(Number) }),
         { kind: 'interview', day: '2026-12-15', time: '10:00', notes: '', completedAt: null },
       ],
+      prepNotes: [expect.objectContaining({ notes: 'Reread the posting', questions: 'Ask about on-call', createdAt: expect.any(Number) })],
     });
-    expect(JSON.stringify(exported)).not.toMatch(/Private posting|Gone Co|deadline/);
+    expect(JSON.stringify(exported)).not.toMatch(/Private posting|Private preparation|Gone Co|deadline/);
 
     const json = JSON.parse(exportJson(exported, now));
-    expect(json).toMatchObject({ format: 'jobfill-jobs', version: 2 });
+    expect(json).toMatchObject({ format: 'jobfill-jobs', version: 3 });
+    expect(json).not.toHaveProperty('templates');
     await db.delete(schema.statusEvents);
     await db.delete(schema.jobs);
     expect(await importJobs(db, file(json.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
@@ -1552,8 +1669,63 @@ describe('saved posting text and contacts', () => {
       ['interview', '2026-12-15', false],
       ['follow-up', '2026-12-14', true],
     ]);
+    expect((await listPrepNotes(db, kept)).map((note) => [note.notes, note.questions])).toEqual([
+      ['Reread the posting', 'Ask about on-call'],
+    ]);
     // Re-exporting what the import stored reproduces the same file.
     expect(await exportJobs(db)).toEqual(exported);
+  });
+
+  it('fills a job’s posting text and preparation from a file only where nothing is saved', async () => {
+    const id = await add('Acme');
+    const fromFile = (over: Record<string, unknown> = {}) => ({
+      id, company: 'Acme', title: 'Developer', status: 'applied', createdAt: 1, updatedAt: 2,
+      postingText: 'Pasted \u0000posting\r\nline', prepNotes: [{ notes: 'First round', questions: 'Ask why', createdAt: Date.parse('2026-12-10T09:00:00Z') }],
+      ...over,
+    });
+
+    expect(await importJobs(db, backupJobs.parse([fromFile()]))).toEqual({ added: 0, skipped: 1, filled: 1 });
+    // The same cleaning as a sync push, so a hand-edited file cannot put a NUL into Postgres.
+    expect((await getJob(db, id))!.job.postingText).toBe('Pasted posting\nline');
+    expect((await listPrepNotes(db, id)).map((note) => note.notes)).toEqual(['First round']);
+
+    // Importing the same file again changes nothing, and a saved posting text is not overwritten.
+    expect(await importJobs(db, backupJobs.parse([fromFile()]))).toEqual({ added: 0, skipped: 1, filled: 0 });
+    await db.update(schema.jobs).set({ postingText: 'Typed here' }).where(eq(schema.jobs.id, id));
+    expect(await importJobs(db, backupJobs.parse([fromFile({ postingText: 'From the file' })]))).toEqual({ added: 0, skipped: 1, filled: 0 });
+    expect((await getJob(db, id))!.job.postingText).toBe('Typed here');
+    expect(await listPrepNotes(db, id)).toHaveLength(1);
+  });
+
+  it('reads the follow-up templates with one narrow query and keeps them when a file has a damaged pair', async () => {
+    queries.length = 0;
+    expect(await readFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/^select "follow_up_templates" from "app_settings"/);
+    // An export carries only what was saved, never the starter texts.
+    expect(await storedFollowUpTemplates(db)).toBeNull();
+    expect(JSON.parse(exportJson([], new Date('2026-12-12T10:00:00Z')))).not.toHaveProperty('templates');
+
+    await saveFollowUpTemplates(db, DEFAULT_FOLLOW_UP_TEMPLATES);
+    expect(await storedFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+    expect(JSON.parse(exportJson([], new Date('2026-12-12T10:00:00Z'), (await storedFollowUpTemplates(db)) ?? undefined)).templates)
+      .toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+
+    const good = { de: { subject: 'Hallo', body: 'Text' }, en: { subject: 'Hello', body: 'Text' } };
+    expect(await importFollowUpTemplates(db, good)).toBe('kept');
+    expect(await readFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+    expect(await importFollowUpTemplates(db, { de: { subject: 5 } })).toBe('invalid');
+    expect(await readFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+  });
+
+  it('reads the job page’s job with its posting text in the same three queries', async () => {
+    const id = await add('Acme');
+    queries.length = 0;
+
+    expect((await getJob(db, id))!.job.postingText).toBe('');
+    expect(queries).toHaveLength(3);
+    expect(queries[0]).toMatch(/^select .*"posting_text"/);
+    expect(queries[0]).toMatch(/from "jobs"/);
   });
 
   it('keeps a version 1 file importable, with no details or schedule in it', async () => {

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { Icon } from '@shared-ui/icons';
 import { GmailPrompt } from '@/components/gmail-prompt';
+import { InterviewPrep } from '@/components/interview-prep';
 import { JobReferencePanel } from '@/components/job-reference';
 import { JobTimeline } from '@/components/job-timeline';
 import { JobForm } from '@/components/job-form';
@@ -12,12 +13,14 @@ import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
 import { ACTIVITY_LABEL } from '@/lib/activity-kind';
 import { listJobActivities } from '@/lib/activities';
-import { dayOf, dayLabel, daysSince, shortDate, timeZone } from '@/lib/dates';
+import { dayOf, dayLabel, daysSince, clockTime, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
 import { getJob, importedAppliedEvent } from '@/lib/jobs';
+import { listPrepNotes } from '@/lib/prep';
 import { readJobReference } from '@/lib/references';
+import { readFollowUpTemplates } from '@/lib/template-store';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 import { saveJobReferenceAction } from '@/lib/actions';
 
@@ -36,10 +39,12 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   const id = (await params).id;
   const found = await loadJob(id);
   if (!found) notFound();
-  const [mailbox, activities, reference] = await Promise.all([
+  const [mailbox, activities, reference, prepNotes, templates] = await Promise.all([
     connectedMailbox(db),
     listJobActivities(db, id),
     readJobReference(db, id),
+    listPrepNotes(db, id),
+    readFollowUpTemplates(db),
   ]);
   const { job, events, emails } = found;
   const now = new Date();
@@ -61,6 +66,24 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   const correction = staleApplied && job.appliedAt
     ? { event: shortDate(staleApplied.at), sent: shortDate(job.appliedAt) }
     : undefined;
+
+  const schedule = activities.map((a) => ({
+    id: a.id, kind: a.kind, day: a.day, time: a.time, notes: a.notes, done: !!a.completedAt,
+    label: a.time ? `${ACTIVITY_LABEL[a.kind]} at ${a.time}` : ACTIVITY_LABEL[a.kind],
+    when: dayLabel(a.day, now),
+    over: !a.completedAt && a.day < today,
+  }));
+  const interviews = activities.filter((a) => a.kind === 'interview').map((a) => ({
+    id: a.id, day: a.day, time: a.time, notes: a.notes, done: !!a.completedAt,
+    label: a.time ? `${ACTIVITY_LABEL[a.kind]} at ${a.time}` : ACTIVITY_LABEL[a.kind],
+    when: dayLabel(a.day, now),
+    // The row's own moments, so the downloaded file's revision follows the schedule across reloads.
+    createdAt: a.createdAt.getTime(), updatedAt: a.updatedAt.getTime(),
+  }));
+  const notes = prepNotes.map((note) => ({
+    id: note.id, notes: note.notes, questions: note.questions,
+    when: `${shortDate(note.createdAt)}, ${clockTime(note.createdAt)}`,
+  }));
   const footer = !mailbox
     ? <GmailPrompt>Connect Gmail to see this job’s replies here.</GmailPrompt>
     : search && (
@@ -101,18 +124,26 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
           jobId={job.id}
           closed={isClosed(job.status)}
           today={today}
-          items={activities.map((a) => ({
-            id: a.id, kind: a.kind, day: a.day, time: a.time, notes: a.notes, done: !!a.completedAt,
-            label: a.time ? `${ACTIVITY_LABEL[a.kind]} at ${a.time}` : ACTIVITY_LABEL[a.kind],
-            when: dayLabel(a.day, now),
-            over: !a.completedAt && a.day < today,
-          }))}
+          items={schedule}
         />
         <JobReferencePanel
           key={job.id}
           jobId={job.id}
           initialValue={reference}
+          syncedPostingText={job.postingText}
           save={saveJobReferenceAction}
+        />
+        <InterviewPrep
+          jobId={job.id}
+          company={job.company}
+          role={job.title}
+          link={job.url}
+          location={job.location}
+          posting={reference?.description ?? ''}
+          interviews={interviews}
+          notes={notes}
+          templates={templates}
+          timeZone={timeZone}
         />
         <div className="job">
           <JobTimeline jobId={job.id} timeline={timeline} added={shortDate(job.createdAt)} timeZone={timeZone} correction={correction} footer={footer} />

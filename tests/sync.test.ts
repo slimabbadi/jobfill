@@ -54,6 +54,30 @@ it('keeps working locally with sync off', async () => {
   expect(fetchServer).not.toHaveBeenCalled();
 });
 
+it('sends and keeps the posting text the owner pasted', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const pushed: SyncMutation[] = [];
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method === 'POST') {
+      const sent: SyncMutation = JSON.parse(String(init.body));
+      pushed.push(sent);
+      if (sent.kind === 'upsert') return Response.json({ kind: 'upsert', job: { ...sent.job, id: 'server-job' } });
+      return Response.json(sent);
+    }
+    return Response.json({ changes: [], cursor: 1, more: false, epoch: originalEpoch });
+  });
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  await engine.editLocalApplication({ kind: 'update', id: saved.id, patch: { postingText: 'Senior Engineer\n\nPaste.' } });
+  await engine.kickSync();
+
+  expect(pushed.at(-1)).toMatchObject({ kind: 'upsert', job: { postingText: 'Senior Engineer\n\nPaste.' } });
+  expect(storage.get('applications')).toEqual([
+    expect.objectContaining({ id: 'server-job', postingText: 'Senior Engineer\n\nPaste.' }),
+  ]);
+});
+
 it('records a successful idle poll without reading the local application list', async () => {
   const engine = await import('../src/lib/sync-client');
   fetchServer.mockImplementation(async (url: URL) => Response.json({

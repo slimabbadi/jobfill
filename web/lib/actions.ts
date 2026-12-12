@@ -18,6 +18,9 @@ import { availableJudges, chooseJudge, currentJudge } from './judge';
 import { CHANNEL, notify } from './live';
 import { parseJobReference, type JobReferenceSaveResult } from './job-reference';
 import { saveJobReference } from './references';
+import { addPrepNote, deletePrepNote, readPrepNote, updatePrepNote } from './prep';
+import { importFollowUpTemplates, storeFollowUpTemplates } from './template-store';
+import type { TemplatesSaveResult } from './templates';
 import * as store from './jobs';
 
 // Actions are public endpoints: check who is calling, and what they sent, in each one.
@@ -152,6 +155,45 @@ export async function saveJobReferenceAction(jobId: string, value: unknown): Pro
   return { ok: true, value: parsed.value };
 }
 
+/** Adds one round of interview preparation. Earlier rounds stay as they were. */
+export async function addPrepNoteAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readPrepNote(form);
+  if ('message' in input) return { message: input.message };
+  const added = await addPrepNote(db, id.parse(jobId), input.data);
+  if (!added) return { message: 'This job is no longer on your list, so nothing was saved.' };
+  refresh();
+  return { message: 'Saved.' };
+}
+
+/** Rewrites one prep entry the owner already saved. */
+export async function savePrepNoteAction(jobId: string, noteId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
+  await requireOwner();
+  const input = readPrepNote(form);
+  if ('message' in input) return { message: input.message };
+  const saved = await updatePrepNote(db, id.parse(jobId), z.uuid().parse(noteId), input.data);
+  if (!saved) return { message: 'That prep note is no longer on this job.' };
+  refresh();
+  return { message: 'Updated.' };
+}
+
+export async function deletePrepNoteAction(jobId: string, noteId: string): Promise<void> {
+  await requireOwner();
+  await deletePrepNote(db, id.parse(jobId), z.uuid().parse(noteId));
+  refresh();
+}
+
+/** Saves both language variants of the follow-up templates from Settings. */
+export async function saveTemplatesAction(_: TemplatesSaveResult | null, form: FormData): Promise<TemplatesSaveResult> {
+  await requireOwner();
+  const result = await storeFollowUpTemplates(db, {
+    de: { subject: String(form.get('de.subject') ?? ''), body: String(form.get('de.body') ?? '') },
+    en: { subject: String(form.get('en.subject') ?? ''), body: String(form.get('en.body') ?? '') },
+  });
+  if (result.ok) refresh();
+  return result;
+}
+
 export async function acceptEmailAction(emailId: string, jobId: string, next: Status | null): Promise<void> {
   await requireOwner();
   await acceptEmail(db, id.parse(emailId), id.parse(jobId), status.nullable().parse(next));
@@ -164,16 +206,20 @@ export async function ignoreEmailAction(emailId: string): Promise<void> {
   refresh();
 }
 
-export async function importAction(jobs: unknown): Promise<string> {
+export async function importAction(jobs: unknown, templates?: unknown): Promise<string> {
   await requireOwner();
   const parsed = store.backupJobs.safeParse(jobs);
   if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
   const { added, skipped, filled } = await store.importJobs(db, parsed.data);
+  // Imported before the pages are refreshed, so Settings shows what the file brought.
+  const templatesResult = templates === undefined ? undefined : await importFollowUpTemplates(db, templates);
   await rematchCached(db, undefined, await currentJudge(db));
   refresh();
   let message = `Added ${added} ${added === 1 ? 'job' : 'jobs'}.`;
   if (skipped) message += ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.`;
-  if (filled) message += ` Posting details and schedule were added where they were missing, for ${filled} of ${skipped === 1 ? 'it' : 'them'}.`;
+  if (filled) message += ` Posting details, schedule and preparation were added where they were missing, for ${filled} of ${skipped === 1 ? 'it' : 'them'}.`;
+  if (templatesResult === 'imported') message += ' Follow-up templates were imported.';
+  if (templatesResult === 'invalid') message += ' The follow-up templates in the file are damaged, so the ones here were kept.';
   return message;
 }
 

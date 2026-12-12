@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobReferencePanel } from '@/components/job-reference';
+import { buttons, click, mount, maybeByText } from './fixtures/dom';
 import {
   EMPTY_JOB_REFERENCE,
   JOB_REFERENCE_LIMITS,
@@ -205,6 +207,78 @@ describe('panel read view', () => {
     const html = render({ description: '', contacts: [{ name: 'Anna', role: '', email: '' }] });
     expect(html).toContain('No description saved.');
     expect(html).toContain('Anna');
+  });
+});
+
+describe('the posting-paste shortcut', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const synced = 'Senior Engineer\n\nWe build things. Ask about on-call.';
+  const panel = (initialValue: JobReference | null, syncedPostingText: string) => {
+    const save = vi.fn(async () => ({ ok: true as const, value: EMPTY_JOB_REFERENCE }));
+    return mount(createElement(JobReferencePanel, { jobId: 'job-1', initialValue, syncedPostingText, save }))
+      .then((mounted) => ({ ...mounted, save }));
+  };
+  const openEditor = async (container: HTMLElement) => {
+    await click(buttons(container).find((button) => ['Add details', 'Edit'].includes(button.textContent ?? ''))!);
+  };
+  const description = (container: HTMLElement) => container.querySelector('textarea')!;
+
+  it('previews the posting text the extension saved, without changing the field', async () => {
+    const { container, save } = await panel(null, synced);
+    await openEditor(container);
+    await click(buttons(container).find((button) => button.textContent === 'Use posting text from Jobfill')!);
+
+    expect(container.textContent).toContain('We build things. Ask about on-call.');
+    expect(container.textContent).toContain(`${synced.trim().length} characters`);
+    expect(maybeByText(container, 'Replace')).toBeTruthy();
+    expect(maybeByText(container, 'Merge')).toBeTruthy();
+    // Looking is not saving.
+    expect(description(container).value).toBe('');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('replaces the description only when Replace is chosen', async () => {
+    const { container } = await panel({ description: 'My own notes', contacts: [] }, synced);
+    await openEditor(container);
+    await click(buttons(container).find((button) => button.textContent === 'Use posting text from Jobfill')!);
+    expect(description(container).value).toBe('My own notes');
+
+    await click(buttons(container).find((button) => button.textContent === 'Replace')!);
+    expect(description(container).value).toBe(synced.trim());
+  });
+
+  it('merges the posting text below what the owner already wrote', async () => {
+    const { container } = await panel({ description: 'My own notes', contacts: [] }, synced);
+    await openEditor(container);
+    await click(buttons(container).find((button) => button.textContent === 'Use posting text from Jobfill')!);
+    await click(buttons(container).find((button) => button.textContent === 'Merge')!);
+
+    expect(description(container).value).toBe(`My own notes\n\n${synced.trim()}`);
+  });
+
+  it('leaves the description alone when the preview is cancelled', async () => {
+    const { container } = await panel(null, synced);
+    await openEditor(container);
+    await click(buttons(container).find((button) => button.textContent === 'Use posting text from Jobfill')!);
+    await click(buttons(container).find((button) => button.textContent === 'Cancel')!);
+
+    expect(description(container).value).toBe('');
+    expect(maybeByText(container, 'Replace')).toBeUndefined();
+  });
+
+  it('says where to paste the text when the extension has none', async () => {
+    const { container } = await panel(null, '');
+    await openEditor(container);
+    await click(buttons(container).find((button) => button.textContent === 'Use posting text from Jobfill')!);
+
+    expect(container.textContent).toContain('No posting text is saved with this job in Jobfill.');
+    expect(container.textContent).toContain('open Applications');
+    expect(container.textContent).toContain('paste the posting into Posting text and save');
+    expect(maybeByText(container, 'Replace')).toBeUndefined();
+    expect(maybeByText(container, 'Merge')).toBeUndefined();
   });
 });
 

@@ -8,6 +8,7 @@ import { appSettings, jobAliases, jobs, statusEvents } from './db/schema';
 import type { Job } from './db/schema';
 import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, supersededEvents, writeJobs } from './jobs';
 import type { BlockedEvents } from './jobs';
+import { sanitizePostingText } from './posting-text';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
@@ -79,6 +80,20 @@ async function mergeHistory(
 
 async function upsert(db: Db, id: string, previous: Job | undefined, incoming: Application) {
   const url = jobInput.shape.url.safeParse(incoming.url);
+  // Resolve a duplicate before reading `previous`: the posting text and its history belong to the
+  // job this change lands on, not to the id the device happened to send.
+  if (!previous) {
+    previous = await findDuplicate(
+      db,
+      url.success && url.data ? urlKey(url.data) : '',
+      incoming.company,
+      incoming.title,
+    );
+    if (previous) {
+      await db.insert(jobAliases).values({ id, jobId: previous.id });
+      id = previous.id;
+    }
+  }
   const fields = {
     company: incoming.company,
     title: incoming.title,
@@ -88,17 +103,15 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
     source: incoming.source,
     status: incoming.status,
     notes: incoming.notes,
+    // The owner's pasted posting text travels with the job. An older device that does not send one
+    // leaves what the server has rather than clearing it; an empty value is the owner clearing it.
+    postingText: incoming.postingText === undefined
+      ? (previous?.postingText ?? '')
+      : sanitizePostingText(incoming.postingText),
     appliedAt: incoming.appliedAt === undefined ? null : new Date(incoming.appliedAt),
     updatedAt: new Date(incoming.updatedAt),
     deletedAt: null,
   };
-  if (!previous) {
-    previous = await findDuplicate(db, fields.urlKey, fields.company, fields.title);
-    if (previous) {
-      await db.insert(jobAliases).values({ id, jobId: previous.id });
-      id = previous.id;
-    }
-  }
 
   // A tombstone always belongs to a job that exists, so a new job needs no lookup.
   const blocked: BlockedEvents = previous

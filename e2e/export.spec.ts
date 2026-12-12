@@ -42,11 +42,11 @@ test('Settings downloads the owner’s jobs as JSON and CSV, without deleted job
     expect(json.name).toBe(`jobfill-jobs-${today}.json`);
     const data = JSON.parse(json.text);
     expect(Object.keys(data).sort()).toEqual(['applications', 'exportedAt', 'format', 'version']);
-    expect(data).toMatchObject({ format: 'jobfill-jobs', version: 2 });
+    expect(data).toMatchObject({ format: 'jobfill-jobs', version: 3 });
     expect(new Date(data.exportedAt).toISOString()).toBe(data.exportedAt);
     const jobs = data.applications as { id: string; company: string }[];
     // Other tests share this database, so look only at the jobs this one made.
-    expect(jobs.find((job) => job.id === kept.id)).toEqual(kept);
+    expect(jobs.find((job) => job.id === kept.id)).toEqual({ ...kept, postingText: '' });
     expect(jobs.map((job) => job.id)).not.toContain(removed.id);
     expect(json.text).not.toContain('Removedco');
 
@@ -63,7 +63,7 @@ test('Settings downloads the owner’s jobs as JSON and CSV, without deleted job
   }
 });
 
-test('a version 2 export imports back through Settings, posting text, contacts and schedule included', async ({ page }) => {
+test('an export imports back through Settings, posting text, contacts and schedule included', async ({ page }) => {
   const job = {
     id: 'export-roundtrip', company: 'Roundtrip Co', title: 'Engineer', location: '', url: 'https://jobs.example.com/roundtrip',
     urlKey: 'jobs.example.com/roundtrip', source: 'e2e', status: 'applied', notes: '',
@@ -131,7 +131,7 @@ test('a version 2 export imports back through Settings, posting text, contacts a
     await expect.poll(() => chooser.evaluate((input) => Object.keys(input).some((key) => key.startsWith('__reactProps')))).toBe(true);
     await chooser.setInputFiles(json.path);
     await expect(page.getByRole('status').filter({ hasText: /already here/ })).toContainText(
-      'Posting details and schedule were added where they were missing, for 1 of',
+      'Posting details, schedule and preparation were added where they were missing, for 1 of',
     );
 
     await page.goto(`${server()}/jobs/${job.id}`);
