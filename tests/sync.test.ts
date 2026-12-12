@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { syncApplication, syncChange, syncMutation, syncPull } from '../src/lib/sync-protocol';
 import type { SyncMutation } from '../src/lib/sync-protocol';
 import type { Application } from '../src/lib/types';
+import {
+  SYNC_CHANGE_KEYS, SYNC_HISTORY_KEYS, SYNC_JOB_KEYS, SYNC_MUTATION_KEYS, SYNC_PULL_KEYS,
+} from './sync-contract';
 
 const { storage, read, alarm, fetchServer } = vi.hoisted(() => {
   const storage = new Map<string, unknown>();
@@ -325,4 +329,88 @@ it('reports a server behind a proxy that is down as unreachable and pushes the q
   const back = await engine.getSyncStatus();
   expect(back).toMatchObject({ pending: 0, error: undefined });
   expect(engine.isUnreachable(back)).toBe(false);
+});
+
+const keysOf = (value: object) => Object.keys(value).sort();
+const variants = (union: { def: { options: readonly { shape: object }[] } }) =>
+  Object.fromEntries(union.def.options.map((option) => {
+    const { kind, ...rest } = option.shape as { kind: { def: { values: string[] } } };
+    return [kind.def.values[0], keysOf({ kind, ...rest })];
+  }));
+
+it('pins the keys the sync protocol sends and accepts, so a new field needs PRODUCT.md and tests/sync-contract.ts', () => {
+  expect(keysOf(syncApplication.shape)).toEqual(SYNC_JOB_KEYS);
+  expect(keysOf(syncApplication.shape.history.def.element.shape)).toEqual(SYNC_HISTORY_KEYS);
+  expect(variants(syncMutation)).toEqual(SYNC_MUTATION_KEYS);
+  expect(variants(syncChange)).toEqual(SYNC_CHANGE_KEYS);
+  expect(keysOf(syncPull.shape)).toEqual(SYNC_PULL_KEYS);
+});
+
+it('sends only the pinned keys over the wire, for a saved job, a status change and a delete', async () => {
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({
+    kind: 'record', job: { ...job, url: 'https://example.com/job', urlKey: 'example.com/job' }, status: 'saved',
+  });
+  if (!saved) throw new Error('Expected the job to be saved');
+  await engine.editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'applied', notes: 'Spoke to Sam' } });
+  await engine.editLocalApplication({ kind: 'delete', id: saved.id });
+
+  now += 60_000;
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST' ? Response.json(JSON.parse(String(init.body))) : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.kickSync();
+
+  const bodies: Record<string, any>[] = fetchServer.mock.calls
+    .filter(([, init]) => init.method === 'POST')
+    .map(([, init]) => JSON.parse(String(init.body)));
+  expect(bodies.map((body) => body.kind)).toEqual(['upsert', 'upsert', 'delete']);
+  for (const body of bodies) {
+    expect(keysOf(body)).toEqual(SYNC_MUTATION_KEYS[body.kind as keyof typeof SYNC_MUTATION_KEYS]);
+    if (!body.job) continue;
+    // JSON drops an undefined appliedAt, so a job that was never applied has no such key.
+    expect(keysOf(body.job)).toEqual(SYNC_JOB_KEYS.filter((key) => key !== 'appliedAt' || 'appliedAt' in body.job));
+    for (const event of body.job.history) expect(keysOf(event)).toEqual(SYNC_HISTORY_KEYS);
+  }
+});
+
+it('keeps scheduling and attempting automatic sync after many consecutive failures, with the backoff capped', async () => {
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  const delays: number[] = [];
+
+  for (let failure = 1; failure <= 60; failure++) {
+    const calls = fetchServer.mock.calls.length;
+    alarm.mockClear();
+    await engine.kickSync();
+    expect(fetchServer.mock.calls.length, `attempt ${failure} reached the server`).toBeGreaterThan(calls);
+    const [name, { when }] = alarm.mock.lastCall as [string, { when: number }];
+    expect(name).toBe('job-sync-retry');
+    delays.push(when - now);
+    // The retry alarm fires: the periodic path calls kickSync again at the time it asked for.
+    now = when;
+  }
+
+  expect(delays[0]).toBe(30_000);
+  expect(delays[1]).toBe(60_000);
+  expect(Math.max(...delays)).toBe(30 * 60_000);
+  expect(delays.slice(-20).every((delay) => delay === 30 * 60_000)).toBe(true);
+
+  // The periodic alarm firing early, before the backoff has passed, schedules the retry instead of hammering.
+  await engine.kickSync();
+  const retryAt = now + 30 * 60_000;
+  const calls = fetchServer.mock.calls.length;
+  now += 60_000;
+  await engine.kickSync();
+  expect(fetchServer.mock.calls.length).toBe(calls);
+  expect(alarm).toHaveBeenLastCalledWith('job-sync-retry', { when: retryAt });
+
+  // And once the server is back, the next run syncs and clears the failure state.
+  now = retryAt;
+  fetchServer.mockResolvedValue(Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.kickSync();
+  expect(await engine.getSyncStatus()).toMatchObject({ lastSync: now, error: undefined });
+  expect(storage.get('syncState')).toMatchObject({ failures: undefined, retryAt: undefined });
 });

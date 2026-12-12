@@ -1,0 +1,112 @@
+// Pull-request guards that need no judgement call, run by .github/workflows/pr-guards.yml.
+//   git diff --name-only BASE...HEAD | node scripts/pr-guards.mjs sync-boundary
+//   PR_BODY=... GITHUB_REPOSITORY=owner/repo GITHUB_TOKEN=... node scripts/pr-guards.mjs closing-issues
+import { fileURLToPath } from 'node:url';
+
+/** Files that decide what syncs between the extension and the server. Keep in step with tests/sync-contract.ts. */
+export const SYNC_FILES = [
+  'src/lib/sync-protocol.ts',
+  'tests/sync-contract.ts',
+  'web/app/api/sync/route.ts',
+  'web/lib/sync-jobs.ts',
+];
+
+export const SYNC_MESSAGE =
+  'This changes what syncs between the extension and server; update PRODUCT.md\'s sync section in the same PR.';
+
+/** The message to fail with when a sync file changed and PRODUCT.md did not, else undefined. */
+export function syncBoundaryProblem(changedFiles) {
+  const changed = new Set(changedFiles.map((file) => file.trim()).filter(Boolean));
+  const touched = SYNC_FILES.filter((file) => changed.has(file));
+  if (!touched.length || changed.has('PRODUCT.md')) return undefined;
+  return `${SYNC_MESSAGE}\nChanged without PRODUCT.md: ${touched.join(', ')}`;
+}
+
+const withoutComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
+
+/** Issue numbers a PR body closes. Comments are ignored, so the template's own instructions never count. */
+export function closedIssues(body) {
+  const numbers = new Set();
+  for (const match of withoutComments(body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi)) {
+    numbers.add(Number(match[1]));
+  }
+  return [...numbers];
+}
+
+/** Unticked `- [ ]` lines in an issue body: its acceptance criteria. */
+export function openCriteria(issueBody) {
+  return [...withoutComments(issueBody ?? '').matchAll(/^[ \t]*[-*][ \t]+\[ \][ \t]+(.+?)[ \t]*$/gm)].map((match) => match[1]);
+}
+
+const squash = (text) => text.toLowerCase().replace(/[`*_~|>\\]/g, '').replace(/\s+/g, ' ').trim();
+
+/** Criteria the PR body does not mark done: a line naming the criterion that carries ✅ or [x], and neither ❌ nor "not done". */
+export function unmetCriteria(issueBody, prBody) {
+  const lines = withoutComments(prBody ?? '').split('\n').map(squash);
+  return openCriteria(issueBody).filter((criterion) => {
+    const wanted = squash(criterion);
+    return !lines.some((line) =>
+      line.includes(wanted) && /✅|\[x\]/.test(line) && !/❌|not done/.test(line));
+  });
+}
+
+async function issueBody(api, repository, token, number) {
+  const response = await fetch(`${api}/repos/${repository}/issues/${number}`, {
+    headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  if (response.status === 404) return undefined;
+  if (!response.ok) throw new Error(`Could not read issue #${number}: HTTP ${response.status}`);
+  const issue = await response.json();
+  // A number can name a pull request; its body holds no acceptance criteria.
+  return issue.pull_request ? undefined : issue.body ?? '';
+}
+
+/** Problems for every closed issue that still has a criterion the PR does not mark done. */
+export async function closingProblems(prBody, read) {
+  const problems = [];
+  for (const number of closedIssues(prBody)) {
+    const body = await read(number);
+    if (body === undefined) continue;
+    const unmet = unmetCriteria(body, prBody);
+    if (!unmet.length) continue;
+    problems.push([
+      `The PR closes #${number} but does not mark these acceptance criteria done (✅ or [x] on the line naming the criterion):`,
+      ...unmet.map((criterion) => `  - ${criterion}`),
+      `Mark each done with where and which test, or use "Refs #${number}" instead of "Closes #${number}".`,
+    ].join('\n'));
+  }
+  return problems;
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function main(command) {
+  if (command === 'sync-boundary') {
+    const problem = syncBoundaryProblem((await readStdin()).split('\n'));
+    if (problem) console.error(`::error title=Sync boundary::${problem.split('\n')[0]}\n${problem}`);
+    else console.log('No sync-boundary change, or PRODUCT.md changed with it.');
+    return problem ? 1 : 0;
+  }
+  if (command === 'closing-issues') {
+    const { PR_BODY, GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_API_URL = 'https://api.github.com' } = process.env;
+    if (!GITHUB_REPOSITORY) throw new Error('GITHUB_REPOSITORY is not set.');
+    const problems = await closingProblems(PR_BODY ?? '', (number) =>
+      issueBody(GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN, number));
+    for (const problem of problems) console.error(`::error title=Closing keyword::${problem.split('\n')[0]}\n${problem}`);
+    if (!problems.length) console.log(`Closed issues: ${closedIssues(PR_BODY).map((number) => `#${number}`).join(', ') || 'none'}. No unmet criteria.`);
+    return problems.length ? 1 : 0;
+  }
+  console.error('Usage: pr-guards.mjs sync-boundary | closing-issues');
+  return 2;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv[2]).then((code) => { process.exitCode = code; }, (error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

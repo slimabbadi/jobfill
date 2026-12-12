@@ -6,6 +6,7 @@ import { GET, POST } from '@/app/api/sync/route';
 import { createDeviceToken, listDeviceTokens, revokeDeviceToken } from '@/lib/device-tokens';
 import * as schema from '@/lib/db/schema';
 import { syncPull } from '@shared/sync-protocol';
+import { SYNC_CHANGE_KEYS, SYNC_HISTORY_KEYS, SYNC_JOB_KEYS, SYNC_PULL_KEYS } from '../../tests/sync-contract';
 
 const { getDb, viewer } = vi.hoisted(() => ({ getDb: vi.fn(), viewer: vi.fn() }));
 vi.mock('@/lib/db', () => ({ get db() { return getDb(); } }));
@@ -73,4 +74,21 @@ it('returns a stable database epoch on successive pulls', async () => {
   const next = syncPull.parse(await response.json());
   expect(next.changes).toContainEqual({ kind: 'delete', id: 'epoch-test-job' });
   expect(next.epoch).toBe(first.epoch);
+});
+
+it('sends the extension only the pinned sync keys, whatever columns the jobs table gains', async () => {
+  viewer.mockResolvedValue('owner');
+  const job = {
+    id: 'contract-job', company: 'Acme', title: 'Developer', location: '', url: '', urlKey: '', source: '', status: 'applied',
+    appliedAt: 2, createdAt: 1, updatedAt: 2, notes: '', history: [{ status: 'applied', at: 2 }],
+  };
+  expect((await send(undefined, { kind: 'upsert', job })).status).toBe(200);
+
+  const pulled = await (await send()).json();
+  const keys = (value: object) => Object.keys(value).sort();
+  expect(keys(pulled)).toEqual(SYNC_PULL_KEYS);
+  const change = pulled.changes.find((item: { job?: { id: string } }) => item.job?.id === 'contract-job');
+  expect(keys(change)).toEqual(SYNC_CHANGE_KEYS.upsert);
+  expect(keys(change.job)).toEqual(SYNC_JOB_KEYS);
+  expect(keys(change.job.history[0])).toEqual(SYNC_HISTORY_KEYS);
 });

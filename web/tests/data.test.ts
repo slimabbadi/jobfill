@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { testDatabase } from './fixtures/database';
-import { eq, sql } from 'drizzle-orm';
+import { eq, getTableColumns, is, sql } from 'drizzle-orm';
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import * as schema from '@/lib/db/schema';
 import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
 import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, foundEmailEvidence, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
@@ -1690,5 +1692,104 @@ describe('saved posting text and contacts', () => {
     expect(pulled.changes).toEqual([expect.objectContaining({ kind: 'upsert', job: expect.objectContaining({ id: 'file-job' }) })]);
     // The change carries the job the extension knows, and nothing only the web app keeps.
     expect(JSON.stringify(pulled)).not.toMatch(/reference|activities|anna@example\.de|Anna Weber/);
+  });
+});
+
+/**
+ * A backup that silently drops owner data is the worst kind of bug: nobody notices until the restore. Every table
+ * and column in the schema must either come out of the JSON export (checked by seeding a distinct value in each and
+ * finding it in the file, and again after an import) or be listed here with the reason it stays out. Adding a
+ * column or table without doing one of the two fails this test; PRODUCT.md says what the export holds.
+ */
+describe('export completeness', () => {
+  const TABLES_NOT_EXPORTED: Record<string, string> = {
+    job_aliases: 'sync bookkeeping: maps an extension-local job id to the server job',
+    device_tokens: 'credentials for browsers; a restore must never revive a token',
+    superseded_status_events: 'sync merge bookkeeping, rebuilt as the owner corrects history',
+    emails: 'mail stays out by design; Gmail is the source and replies are found again',
+    gmail_messages: 'cache of mail read from Gmail, refilled by the worker',
+    gmail_account: 'the connected Gmail account and its encrypted refresh token',
+    app_settings: 'instance settings (the judge) and the sync epoch, which must differ after a restore',
+    waitlist_signups: 'public sign-ups, not the owner’s job data',
+  };
+  const COLUMNS_NOT_EXPORTED: Record<string, string> = {
+    'jobs.deleted_at': 'deleted jobs stay out of the file; the column only marks them',
+    'jobs.revision': 'sync cursor, assigned by the server on every write',
+    'job_activities.id': 'regenerated on import',
+    'job_activities.job_id': 'the row nests under its job in the file',
+    'job_activities.created_at': 'regenerated on import',
+    'job_activities.updated_at': 'regenerated on import',
+    'job_references.job_id': 'the row nests under its job in the file',
+    'job_references.updated_at': 'regenerated on import',
+    'status_events.id': 'regenerated on import',
+    'status_events.job_id': 'the row nests under its job in the file',
+  };
+  /** Values the import accepts as they are, where a made-up string would be refused or rewritten. */
+  const VALID: Record<string, unknown> = {
+    'jobs.url': 'https://sentinel.example/job',
+    'jobs.url_key': 'sentinel.example/job',
+    'job_activities.kind': 'interview',
+    'job_activities.time': '14:30',
+    'job_references.contacts': [{ name: 'Sentinel Contact', role: 'Recruiter', email: 'sentinel@example.de' }],
+  };
+
+  const tables = Object.values(schema).filter((value) => is(value, PgTable)) as PgTable[];
+  const exported = ['jobs', 'job_activities', 'job_references', 'status_events'];
+  const name = (table: PgTable) => getTableConfig(table).name;
+  const columnsOf = (table: PgTable) => Object.entries(getTableColumns(table))
+    .map(([key, column]) => ({ key, column, id: `${name(table)}.${column.name}` }));
+
+  it('has no table or column that is neither exported nor explained', () => {
+    const names = tables.map(name);
+    expect(names.filter((table) => !exported.includes(table) && !(table in TABLES_NOT_EXPORTED)),
+      'Export these tables in web/lib/export.ts and the import, or list them in TABLES_NOT_EXPORTED with a reason').toEqual([]);
+    const ids = new Set(tables.flatMap((table) => columnsOf(table).map(({ id }) => id)));
+    expect([...Object.keys(TABLES_NOT_EXPORTED), ...exported].filter((table) => !names.includes(table)),
+      'A table named here no longer exists').toEqual([]);
+    expect(Object.keys(COLUMNS_NOT_EXPORTED).filter((id) => !ids.has(id)),
+      'A column named here no longer exists').toEqual([]);
+  });
+
+  it('exports every column of the exported tables, and the import takes each one back', async () => {
+    let n = 0;
+    const jobId = 'sentinel-jobs-id';
+    const sentinel = (table: string, column: PgColumn) => {
+      const id = `${table}.${column.name}`;
+      if (id in VALID) return VALID[id];
+      if (table !== 'jobs' && column.name === 'job_id') return jobId;
+      n++;
+      if (column.enumValues) return column.enumValues[n % column.enumValues.length];
+      if (column.columnType === 'PgUUID') return crypto.randomUUID();
+      if (column.columnType === 'PgDateString') return new Date(Date.UTC(2026, 2, 10 + n)).toISOString().slice(0, 10);
+      if (column.columnType === 'PgTimestamp') return new Date(1_800_000_000_000 + n * 60_000);
+      return column.dataType === 'string' ? `sentinel-${table}-${column.name}` : n;
+    };
+    const rows = (table: PgTable) => Object.fromEntries(columnsOf(table)
+      .filter(({ id }) => id !== 'jobs.deleted_at')
+      .map(({ key, column }) => [key, sentinel(name(table), column)]));
+    const seeded = exported.map((table) => tables.find((candidate) => name(candidate) === table)!);
+    const values = new Map(seeded.map((table) => [name(table), rows(table)]));
+    for (const table of seeded) await db.insert(table).values(values.get(name(table))!);
+
+    /** An object somewhere in the file holds this key with this value. */
+    const present = (node: unknown, key: string, expected: unknown): boolean =>
+      !!node && typeof node === 'object' &&
+      ((key in node && JSON.stringify((node as Record<string, unknown>)[key]) === JSON.stringify(expected)) ||
+        Object.values(node).some((child) => present(child, key, expected)));
+    const missing = (file: unknown) => seeded.flatMap((table) => columnsOf(table)
+      .filter(({ id }) => !(id in COLUMNS_NOT_EXPORTED))
+      .flatMap(({ key, id }) => {
+        const value = values.get(name(table))![key];
+        return present(file, key, value instanceof Date ? value.getTime() : value) ? [] : [id];
+      }));
+
+    const now = new Date('2026-12-12T10:00:00Z');
+    const first = JSON.parse(exportJson(await exportJobs(db), now));
+    expect(missing(first), 'Not in the export: add each to web/lib/export.ts and the import, or to COLUMNS_NOT_EXPORTED with a reason').toEqual([]);
+
+    await db.delete(schema.jobs);
+    await importJobs(db, backupJobs.parse(first.applications));
+    const second = JSON.parse(exportJson(await exportJobs(db), now));
+    expect(missing(second), 'Not restored by the import: a backup would lose these').toEqual([]);
   });
 });

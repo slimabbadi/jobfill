@@ -1,0 +1,93 @@
+import { expect, it } from 'vitest';
+import { closedIssues, closingProblems, openCriteria, SYNC_FILES, SYNC_MESSAGE, syncBoundaryProblem, unmetCriteria } from '../scripts/pr-guards.mjs';
+import { existsSync } from 'node:fs';
+
+const issue = `## Goal
+Stop losing replies.
+
+## Acceptance criteria
+- [ ] Sync retries after a failure
+- [ ] **Undo** restores only what the action changed
+- [x] Already shipped criterion
+* [ ] The panel covers \`role=combobox\` widgets
+- not a checkbox
+`;
+
+it('fails when a sync file changes without PRODUCT.md, naming the files, and passes with it', () => {
+  for (const file of SYNC_FILES) {
+    expect(syncBoundaryProblem(['README.md', file])).toContain(SYNC_MESSAGE);
+    expect(syncBoundaryProblem([file, 'PRODUCT.md'])).toBeUndefined();
+  }
+  expect(syncBoundaryProblem(['src/lib/sync-protocol.ts', 'tests/sync.test.ts'])).toContain('src/lib/sync-protocol.ts');
+  expect(syncBoundaryProblem(['src/lib/store.ts', 'README.md', ''])).toBeUndefined();
+  expect(syncBoundaryProblem([])).toBeUndefined();
+});
+
+it('watches files that exist, so a rename cannot silently disarm the guard', () => {
+  for (const file of SYNC_FILES) expect(existsSync(file), file).toBe(true);
+});
+
+it('finds the issues a PR body closes, ignoring comments and other repositories’ keywords', () => {
+  expect(closedIssues('Closes #19')).toEqual([19]);
+  expect(closedIssues('fixes #4, resolved #5\nCLOSED: #6 and refs #7')).toEqual([4, 5, 6]);
+  expect(closedIssues('Closes #19 and Fixes #19')).toEqual([19]);
+  expect(closedIssues('<!-- Use Closes #19 only when every criterion is done -->\nRefs #19')).toEqual([]);
+  expect(closedIssues('Closes #N when done; discloses #3; fixes the #4 bug')).toEqual([]);
+  expect(closedIssues('')).toEqual([]);
+});
+
+it('reads only unticked boxes from the issue as criteria', () => {
+  expect(openCriteria(issue)).toEqual([
+    'Sync retries after a failure',
+    '**Undo** restores only what the action changed',
+    'The panel covers `role=combobox` widgets',
+  ]);
+  expect(openCriteria('<!-- - [ ] hidden -->\n- [ ]no space')).toEqual([]);
+});
+
+it('accepts a criterion only when its own line is marked ✅ or [x]', () => {
+  const done = [
+    '| Criterion | Done | Where | Test |',
+    '| --- | --- | --- | --- |',
+    '| Sync retries after a failure | ✅ | src/lib/sync-client.ts | tests/sync.test.ts |',
+    '| Undo restores only what the action changed | ✅ | a.ts | a.test.ts |',
+    '- [x] The panel covers `role=combobox` widgets',
+  ].join('\n');
+  expect(unmetCriteria(issue, done)).toEqual([]);
+
+  // Missing, stubbed or merely mentioned criteria are unmet.
+  expect(unmetCriteria(issue, '| Sync retries after a failure | ✅ | a | b |')).toEqual([
+    '**Undo** restores only what the action changed',
+    'The panel covers `role=combobox` widgets',
+  ]);
+  expect(unmetCriteria(issue, done.replace('| ✅ | src/lib', '| ❌ not done | src/lib'))).toEqual(['Sync retries after a failure']);
+  expect(unmetCriteria(issue, done.replace('- [x] The panel', '- [ ] The panel'))).toEqual(['The panel covers `role=combobox` widgets']);
+  expect(unmetCriteria('- [ ] Alpha', '| Alpha | ✅ not done |')).toEqual(['Alpha']);
+  expect(unmetCriteria(issue, 'Everything is ✅ and done, trust me.')).toHaveLength(3);
+  // A ✅ on another line does not carry over, and a criterion in a comment does not count.
+  expect(unmetCriteria('- [ ] Alpha\n- [ ] Beta', '✅ Alpha\nBeta\n<!-- ✅ Beta -->')).toEqual(['Beta']);
+});
+
+it('matches criteria case-insensitively and through markdown decoration', () => {
+  expect(unmetCriteria(issue, [
+    '✅ sync RETRIES after a failure',
+    '✅ `Undo` restores only what the action changed',
+    '✅ The panel covers role=combobox widgets',
+  ].join('\n'))).toEqual([]);
+});
+
+it('reports every closed issue with unmet criteria, and skips issues it cannot read or that are PRs', async () => {
+  const bodies = new Map<number, string | undefined>([[19, issue], [20, '- [ ] Only one'], [21, undefined], [22, 'No boxes here']]);
+  const read = async (number: number) => bodies.get(number);
+
+  const none = await closingProblems('Closes #19\nCloses #20', async () => '');
+  expect(none).toEqual([]);
+
+  const problems = await closingProblems('Closes #19, fixes #20, closes #21, closes #22\n| Only one | ✅ |', read);
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('closes #19');
+  expect(problems[0]).toContain('  - Sync retries after a failure');
+  expect(problems[0]).toContain('Refs #19');
+
+  expect(await closingProblems('Refs #19', read)).toEqual([]);
+});
