@@ -136,11 +136,13 @@ export const PROFILE_FIELDS: ProfileField[] = [
 export const FIELD_BY_KEY = new Map(PROFILE_FIELDS.map((f) => [f.key, f]));
 
 /**
- * Fields profile completeness never counts and never names as gaps. Age (date of birth), gender and
- * pronouns, nationality, and the voluntary self-identification answers are the applicant's to share
- * case by case; a photo is excluded by the same rule even though the profile has no field for one.
+ * Fields profile completeness never counts and never names as gaps. Salutation encodes gender, age
+ * (date of birth), pronouns, nationality, and the voluntary self-identification answers are the
+ * applicant's to share case by case; a photo is excluded by the same rule even though the profile
+ * has no field for one.
  */
 export const SENSITIVE_PROFILE_KEYS: ReadonlySet<string> = new Set([
+  'salutation',
   'birthDate',
   'nationality',
   'gender',
@@ -152,10 +154,15 @@ export const SENSITIVE_PROFILE_KEYS: ReadonlySet<string> = new Set([
   'photo',
 ]);
 
+/** Fields that are blank by design on many profiles, so they never read as gaps. */
+export const OPTIONAL_PROFILE_KEYS: ReadonlySet<string> = new Set(['academicTitle', 'preferredName', 'xing']);
+
 export const isSensitiveProfileKey = (key: string) => SENSITIVE_PROFILE_KEYS.has(key);
 
-/** The profile form's fields minus everything sensitive. */
-export const COUNTED_PROFILE_FIELDS = PROFILE_FIELDS.filter((f) => !isSensitiveProfileKey(f.key));
+/** The profile form's fields minus everything sensitive or optional. */
+export const COUNTED_PROFILE_FIELDS = PROFILE_FIELDS.filter(
+  (field) => !isSensitiveProfileKey(field.key) && !OPTIONAL_PROFILE_KEYS.has(field.key),
+);
 
 export interface ProfileCompleteness {
   /** Non-sensitive fields the profile form offers */

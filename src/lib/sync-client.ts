@@ -5,7 +5,7 @@ import type { SyncChange, SyncMutation } from './sync-protocol';
 import { editAnswers, editApplications, getAnswers, getApplications, getSettings, mergeProfile, saveAnswers, saveSettings } from './store';
 import type { AnswerEdit, ApplicationEdit, Backup, Shape } from './store';
 import type { Application, Settings } from './types';
-import { DOWN, getSyncStatus, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
+import { DOWN, jobId, readState, serverOrigin, UNREACHABLE } from './sync-status';
 import type { SyncState } from './sync-status';
 
 export { getSyncStatus, isUnreachable, serverJobLink, serverLink } from './sync-status';
@@ -14,9 +14,22 @@ export type { SyncStatus } from './sync-status';
 export const SYNC_ALARM = 'job-sync';
 export const SYNC_RETRY = 'job-sync-retry';
 
-/** After this many failed runs in a row, automatic retries stop until the owner chooses Sync now. */
+/** After this many failed manual runs in a row, Sync now reports the limit. Automatic sync never stops. */
 export const SYNC_RETRY_LIMIT = 5;
-export const RETRY_LIMIT_REACHED = `Sync stopped after ${SYNC_RETRY_LIMIT} failed attempts. Check your server, then choose Sync now to try again.`;
+export const RETRY_LIMIT_REACHED = `Sync stopped after ${SYNC_RETRY_LIMIT} failed attempts. Check your server; automatic sync keeps retrying in the background.`;
+
+/** What one run of the sync loop did, for the dashboard's Sync now. */
+export type SyncOutcome = 'synced' | 'waiting' | 'failed' | 'disabled';
+
+export interface SyncRun {
+  outcome: SyncOutcome;
+  /** The real cause when the run failed. */
+  error?: string;
+  /** The next automatic attempt, while the backoff waits. */
+  retryAt?: number;
+  /** Consecutive failures after a failed run. */
+  failures?: number;
+}
 
 interface Credentials {
   url: string;
@@ -100,7 +113,7 @@ const PROXY_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 
 /** The server refused a change as invalid; sending it again can never succeed. */
 class Refused extends Error {}
-const SKIPPED = 'The server refused one change, so it was skipped. Edit that job again to resend it.';
+export const SKIPPED_NOTICE = 'The server refused one change, so it was skipped. Edit that job again to resend it.';
 
 async function request(config: Credentials, cursor: number, mutation?: SyncMutation): Promise<unknown> {
   const url = new URL('/api/sync', config.url);
@@ -122,7 +135,7 @@ async function request(config: Credentials, cursor: number, mutation?: SyncMutat
   if (PROXY_DOWN.has(response.status)) throw new Error(DOWN);
   if (response.status === 401) throw new Error('The server rejected this token. Create a new device token and update sync.');
   // Only for pushes: a 404 on a pull or connection test means a wrong address, not a bad change.
-  if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused(SKIPPED);
+  if (mutation && [400, 404, 413, 422].includes(response.status)) throw new Refused(SKIPPED_NOTICE);
   if (!response.ok) throw new Error('The server couldn’t sync your jobs. Check that it is running the latest Jobfill version.');
   return response.json().catch(() => undefined);
 }
@@ -224,16 +237,14 @@ async function resetForChangedEpoch(state: SyncState, epoch: string | undefined)
   return true;
 }
 
-async function syncOnce() {
+async function syncOnce(): Promise<SyncRun> {
   let state = await readState();
-  if (!state?.token) return;
-  // Automatic runs stay stopped once the retry limit is reached; only Sync now clears it.
-  if ((state.failures ?? 0) >= SYNC_RETRY_LIMIT) return;
+  if (!state?.token) return { outcome: 'disabled' };
   const config = { url: state.url, token: state.token };
   const { generation } = state;
   if (state.retryAt && state.retryAt > Date.now()) {
     await browser.alarms.create(SYNC_RETRY, { when: state.retryAt });
-    return;
+    return { outcome: 'waiting', retryAt: state.retryAt };
   }
 
   let skipped: string | undefined;
@@ -241,7 +252,7 @@ async function syncOnce() {
     // A restore can remove jobs that pending mutations refer to. Replay local jobs first.
     if (state.epoch && state.queue.length) {
       const { epoch } = await pullPage(config, state.cursor);
-      if (await resetForChangedEpoch(state, epoch)) return;
+      if (await resetForChangedEpoch(state, epoch)) return { outcome: 'synced' };
     }
 
     while (state?.generation === generation) {
@@ -254,19 +265,19 @@ async function syncOnce() {
         // A refused change would block everything queued after it, so drop it and carry on.
         if (!(error instanceof Refused)) throw error;
         skipped = error.message;
-        if (!(await dropRefused(generation, sent))) return;
+        if (!(await dropRefused(generation, sent))) return { outcome: 'synced' };
         state = await readState();
         continue;
       }
       const change = syncChange.safeParse(reply);
       if (!change.success) throw new Error('The server returned an invalid job. Check that it is running the latest Jobfill version.');
-      if (!(await acceptPush(generation, sent, change.data))) return;
+      if (!(await acceptPush(generation, sent, change.data))) return { outcome: 'synced' };
       state = await readState();
     }
 
     while (state?.generation === generation) {
       const { more, changes, cursor, epoch } = await pullPage(config, state.cursor);
-      if (await resetForChangedEpoch(state, epoch)) return;
+      if (await resetForChangedEpoch(state, epoch)) return { outcome: 'synced' };
       if (more && cursor <= state.cursor) throw new Error('The server couldn’t advance sync. Check its version.');
       state = await write(async () => {
         const current = await readState();
@@ -281,7 +292,7 @@ async function syncOnce() {
         }
         // Follow-up runs have an empty queue, so they'd wipe the notice before anyone sees it. It lasts until a
         // real error replaces it or sync is set up again.
-        const error = skipped ?? (current.error === SKIPPED ? SKIPPED : undefined);
+        const error = skipped ?? (current.error === SKIPPED_NOTICE ? SKIPPED_NOTICE : undefined);
         Object.assign(current, { cursor, epoch: epoch ?? current.epoch, failures: undefined, retryAt: undefined, error });
         if (!more) current.lastSync = Date.now();
         await browser.storage.local.set({
@@ -290,23 +301,21 @@ async function syncOnce() {
         });
         return current;
       });
-      if (!more) return;
+      if (!more) return { outcome: 'synced' };
     }
+    return { outcome: 'synced' };
   } catch (error) {
-    await write(async () => {
+    const run = await write(async () => {
       const current = await readState();
-      if (current?.generation !== generation) return;
+      if (current?.generation !== generation) return undefined;
       const failures = (current.failures ?? 0) + 1;
-      const message = error instanceof Error ? error.message : 'Sync failed. Jobfill will try again.';
-      if (failures >= SYNC_RETRY_LIMIT) {
-        // Stop here: no alarm and no next retry until the owner asks for one.
-        await browser.storage.local.set({ syncState: { ...current, failures, retryAt: undefined, error: RETRY_LIMIT_REACHED } });
-        return;
-      }
       const retryAt = Date.now() + Math.min(30 * 60_000, 30_000 * 2 ** (failures - 1));
+      const message = error instanceof Error ? error.message : 'Sync failed. Jobfill will try again.';
       await browser.storage.local.set({ syncState: { ...current, failures, retryAt, error: message } });
       await browser.alarms.create(SYNC_RETRY, { when: retryAt });
+      return { outcome: 'failed' as const, error: message, retryAt, failures };
     });
+    return run ?? { outcome: 'synced' };
   }
 }
 
@@ -318,13 +327,35 @@ export interface SyncNowResult {
   busy?: boolean;
   /** Sync is off, so there is nothing to run. */
   disabled?: boolean;
+  /** The backoff is still counting down; retryAt is when the next automatic attempt runs. */
+  waiting?: boolean;
+  retryAt?: number;
   /** Why the run didn't finish cleanly. */
   error?: string;
 }
 
+function syncNowResult(run: SyncRun): SyncNowResult {
+  switch (run.outcome) {
+    case 'synced':
+      // A kept skipped-change notice is not a failed run; the outcome decides, not the stored error.
+      return { ok: true };
+    case 'waiting':
+      return { ok: false, waiting: true, retryAt: run.retryAt };
+    case 'disabled':
+      return { ok: false, disabled: true };
+    case 'failed':
+      return {
+        ok: false,
+        error: (run.failures ?? 0) >= SYNC_RETRY_LIMIT ? RETRY_LIMIT_REACHED : run.error ?? 'Sync failed. Jobfill will try again.',
+        ...(run.retryAt ? { retryAt: run.retryAt } : {}),
+      };
+  }
+}
+
 /**
- * The dashboard's Sync now. It goes through the same backoff state as automatic runs, refuses to
- * start while another run is in flight, and clears the retry limit so the owner can try again.
+ * The dashboard's Sync now. It goes through the same backoff state as automatic runs and refuses
+ * to start while another run is in flight. The retry limit is reported here only; automatic sync
+ * keeps retrying forever.
  */
 export async function syncNow(): Promise<SyncNowResult> {
   if (running || starting) return { ok: false, busy: true };
@@ -332,33 +363,25 @@ export async function syncNow(): Promise<SyncNowResult> {
   try {
     const state = await readState();
     if (!state?.token) return { ok: false, disabled: true };
-    if ((state.failures ?? 0) >= SYNC_RETRY_LIMIT) {
-      await write(async () => {
-        const current = await readState();
-        if (current?.generation !== state.generation) return;
-        await browser.storage.local.set({
-          syncState: { ...current, failures: undefined, retryAt: undefined, error: undefined },
-        });
-      });
-    }
-    await kickSync();
-    const status = await getSyncStatus();
-    return { ok: !status.error, ...(status.error ? { error: status.error } : {}) };
+    const run = await kickSync();
+    return syncNowResult(run ?? { outcome: 'failed', error: 'Sync didn’t start. Try again.' });
   } finally {
     starting = false;
   }
 }
 
 let requested = false;
-let running: Promise<void> | undefined;
-export function kickSync(): Promise<void> {
+let running: Promise<SyncRun | undefined> | undefined;
+export function kickSync(): Promise<SyncRun | undefined> {
   requested = true;
   if (!running) {
     running = Promise.resolve().then(async () => {
+      let last: SyncRun | undefined;
       while (requested) {
         requested = false;
-        await syncOnce();
+        last = await syncOnce();
       }
+      return last;
     }).finally(() => { running = undefined; });
   }
   return running;

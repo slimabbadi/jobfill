@@ -222,7 +222,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
         </label>
         <p className="small">
           Keyboard shortcuts: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> fills a form, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>{' '}
-          opens this dashboard, and <kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>5</kbd> switch sections.{' '}
+          opens this dashboard, and <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>5</kbd> switch sections.{' '}
           <button
             className="btn quiet"
             type="button"

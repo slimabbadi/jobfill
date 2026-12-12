@@ -96,7 +96,8 @@ export function ProfilePage({ data }: { data: StoreData }) {
         <p className="muted">
           {completeness.filled} of {completeness.total} fields filled. Age, gender, nationality, disability,
           photo and the other voluntary self-identification questions are never counted or asked for here:
-          leave them blank and answer them case by case.
+          leave them blank and answer them case by case. Fields that are often blank by design (academic
+          title, preferred name, XING) are left out of the gap list too.
         </p>
         {completeness.missing.length ? (
           <>

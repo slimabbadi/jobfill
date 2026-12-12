@@ -78,7 +78,9 @@ export function Popup() {
     const day = startOfDay();
     if (!data.settings.dailyGoalPrompt || data.settings.dailyGoal <= 0 || data.settings.lastGoalSeen === day) return;
     setGoal({ count: sentSince(data.applications, day), target: data.settings.dailyGoal });
-    void updateSettings({ lastGoalSeen: day }).catch(() => undefined);
+    void updateSettings({ lastGoalSeen: day }).catch((error) => {
+      console.error('Jobfill: couldn’t record that today’s goal was shown', error);
+    });
   }, [data]);
 
   async function fill() {

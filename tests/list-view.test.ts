@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_VIEW, describeFilters, filterItems, lastActivityAt, matchesText, readListView, safePostingUrl, sortItems,
-  writeListView,
+  DEFAULT_VIEW, describeFilters, filterItems, lastActivityAt, matchesText, readListView, safePostingUrl, selectionOrder,
+  sortItems, writeListView,
 } from '../src/lib/list-view';
 import type { ListItem, ListView } from '../src/lib/list-view';
+import { readWithdrawnOpen, writeWithdrawnOpen } from '../src/lib/fold';
 
 const instant = (text: string) => Date.parse(text);
 const range = (date: ListView['date']) => ({ ...DEFAULT_VIEW, date });
@@ -125,5 +126,38 @@ describe('job and mail list views', () => {
     expect(safePostingUrl('/relative/path')).toBeNull();
     expect(safePostingUrl('')).toBeNull();
     expect(safePostingUrl(undefined)).toBeNull();
+  });
+
+  it('orders selection by render order and leaves folded withdrawn rows out of select-all', () => {
+    const rows = [
+      { id: 'a', status: 'applied' as const },
+      { id: 'w1', status: 'withdrawn' as const },
+      { id: 'b', status: 'saved' as const },
+      { id: 'w2', status: 'withdrawn' as const },
+    ];
+
+    const folded = selectionOrder(rows, false);
+    expect(folded).toEqual(['a', 'b']);
+    // Ctrl+A/select-all uses this order, so hidden rows are never picked.
+    expect(folded).not.toContain('w1');
+
+    expect(selectionOrder(rows, true)).toEqual(['a', 'b', 'w1', 'w2']);
+  });
+
+  it('remembers the Withdrawn fold and survives storage that is unavailable', () => {
+    localStorage.clear();
+    expect(readWithdrawnOpen()).toBe(false);
+    writeWithdrawnOpen(true);
+    expect(readWithdrawnOpen()).toBe(true);
+    writeWithdrawnOpen(false);
+    expect(readWithdrawnOpen()).toBe(false);
+
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    expect(readWithdrawnOpen()).toBe(false);
+    get.mockRestore();
+
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    expect(() => writeWithdrawnOpen(true)).not.toThrow();
+    set.mockRestore();
   });
 });

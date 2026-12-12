@@ -86,7 +86,11 @@ export default defineBackground(() => {
 
   browser.commands.onCommand.addListener(async (command) => {
     if (command === 'open-dashboard') {
-      await openDashboard('applications');
+      try {
+        await openDashboard('applications');
+      } catch (error) {
+        console.error('Jobfill: couldn’t open the dashboard from its shortcut', error);
+      }
       return;
     }
     if (command !== 'fill-form' || !(await getSettings()).enabled) return;
@@ -97,7 +101,9 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return undefined;
     const msg = raw as BackgroundMessage;
-    if (msg.type === 'open-dashboard') void openDashboard(msg.tab);
+    if (msg.type === 'open-dashboard') {
+      void openDashboard(msg.tab).catch((error) => console.error('Jobfill: couldn’t open the dashboard', error));
+    }
     // The page's filler asks for the panel only when it is opened; the panel's DOM and
     // styles are a separate content script, so pages that never open it never load them.
     if (msg.type === 'panel-script') {

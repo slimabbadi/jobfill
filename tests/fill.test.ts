@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureAnswers, captureFormState, collectTargets, describePage, documentFor, fillPage, looksLikeApplication, restoreFormState, useFlow } from '../src/lib/fill';
-import { classify, COUNTED_PROFILE_FIELDS, PROFILE_FIELDS, profileCompleteness, SENSITIVE_PROFILE_KEYS } from '../src/lib/fields';
+import { classify, COUNTED_PROFILE_FIELDS, OPTIONAL_PROFILE_KEYS, PROFILE_FIELDS, profileCompleteness, SENSITIVE_PROFILE_KEYS } from '../src/lib/fields';
 import { summariseFill } from '../src/content/last-fill';
 import { confirmUpload } from '../src/content/upload-confirm';
 import type { FillData } from '../src/lib/types';
@@ -561,6 +562,22 @@ describe('Workday application wizard', () => {
     expect($<HTMLInputElement>('#email').value).toBe('');
   });
 
+  it('reports custom Workday pickers Undo cannot restore instead of counting them', async () => {
+    loadWorkday('en');
+    const before = captureFormState(document, workdayOpts);
+    await fillPage(document, workdayData, workdayOpts);
+    expect($('#country').textContent).toBe('Germany');
+    const after = captureFormState(document, workdayOpts);
+
+    const result = restoreFormState(before, after);
+
+    expect(result.restored).toBeGreaterThan(0);
+    expect(result.skipped).toEqual(expect.arrayContaining(['Country']));
+    // Native fields came back; the custom picker still shows the filled choice.
+    expect($<HTMLInputElement>('#first').value).toBe('');
+    expect($('#country').textContent).toBe('Germany');
+  });
+
   it('asks before attaching the résumé to a Workday step with one unlabelled upload', async () => {
     loadWorkday('en');
     $('#information').insertAdjacentHTML(
@@ -595,6 +612,7 @@ describe('profile completeness', () => {
       firstName: 'Ada',
       lastName: 'Lovelace',
       email: 'ada@example.com',
+      salutation: 'ms',
       birthDate: '1990-05-01',
       nationality: 'German',
       gender: 'female',
@@ -607,18 +625,25 @@ describe('profile completeness', () => {
     const result = profileCompleteness(profile);
 
     expect(result.total).toBe(COUNTED_PROFILE_FIELDS.length);
-    expect(result.total).toBe(PROFILE_FIELDS.length - PROFILE_FIELDS.filter((field) => SENSITIVE_PROFILE_KEYS.has(field.key)).length);
+    expect(result.total).toBe(PROFILE_FIELDS.filter(
+      (field) => !SENSITIVE_PROFILE_KEYS.has(field.key) && !OPTIONAL_PROFILE_KEYS.has(field.key),
+    ).length);
     expect(result.filled).toBe(3);
     const missing = result.missing.map((field) => field.key);
     for (const key of SENSITIVE_PROFILE_KEYS) expect(missing).not.toContain(key);
-    // The gaps are exactly the non-sensitive blanks, in profile order.
+    for (const key of OPTIONAL_PROFILE_KEYS) expect(missing).not.toContain(key);
+    // The gaps are exactly the required blanks, in profile order.
     expect(missing).toEqual(
       COUNTED_PROFILE_FIELDS.filter((field) => !(profile as Record<string, string>)[field.key]).map((field) => field.key),
     );
+    // Optional fields are outside the count whether blank or filled.
+    expect(profileCompleteness({ ...profile, academicTitle: 'Dr.', preferredName: 'Ada', xing: 'https://xing.com/ada' }))
+      .toEqual(result);
   });
 
   it('counts a profile holding only sensitive answers as none of its counted fields', () => {
     const result = profileCompleteness({
+      salutation: 'ms',
       gender: 'female',
       birthDate: '1990-05-01',
       nationality: 'German',
@@ -641,15 +666,35 @@ describe('autofill undo', () => {
     expect($<HTMLInputElement>('#first_name').value).toBe('Ada');
     expect(selectedText('#q3')).toBe('Yes');
     expect($<HTMLInputElement>('#resume').files?.[0]?.name).toBe('cv.pdf');
+    const after = captureFormState(document, opts);
 
-    const restored = restoreFormState(before);
+    const result = restoreFormState(before, after);
 
-    expect(restored).toBeGreaterThan(0);
+    expect(result.restored).toBeGreaterThan(0);
+    expect(result.skipped).toEqual([]);
     expect($<HTMLInputElement>('#first_name').value).toBe('Grace');
     expect($<HTMLInputElement>('#last_name').value).toBe('');
     expect(selectedText('#q3')).toBe('--');
     expect($<HTMLSelectElement>('#gender').value).toBe('');
     expect($<HTMLInputElement>('#resume').files).toHaveLength(0);
+  });
+
+  it('leaves edits made after the fill alone and restores only untouched fields', async () => {
+    load('greenhouse.html');
+    const before = captureFormState(document, opts);
+    await fillPage(document, data, opts);
+    const after = captureFormState(document, opts);
+
+    // The owner edits one filled field and types into one the fill left blank.
+    $<HTMLInputElement>('#first_name').value = 'Ada L.';
+    $<HTMLTextAreaElement>('#q6').value = 'A late answer';
+    const result = restoreFormState(before, after);
+
+    expect(result.restored).toBeGreaterThan(0);
+    expect($<HTMLInputElement>('#first_name').value).toBe('Ada L.');
+    expect($<HTMLTextAreaElement>('#q6').value).toBe('A late answer');
+    expect($<HTMLInputElement>('#last_name').value).toBe('');
+    expect(selectedText('#q3')).toBe('--');
   });
 
   it('restores a radio group the fill answered', async () => {
@@ -666,10 +711,81 @@ describe('autofill undo', () => {
     await fillPage(document, { ...data, profile: { needsSponsorship: 'no' } }, opts);
     const no = $<HTMLInputElement>('input[value="no"]');
     expect(no.checked).toBe(true);
+    const after = captureFormState(document, opts);
 
-    expect(restoreFormState(before)).toBe(1);
+    expect(restoreFormState(before, after)).toEqual({ restored: 1, skipped: [] });
     expect(no.checked).toBe(false);
     expect($<HTMLInputElement>('input[value="yes"]').checked).toBe(false);
+  });
+});
+
+describe('autofill undo properties', () => {
+  it('restores exactly the changed fields the owner did not touch', async () => {
+    const scenario = fc.record({
+      text: fc.record({ before: fc.constantFrom('', 'old'), fill: fc.stringMatching(/^[a-z]{4,8}$/), edit: fc.boolean() }),
+      select: fc.record({ before: fc.constantFrom('', 'a', 'b'), fill: fc.constantFrom('a', 'b'), edit: fc.boolean() }),
+      radio: fc.record({ before: fc.constantFrom('none', 'yes', 'no'), fill: fc.constantFrom('yes', 'no'), edit: fc.boolean() }),
+      check: fc.record({ before: fc.boolean(), fill: fc.constantFrom('One', 'Two'), edit: fc.boolean() }),
+    });
+
+    await fc.assert(fc.asyncProperty(scenario, async ({ text, select, radio, check }) => {
+      document.documentElement.lang = 'en';
+      document.body.innerHTML = `
+        <form>
+          <label for="text">Question A</label><input id="text">
+          <label for="select">Question B</label>
+          <select id="select"><option value="">--</option><option value="a">Alpha</option><option value="b">Beta</option></select>
+          <fieldset><legend>Question C</legend>
+            <label><input type="radio" name="radio" value="yes"> Yes</label>
+            <label><input type="radio" name="radio" value="no"> No</label>
+          </fieldset>
+          <fieldset><legend>Question D</legend>
+            <label><input type="checkbox" name="check" value="one"> One</label>
+            <label><input type="checkbox" name="check" value="two"> Two</label>
+          </fieldset>
+        </form>`;
+      const input = $<HTMLInputElement>('#text');
+      const selectEl = $<HTMLSelectElement>('#select');
+      const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="radio"]'));
+      const checks = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="check"]'));
+
+      input.value = text.before;
+      selectEl.value = select.before;
+      if (radio.before !== 'none') (radio.before === 'yes' ? radios[0]! : radios[1]!).checked = true;
+      checks[0]!.checked = check.before;
+
+      const answers = [
+        { id: '1', question: 'Question A', answer: text.fill, updatedAt: 0 },
+        { id: '2', question: 'Question B', answer: select.fill === 'a' ? 'Alpha' : 'Beta', updatedAt: 0 },
+        { id: '3', question: 'Question C', answer: radio.fill === 'yes' ? 'Yes' : 'No', updatedAt: 0 },
+        { id: '4', question: 'Question D', answer: check.fill, updatedAt: 0 },
+      ];
+      const before = captureFormState(document, opts);
+      await fillPage(document, { profile: {}, answers, overwrite: true }, opts);
+      const after = captureFormState(document, opts);
+      const editedText = `${text.fill}-edited`;
+      const editedSelect = select.fill === 'a' ? 'b' : 'a';
+      const editedRadio = radio.fill === 'yes' ? 'no' : 'yes';
+      if (text.edit) input.value = editedText;
+      if (select.edit) selectEl.value = editedSelect;
+      if (radio.edit) radios.find((choice) => choice.value === editedRadio)!.click();
+      if (check.edit) for (const box of checks) box.checked = false;
+
+      restoreFormState(before, after);
+
+      // The owner's own edits survive; untouched fields return to their pre-fill value.
+      expect(input.value).toBe(text.edit ? editedText : text.before);
+      expect(selectEl.value).toBe(select.edit ? editedSelect : select.before);
+      if (radio.edit) {
+        expect(radios.find((choice) => choice.value === editedRadio)!.checked).toBe(true);
+        expect(radios.find((choice) => choice.value === radio.fill)!.checked).toBe(false);
+      } else {
+        expect(radios[0]!.checked).toBe(radio.before === 'yes');
+        expect(radios[1]!.checked).toBe(radio.before === 'no');
+      }
+      expect(checks[0]!.checked).toBe(check.edit ? false : check.before);
+      expect(checks[1]!.checked).toBe(false);
+    }), { numRuns: 30 });
   });
 });
 

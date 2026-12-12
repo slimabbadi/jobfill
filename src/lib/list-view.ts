@@ -54,6 +54,16 @@ export const JOB_SORTS = ['applied', 'applied-oldest', 'activity', 'company', 's
 export const MAIL_SORTS = ['received', 'received-oldest', 'company', 'status'] satisfies Sort[];
 export const MAIL_STATUSES = ['applied', 'interviewing', 'offer', 'rejected'] satisfies Status[];
 
+/**
+ * Selection order in render order: the open list's rows first, then a withdrawn section only while it
+ * is expanded. Ctrl+A, select-all and shift-ranges use this, so folded rows are never picked unseen.
+ */
+export function selectionOrder(rows: readonly { id: string; status: Status }[], withdrawnOpen: boolean): string[] {
+  const active = rows.filter((row) => row.status !== 'withdrawn').map((row) => row.id);
+  if (!withdrawnOpen) return active;
+  return [...active, ...rows.filter((row) => row.status === 'withdrawn').map((row) => row.id)];
+}
+
 export function sourceLabel(source: string): string {
   const clean = source.trim();
   if (/^(?:.*\.)?linkedin(?:\.com)?$/i.test(clean)) return 'LinkedIn';

@@ -4,6 +4,7 @@ import { Icon, Mark } from '@/ui/icons';
 import { useStore } from '@/ui/useStore';
 import { useSyncStatus } from '@/ui/useSyncStatus';
 import { isStale } from '@/lib/dates';
+import { sectionShortcutIndex } from '@/lib/keyboard';
 import { backupFileName, backupJson, downloadText, markBackedUp } from '@/lib/backup';
 import { Applications } from './Applications';
 import { ProfilePage } from './ProfilePage';
@@ -46,16 +47,16 @@ export function App() {
     document.title = `${PAGES.find((p) => p.id === page)?.label} – Jobfill`;
   }, [page]);
 
-  // Alt+1…5 jumps between sections and leaves focus on the current section's link.
+  // Alt+Shift+1…5 jumps between sections and leaves focus on the current section's link.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const index = Number(event.key) - 1;
-      if (!Number.isInteger(index) || index < 0 || index >= PAGES.length) return;
+      const index = sectionShortcutIndex(event);
+      if (index === null) return;
       if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')) return;
       event.preventDefault();
-      location.hash = PAGES[index]!.id;
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('.rail a[aria-current="page"]')?.focus());
+      const target = PAGES[index]!;
+      location.hash = target.id;
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`.rail a[href="#${target.id}"]`)?.focus());
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -82,8 +83,8 @@ export function App() {
               <a
                 href={`#${p.id}`}
                 aria-current={page === p.id ? 'page' : undefined}
-                title={`Alt+${index + 1}`}
-                aria-keyshortcuts={`Alt+${index + 1}`}
+                title={`Alt+Shift+${index + 1}`}
+                aria-keyshortcuts={`Alt+Shift+${index + 1}`}
               >
                 <Icon name={p.icon} />
                 <span>{p.label}</span>
@@ -92,7 +93,7 @@ export function App() {
             </li>
           ))}
         </ul>
-        <p className="rail-note small">Works locally with optional job sync. Alt+1–5 switches sections.</p>
+        <p className="rail-note small">Works locally with optional job sync. Alt+Shift+1–5 switches sections.</p>
       </nav>
       <main className="main">
         {backupDue && page !== 'settings' && (

@@ -526,66 +526,121 @@ function comboboxValue(el: HTMLElement): string {
   return (el as HTMLInputElement).value?.trim() ?? '';
 }
 
-/** One control's value before a fill, for the undo offered right after it. */
-interface FormStateField {
+/** One native control's value in a form snapshot. */
+interface NativeFieldState {
   el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+  label: string;
   value?: string;
   checked?: boolean;
-  hadFiles?: boolean;
+  /** File names only: an undo can clear an attached file but never put an old one back. */
+  files?: string[];
+}
+
+/** A custom ARIA widget (button/listbox picker, Workday prompt) whose rendered choice is read, not written. */
+interface CustomFieldState {
+  key: string;
+  label: string;
+  value: string;
+  read: () => string;
 }
 
 export interface FormState {
-  fields: FormStateField[];
+  fields: NativeFieldState[];
+  custom: CustomFieldState[];
+}
+
+export interface RestoreResult {
+  /** Controls put back to their pre-fill value. */
+  restored: number;
+  /** Changes Undo cannot reverse, by field label. */
+  skipped: string[];
+}
+
+const fileNames = (el: HTMLInputElement) => Array.from(el.files ?? [], (file) => file.name);
+const filesKey = (files: string[] | undefined) => (files ?? []).join('\n');
+
+function customKey(t: Target): string {
+  return `${t.kind}:${t.el.id || t.el.getAttribute('name') || t.question}`;
 }
 
 /**
- * The values of every control a fill can touch, for undoing that fill. File inputs record only
- * whether they held a file: Jobfill clears the ones it attached and never detaches a file the
- * applicant chose.
+ * Every control a fill can touch, with its value and, for custom pickers, what they display.
+ * Compare the state before a fill with the state after it: only controls the fill changed are
+ * candidates for undo.
  */
 export function captureFormState(doc: Document, opts: EngineOptions = {}): FormState {
   const seen = new Set<Element>();
-  const fields: FormStateField[] = [];
-  const add = (el: Element) => {
+  const fields: NativeFieldState[] = [];
+  const custom: CustomFieldState[] = [];
+  const add = (el: Element, label: string) => {
     if (seen.has(el)) return;
     seen.add(el);
     if (el instanceof HTMLInputElement) {
       const type = el.type.toLowerCase();
       if (SKIP_TYPES.has(type)) return;
       if (type === 'file') {
-        fields.push({ el, hadFiles: !!el.files?.length });
+        fields.push({ el, label, files: fileNames(el) });
         return;
       }
       if (type === 'radio' || type === 'checkbox') {
-        fields.push({ el, checked: el.checked });
+        fields.push({ el, label, checked: el.checked });
         return;
       }
-      fields.push({ el, value: el.value });
+      fields.push({ el, label, value: el.value });
       return;
     }
-    if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) fields.push({ el, value: el.value });
+    if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) fields.push({ el, label, value: el.value });
   };
 
   for (const t of analyse(doc, opts).targets) {
-    if (t.kind === 'radio' || t.kind === 'checkgroup') {
-      for (const input of t.group) add(input);
+    const label = labelOf(t);
+    if (t.kind === 'combobox' || t.kind === 'prompt') {
+      // The widget's own DOM is driven by the site; capture what it shows so Undo can say what it cannot reverse.
+      custom.push({ key: customKey(t), label, value: currentValue(t), read: () => currentValue(t) });
       continue;
     }
-    add(t.el);
+    if (t.kind === 'radio' || t.kind === 'checkgroup') {
+      for (const input of t.group) add(input, label);
+      continue;
+    }
+    add(t.el, label);
     // A flow's date or prompt target can be a container holding several inputs.
-    for (const inner of Array.from(t.el.querySelectorAll('input, select, textarea'))) add(inner);
+    for (const inner of Array.from(t.el.querySelectorAll('input, select, textarea'))) add(inner, label);
   }
-  return { fields };
+  return { fields, custom };
 }
 
-/** Put every control back the way captureFormState found it. Returns how many changed. */
-export function restoreFormState(state: FormState): number {
-  let changed = 0;
-  for (const field of state.fields) {
-    const { el } = field;
-    if (!el.isConnected) continue;
+function nativeChanged(before: NativeFieldState, after: NativeFieldState): boolean {
+  const el = before.el;
+  if (el instanceof HTMLInputElement && el.type === 'file') return filesKey(before.files) !== filesKey(after.files);
+  if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) return before.checked !== after.checked;
+  return before.value !== after.value;
+}
+
+function nativeStillMatches(el: NativeFieldState['el'], after: NativeFieldState): boolean {
+  if (el instanceof HTMLInputElement && el.type === 'file') return filesKey(fileNames(el)) === filesKey(after.files);
+  if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) return el.checked === after.checked;
+  return el.value === after.value;
+}
+
+/**
+ * Put back the controls this fill changed and the owner has not touched since. A user edit after the
+ * fill leaves its field alone, and custom widgets are reported as skipped rather than claimed.
+ */
+export function restoreFormState(before: FormState, after: FormState): RestoreResult {
+  const afterByEl = new Map(after.fields.map((field) => [field.el, field]));
+  const skipped: string[] = [];
+  let restored = 0;
+
+  for (const b of before.fields) {
+    const a = afterByEl.get(b.el);
+    if (!a || !b.el.isConnected || !nativeChanged(b, a)) continue;
+    const el = b.el;
+    // An edit made after the fill wins: Undo only reverses what the fill itself did.
+    if (!nativeStillMatches(el, a)) continue;
+
     if (el instanceof HTMLInputElement && el.type === 'file') {
-      if (!field.hadFiles && el.files?.length) {
+      if (!b.files?.length && a.files?.length) {
         el.value = '';
         // Some engines keep the file list after clearing the value; a fresh DataTransfer empties it.
         if (el.files?.length) {
@@ -596,31 +651,49 @@ export function restoreFormState(state: FormState): number {
           }
         }
         fire(el, 'change');
-        changed++;
+        restored++;
+      } else {
+        // An old file cannot be put back into the input.
+        skipped.push(b.label);
       }
       continue;
     }
+
     if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) {
-      if (el.checked === field.checked) continue;
-      el.checked = field.checked!;
+      el.checked = b.checked!;
       fire(el, 'input');
       fire(el, 'change');
-      changed++;
+      restored++;
       continue;
     }
-    if (el.value === field.value) continue;
+
     if (el instanceof HTMLSelectElement) {
-      // An option the page replaced since the fill can't be restored; leave that control alone.
-      if (!Array.from(el.options).some((option) => option.value === field.value)) continue;
-      el.value = field.value!;
+      // An option the page replaced since the fill can't be restored; say so instead of counting it.
+      if (!Array.from(el.options).some((option) => option.value === b.value)) {
+        skipped.push(b.label);
+        continue;
+      }
+      el.value = b.value!;
       fire(el, 'input');
       fire(el, 'change');
-    } else {
-      setNativeValue(el, field.value!);
+      restored++;
+      continue;
     }
-    changed++;
+
+    setNativeValue(el, b.value!);
+    restored++;
   }
-  return changed;
+
+  // Custom pickers are re-driven by the site, not writable here. Report only those the fill changed
+  // and that still hold its choice, so the toast never claims a field came back when it didn't.
+  const afterCustom = new Map(after.custom.map((field) => [field.key, field]));
+  for (const b of before.custom) {
+    const a = afterCustom.get(b.key);
+    if (!a || a.value === b.value) continue;
+    if (a.read() === a.value) skipped.push(b.label);
+  }
+
+  return { restored, skipped };
 }
 
 const FILLED_STYLE = '2px solid #2F9461';
