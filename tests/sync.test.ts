@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { syncApplication } from '../src/lib/sync-protocol';
 import type { SyncMutation } from '../src/lib/sync-protocol';
 import type { Application } from '../src/lib/types';
 
@@ -327,7 +328,14 @@ it('reports a server behind a proxy that is down as unreachable and pushes the q
   expect(engine.isUnreachable(back)).toBe(false);
 });
 
-it('sends an extension undo through the existing upsert, with the reverted status and history', async () => {
+it('pins the synced job fields named in PRODUCT.md', () => {
+  expect(Object.keys(syncApplication.shape)).toEqual([
+    'id', 'company', 'title', 'location', 'url', 'urlKey', 'source', 'status', 'appliedAt',
+    'createdAt', 'updatedAt', 'notes', 'history', 'undid',
+  ]);
+});
+
+it('sends an extension undo as an upsert with the exact undone event as its marker', async () => {
   const engine = await import('../src/lib/sync-client');
   const pushed: SyncMutation[] = [];
   fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
@@ -347,10 +355,27 @@ it('sends an extension undo through the existing upsert, with the reverted statu
   expect(pushed.map((mutation) => mutation.kind === 'upsert' && mutation.job.status)).toEqual(['applied', 'interviewing']);
   pushed.length = 0;
 
-  const undone = await engine.editLocalApplication({ kind: 'undo', id: saved.id });
+  const undone = await engine.editLocalApplication({ kind: 'undo', id: saved.id, expected: 'interviewing' });
   await engine.kickSync();
   expect(undone).toMatchObject({ status: 'applied' });
-  expect(pushed).toMatchObject([{ kind: 'upsert', job: { id: saved.id, status: 'applied', history: [{ status: 'applied', at: expect.any(Number) }] } }]);
-  // The undone change is not in what travels: no new mutation kind, just the job.
-  expect((storage.get('applications') as Application[])[0]?.history.map((entry) => entry.status)).toEqual(['applied']);
+  expect(pushed).toMatchObject([{
+    kind: 'upsert',
+    job: {
+      id: saved.id,
+      status: 'applied',
+      history: [{ status: 'applied', at: expect.any(Number) }],
+      undid: { status: 'interviewing', at: expect.any(Number) },
+    },
+  }]);
+  // The marker is in the queue item only, and is gone with it after the push.
+  const stored = (storage.get('applications') as Application[])[0];
+  expect(stored?.history.map((entry) => entry.status)).toEqual(['applied']);
+  expect(stored).not.toHaveProperty('undid');
+
+  // A later ordinary edit never carries the marker again.
+  pushed.length = 0;
+  await engine.editLocalApplication({ kind: 'update', id: saved.id, patch: { notes: 'Later' } });
+  await engine.kickSync();
+  expect(pushed).toHaveLength(1);
+  expect(pushed[0]).not.toHaveProperty('job.undid');
 });

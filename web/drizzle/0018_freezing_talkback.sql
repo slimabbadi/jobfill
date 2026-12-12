@@ -1,0 +1,1 @@
+ALTER TABLE "superseded_status_events" ADD COLUMN "reason" text DEFAULT 'corrected' NOT NULL;

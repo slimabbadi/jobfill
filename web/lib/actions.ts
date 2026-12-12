@@ -8,11 +8,11 @@ import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
 import { getAuth, requireOwner } from './auth';
 import { addActivity, completeActivity, deleteActivity, reopenActivity, updateActivity, readActivity } from './activities';
-import { restoreJobs } from './bulk';
+import { restoreIgnoredFound, restoreJobs } from './bulk';
 import { dayMoment } from './dates';
 import { db } from './db';
 import { createDeviceToken, revokeDeviceToken } from './device-tokens';
-import { acceptEmail, addFound, foundEmailEvidence, ignoreFound, ignoreEmail, rematchCached, restoreIgnoredFound } from './emails';
+import { acceptEmail, addFound, foundEmailEvidence, ignoreFound, ignoreEmail, rematchCached } from './emails';
 import { forgetAccount, getAccount, gmailClient, revoke, unseal } from './gmail-account';
 import { JUDGES } from './db/schema';
 import { availableJudges, chooseJudge, currentJudge } from './judge';
@@ -110,6 +110,14 @@ export async function restoreTrashAction(jobId: string): Promise<boolean> {
 export async function purgeTrashAction(jobId: string): Promise<boolean> {
   await requireOwner();
   const purged = await store.purgeJob(db, id.parse(jobId));
+  refresh();
+  return purged;
+}
+
+/** Empties Trash. Every deleted job with content becomes a blank marker, so it cannot come back. */
+export async function emptyTrashAction(): Promise<number> {
+  await requireOwner();
+  const purged = await store.emptyTrash(db);
   refresh();
   return purged;
 }

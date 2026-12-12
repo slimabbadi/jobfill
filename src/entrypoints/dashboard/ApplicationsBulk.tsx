@@ -32,6 +32,8 @@ export function ApplicationsBulk({ apps, picks, total, onNotice }: {
     setBusy(true);
     try {
       await task();
+    } catch {
+      onNotice({ text: 'That didn’t save. Check your browser and try again.', failed: true });
     } finally {
       setBusy(false);
     }
@@ -45,10 +47,10 @@ export function ApplicationsBulk({ apps, picks, total, onNotice }: {
     onNotice({
       text: `${plural(moving.length, 'job')} moved to ${STATUS_LABEL[to]}.`,
       // Putting the date sent back too, so a job moved to Saved and back keeps it.
-      undo: async () => {
+      undo: () => run(async () => {
         for (const a of moving) await updateApplication(a.id, { status: a.status, appliedAt: a.appliedAt });
         onNotice({ text: `Moved ${plural(moving.length, 'job')} back.` });
-      },
+      }),
     });
   });
 
@@ -60,11 +62,11 @@ export function ApplicationsBulk({ apps, picks, total, onNotice }: {
     onNotice({
       text: `${plural(gone.length, 'job')} deleted.`,
       // A deleted job's id stays deleted on the server, so it comes back under a new one.
-      undo: async () => {
+      undo: () => run(async () => {
         const now = Date.now();
         for (const a of gone) await addApplication({ ...a, id: id(), updatedAt: now });
         onNotice({ text: `Brought back ${plural(gone.length, 'job')}.` });
-      },
+      }),
     });
   });
 

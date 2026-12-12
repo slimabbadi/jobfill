@@ -4,8 +4,8 @@ import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay } from '@/lib/dates';
 import { extractJob, urlKey } from '@/lib/job';
 import { lastActivityAt, safePostingUrl } from '@/lib/list-view';
-import { addApplication, deleteApplication, id, undoApplication, undoStatus, updateApplication } from '@/lib/store';
-import { norm } from '@/lib/text';
+import { addApplication, deleteApplication, id, updateApplication } from '@/lib/store';
+import { duplicateOf } from '@/lib/duplicate';
 
 interface Draft {
   url: string;
@@ -40,15 +40,13 @@ function draftOf(app: Application | null): Draft {
   };
 }
 
-export function AppDrawer({ app, others, onClose, onStatusChanged, onNoticed }: {
+export function AppDrawer({ app, others, onClose, onStatusChanged }: {
   app: Application | null;
   /** Every saved job, so an edit can show the one it would duplicate before it saves. */
   others: Application[];
   onClose: () => void;
   /** Called after a save that moved the job, so the page can offer Undo. */
   onStatusChanged?: (app: Application, status: Status) => void;
-  /** A plain note for the page's toast, with no Undo of its own. */
-  onNoticed?: (text: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(app));
   const [reading, setReading] = useState(false);
@@ -87,19 +85,13 @@ export function AppDrawer({ app, others, onClose, onStatusChanged, onNoticed }: 
   }, []);
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
-    setDuplicate(null);
+    if (key === 'company' || key === 'title') setDuplicate(null);
     setDraft((d) => ({ ...d, [key]: value }));
   };
   const postingUrl = safePostingUrl(draft.url);
 
-  /** Another saved job with the same company and role, normalised; empty halves never match. */
-  function sameRole(): Application | undefined {
-    const company = norm(draft.company.trim());
-    const title = norm(draft.title.trim());
-    if (!company || !title) return undefined;
-    return others.find((other) => other.id !== app?.id
-      && norm(other.company) === company && norm(other.title) === title);
-  }
+  /** The saved job a changed company or role would duplicate; an unchanged pair never warns. */
+  const duplicateMatch = () => (app ? duplicateOf(draft, app, others) : undefined);
 
   useEffect(() => {
     if (!copied) return;
@@ -164,7 +156,7 @@ export function AppDrawer({ app, others, onClose, onStatusChanged, onNoticed }: 
       appliedAt: draft.status === 'saved' || draft.status === 'filled' ? undefined : appliedAt,
     };
     if (app) {
-      const twin = sameRole();
+      const twin = duplicateMatch();
       if (twin && !duplicate) {
         setDuplicate(twin);
         return;
@@ -194,21 +186,6 @@ export function AppDrawer({ app, others, onClose, onStatusChanged, onNoticed }: 
     if (!app || !confirm(`Delete ${app.title || 'this job'} at ${app.company}? This can’t be undone.`)) return;
     await deleteApplication(app.id);
     onClose();
-  }
-
-  const lastChange = app ? undoStatus(app) : undefined;
-
-  /** Takes back the latest status change, whichever surface it was made on. */
-  async function takeBack() {
-    if (!app || !lastChange) return;
-    try {
-      const undone = await undoApplication(app.id);
-      if (!undone) return;
-      onNoticed?.(`${app.company || app.title || 'The job'} is back in ${STATUS_LABEL[undone.status]}.`);
-      onClose();
-    } catch {
-      setFormMessage('That change wasn’t taken back. Try again.');
-    }
   }
 
   return (
@@ -324,14 +301,6 @@ export function AppDrawer({ app, others, onClose, onStatusChanged, onNoticed }: 
           {app && app.history.length > 0 && (
             <section className="history">
               <h3>History</h3>
-              {lastChange && (
-                <p className="hint">
-                  The last change moved this job to {STATUS_LABEL[app.status]}.{' '}
-                  <button type="button" className="btn quiet" onClick={() => void takeBack()}>
-                    Undo, back to {STATUS_LABEL[lastChange]}
-                  </button>
-                </p>
-              )}
               <ol>
                 {[...app.history].reverse().map((h, i) => (
                   <li key={i}>

@@ -112,7 +112,7 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
       undo: async () => {
         setUndoing(true);
         try {
-          const back = await undoApplication(app.id);
+          const back = await undoApplication({ id: app.id, expected: status });
           setNotice({
             text: back
               ? `${name} is back in ${STATUS_LABEL[back.status]}.`
@@ -198,10 +198,14 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
               <button
                 type="button"
                 disabled={undoing}
-                onClick={() => {
+                onClick={async () => {
                   const undo = notice.undo;
                   setNotice(null);
-                  void undo?.();
+                  try {
+                    await undo?.();
+                  } catch {
+                    setNotice({ text: 'That change wasn’t taken back. Try again.', failed: true });
+                  }
                 }}
               >
                 {undoing ? 'Undoing…' : 'Undo'}
@@ -274,7 +278,6 @@ export function Applications({ data, sync }: { data: StoreData; sync?: SyncStatu
           others={applications}
           onClose={() => setOpenId(null)}
           onStatusChanged={announce}
-          onNoticed={(text) => setNotice({ text })}
         />
       )}
     </>

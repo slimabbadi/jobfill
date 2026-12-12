@@ -16,7 +16,7 @@ interface Mail {
   jobId?: string;
   subject: string;
   kind: EmailKind;
-  state?: 'pending' | 'found' | 'accepted';
+  state?: 'pending' | 'found' | 'accepted' | 'ignored';
   from?: string;
   excerpt?: string;
   receivedAt?: number;

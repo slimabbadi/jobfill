@@ -20,6 +20,11 @@ export const syncApplication = z.object({
   updatedAt: time,
   notes: z.string().check(z.maxLength(20_000)),
   history: z.array(z.object({ status, at: time })),
+  /**
+   * Set only on a push that takes back a status change: the exact event it undid. The server
+   * removes that event while it is still the newest one; an older server ignores the field.
+   */
+  undid: z.optional(z.object({ status, at: time })),
 });
 
 export const syncMutation = z.discriminatedUnion('kind', [

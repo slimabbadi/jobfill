@@ -79,25 +79,30 @@ async function mergeHistory(
 }
 
 /**
- * An extension Undo takes the newest status event out of the job's own history and sends the rest
- * through the ordinary upsert. The server then holds exactly one event more than the edit lists,
- * and the edit's status is the one just before it: that event is the undo. Only that shape is
- * removed (and remembered, so a stale push cannot bring it back). Histories that disagree in any
- * other way are left alone, so an edit made after the change is never overwritten.
+ * Takes back the one event an undo push names, and only when that event is still the newest one on
+ * the server and the push is going back to the status before it. Anything else ignores the marker
+ * and lets the ordinary last-write-wins merge run, so an older or racing edit cannot delete a
+ * change it never saw. The event's moment is remembered so a stale push cannot add it back.
  */
-async function dropUndoneEvent(db: Db, id: string, incoming: Application, known: KnownEvent[]): Promise<boolean> {
-  if (!incoming.history.length || incoming.history.length + 1 !== known.length) return false;
-  const listed = new Set(incoming.history.map(({ status, at }) => `${status}:${at}`));
-  const missing = known.filter((event) => !listed.has(`${event.status}:${event.at.getTime()}`));
-  if (missing.length !== 1) return false;
-  const gone = missing[0]!;
-  // Only the newest event can be the one an undo took back.
-  const lastKnown = known.at(-1)!;
-  if (gone.id !== lastKnown.id) return false;
-  const lastListed = [...incoming.history].sort((a, b) => a.at - b.at).at(-1)!;
-  if (incoming.status !== lastListed.status || gone.status === incoming.status) return false;
-  await db.delete(statusEvents).where(and(eq(statusEvents.id, gone.id), eq(statusEvents.jobId, id)));
-  await supersede(db, id, [{ status: gone.status, at: gone.at }]);
+async function takeBackUndone(
+  db: Db,
+  id: string,
+  incoming: Application,
+  previous: Job,
+  known: KnownEvent[],
+  blocked: BlockedEvents,
+): Promise<boolean> {
+  const marker = incoming.undid;
+  if (!marker || previous.deletedAt) return false;
+  const target = known.find((event) => event.status === marker.status && event.at.getTime() === marker.at);
+  const newest = known.at(-1);
+  const before = known.at(-2);
+  if (!target || newest?.id !== target.id || before?.status !== incoming.status) return false;
+  // An undo newer than this event already spent the latest change; a second undo changes nothing.
+  if (blocked.undoneAt && blocked.undoneAt.getTime() >= target.at.getTime()) return false;
+  await db.delete(statusEvents).where(and(eq(statusEvents.id, target.id), eq(statusEvents.jobId, id)));
+  await supersede(db, id, [{ status: target.status, at: target.at }], 'undone');
+  blocked.keys.add(`${target.status}:${target.at.getTime()}`);
   return true;
 }
 
@@ -127,31 +132,22 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
   // A tombstone always belongs to a job that exists, so a new job needs no lookup.
   const blocked: BlockedEvents = previous
     ? await supersededEvents(db, id)
-    : { keys: new Set(), appliedAt: new Set(), appliedDays: new Set() };
+    : { keys: new Set(), appliedAt: new Set(), appliedDays: new Set(), undoneAt: null };
   // The owner corrected the date sent on the server. A device edit that carries the old day is
   // not newer for that field: keep the correction while taking the rest of the edit.
   if (previous && fields.appliedAt
     && (blocked.appliedAt.has(fields.appliedAt.getTime()) || blocked.appliedDays.has(dayOf(fields.appliedAt)))) {
     fields.appliedAt = previous.appliedAt;
   }
-  // A device that has not pulled an undo can still push the status it takes back. Its event is
-  // in the blocked set, so the job keeps the status the undo put back while the rest lands.
-  const pushedStatus = incoming.history
-    .filter((event) => event.status === incoming.status)
-    .sort((a, b) => b.at - a.at)[0];
-  if (previous && pushedStatus && blocked.keys.has(`${incoming.status}:${pushedStatus.at}`)) {
-    fields.status = previous.status;
-    fields.appliedAt = previous.appliedAt;
-  }
-
   const wins = !previous || incoming.updatedAt > previous.updatedAt.getTime();
   const timeline = previous ? await history(db, [id]) : [];
+  // Only a winning push may take an event back: the status it carries is the one being applied.
+  if (previous && wins) await takeBackUndone(db, id, incoming, previous, timeline, blocked);
   const createdAt = new Date(Math.min(incoming.createdAt, previous?.createdAt.getTime() ?? incoming.createdAt));
   if (!previous) {
     [previous] = await db.insert(jobs).values({ id, ...fields, createdAt }).returning();
   } else if (wins) {
     [previous] = await db.update(jobs).set({ ...fields, createdAt }).where(eq(jobs.id, id)).returning();
-    await dropUndoneEvent(db, id, incoming, timeline);
   }
   const events = [...incoming.history];
   if (!events.some((event) => event.status === incoming.status)) {

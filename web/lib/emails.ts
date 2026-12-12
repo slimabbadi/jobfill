@@ -22,7 +22,7 @@ export interface IncomingEmail {
   receivedAt: Date;
 }
 
-const KIND_STATUS: Record<EmailKind, Status | null> = {
+export const KIND_STATUS: Record<EmailKind, Status | null> = {
   received: 'applied',
   interview: 'interviewing',
   offer: 'offer',
@@ -452,39 +452,16 @@ export async function ignoredApplications(db: Db): Promise<IgnoredApplication[]>
 }
 
 /**
- * Brings ignored mail back. Each email only wakes if it is still ignored, so running it twice
- * restores nothing twice. When the owner already tracks that company and role, the email is filed
- * under that job instead of creating a second application; otherwise it waits in Found again.
+ * Moves a live job to the stage a found email shows, but only forward and only from the email's own
+ * time: an older application at the same company must not undo a later one's stage.
  */
-export function restoreIgnoredFound(db: Db, ids: string[]): Promise<{ restored: number; filed: number }> {
-  return writeJobs(db, async (tx) => {
-    const rows = await tx.select({ id: emails.id, company: emails.company, role: emails.role })
-      .from(emails)
-      .where(and(
-        inArray(emails.id, ids),
-        eq(emails.state, 'ignored'),
-        ne(emails.company, ''),
-        ne(emails.kind, 'unsorted'),
-      ))
-      .orderBy(asc(emails.receivedAt), asc(emails.id));
-    if (!rows.length) return { restored: 0, filed: 0 };
-    const live = await tx.select({ id: jobs.id, company: jobs.company, title: jobs.title })
-      .from(jobs).where(isNull(jobs.deletedAt));
-    let filed = 0;
-    for (const row of rows) {
-      const company = norm(row.company);
-      const role = norm(row.role);
-      // The same narrow match adds a job beside: company and role together, nothing wider.
-      const job = company && role
-        ? live.find((j) => norm(j.company) === company && norm(j.title) === role)
-        : undefined;
-      await tx.update(emails)
-        .set({ state: job ? 'accepted' : 'found', jobId: job?.id ?? null })
-        .where(and(eq(emails.id, row.id), eq(emails.state, 'ignored')));
-      if (job) filed++;
-    }
-    return { restored: rows.length, filed };
-  });
+export async function advanceFoundJob(tx: Db, jobId: string, status: Status | null, at: Date): Promise<boolean> {
+  if (!status) return false;
+  const [live] = await tx.select({ status: jobs.status, appliedAt: jobs.appliedAt })
+    .from(jobs).where(and(eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+  if (!live || !isLater(status, live.status) || (live.appliedAt && at < live.appliedAt)) return false;
+  await setStatus(tx, jobId, status, at);
+  return true;
 }
 
 /** Like addFound, and says whether the job is new or was already on the board. Job and emails commit together. */
@@ -504,16 +481,8 @@ export function addFoundJob(db: Db, ids: string[], company: string, role: string
       { company, title: role, location: '', url: '', notes: '', appliedAt: first.receivedAt },
       'applied',
     );
-    const status = KIND_STATUS[last.kind];
     // A new job is exactly this application; an existing one may be a different one at the same company.
-    const live = existed
-      ? (await tx.select({ status: jobs.status, appliedAt: jobs.appliedAt }).from(jobs).where(eq(jobs.id, id)))[0]
-      : { status: 'applied' as const, appliedAt: first.receivedAt };
-    // A found application only moves a job forward, and only from its own time: an older
-    // application at the same company must not undo a later one's stage.
-    const advances = !!status && !!live && isLater(status, live.status)
-      && (!live.appliedAt || last.receivedAt >= live.appliedAt);
-    if (advances) await setStatus(tx, id, status, last.receivedAt);
+    await advanceFoundJob(tx, id, KIND_STATUS[last.kind], last.receivedAt);
     await tx
       .update(emails)
       .set({ state: 'accepted', jobId: id })

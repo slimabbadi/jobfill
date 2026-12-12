@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import type { Status } from '@shared/types';
 import { STATUS_LABEL } from '@shared/types';
-import { purgeTrashAction, restoreTrashAction } from '@/lib/actions';
+import { emptyTrashAction, purgeTrashAction, restoreTrashAction } from '@/lib/actions';
 
 export interface TrashRow {
   id: string;
@@ -49,9 +49,25 @@ export function Trash({ rows }: { rows: TrashRow[] }) {
     });
   };
 
+  const empty = () => {
+    if (!confirm(`Delete all ${rows.length} ${rows.length === 1 ? 'job' : 'jobs'} in Trash for good? Their history, notes and schedule go too.`)) return;
+    start(async () => {
+      setMessage(null);
+      try {
+        const purged = await emptyTrashAction();
+        setMessage({ text: `${purged} ${purged === 1 ? 'job' : 'jobs'} deleted for good.` });
+      } catch {
+        setMessage({ text: 'Trash wasn’t emptied. Check your connection and try again.', failed: true });
+      }
+    });
+  };
+
   return (
     <>
       {message && <p className={message.failed ? 'problem' : 'hint'} role="status">{message.text}</p>}
+      <div className="row">
+        <button type="button" className="btn danger" disabled={busy} onClick={empty}>Empty Trash</button>
+      </div>
       <div className="replies" aria-busy={busy || undefined}>
         {rows.map((row) => (
           <section className="reply" key={row.id} aria-label={row.name}>

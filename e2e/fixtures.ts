@@ -66,7 +66,7 @@ export async function showLocalJobs(page: Page) {
 export interface FeedChange {
   kind: string;
   id?: string;
-  job?: { id: string; company: string; title: string; status: string };
+  job?: { id: string; company: string; title: string; status: string; history?: { status: string; at: number }[] };
 }
 
 /** Every change the server holds, following the feed's pages the way the extension does.

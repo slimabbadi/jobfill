@@ -161,14 +161,14 @@ it('takes back the latest status change in the local job store, without sync', a
   if (!saved) throw new Error('Expected the job to be saved');
   await editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'interviewing' } });
 
-  const undone = await editLocalApplication({ kind: 'undo', id: saved.id });
+  const undone = await editLocalApplication({ kind: 'undo', id: saved.id, expected: 'interviewing' });
   expect(undone).toMatchObject({ status: 'applied', history: [{ status: 'applied', at: expect.any(Number) }] });
   expect(storedApplications()).toEqual([undone]);
   // Local storage only: no sync state was ever set up.
   expect(storage.has('syncState')).toBe(false);
 
   // The only status change left is the application itself; nothing is left to take back.
-  expect(await editLocalApplication({ kind: 'undo', id: saved.id })).toBeUndefined();
+  expect(await editLocalApplication({ kind: 'undo', id: saved.id, expected: 'applied' })).toBeUndefined();
 });
 
 it('takes back only the newest change, and clears the date sent when it goes back to unsent', async () => {
@@ -177,10 +177,21 @@ it('takes back only the newest change, and clears the date sent when it goes bac
   await editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'applied' } });
   await editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'interviewing' } });
 
-  const back = await editLocalApplication({ kind: 'undo', id: saved.id });
+  const back = await editLocalApplication({ kind: 'undo', id: saved.id, expected: 'interviewing' });
   expect(back).toMatchObject({ status: 'applied', appliedAt: expect.any(Number) });
   expect(storedApplications()[0]?.history.map((entry) => entry.status)).toEqual(['saved', 'applied']);
-  // The same undo pressed again takes back the application, which was not sent.
-  expect(await editLocalApplication({ kind: 'undo', id: saved.id }))
-    .toMatchObject({ status: 'saved', appliedAt: undefined, history: [{ status: 'saved' }] });
+  // One undo per change: pressing it again does not rewind the application too.
+  expect(await editLocalApplication({ kind: 'undo', id: saved.id, expected: 'applied' })).toBeUndefined();
+  expect(storedApplications()[0]).toMatchObject({ status: 'applied' });
+});
+
+it('refuses an undo whose expected change is no longer the latest', async () => {
+  const saved = await editLocalApplication({ kind: 'record', job: localJob, status: 'applied' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  await editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'interviewing' } });
+  await editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'offer' } });
+
+  // A toast from the older change must not take back the newer one.
+  expect(await editLocalApplication({ kind: 'undo', id: saved.id, expected: 'interviewing' })).toBeUndefined();
+  expect(storedApplications()[0]).toMatchObject({ status: 'offer' });
 });
