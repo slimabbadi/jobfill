@@ -40,7 +40,10 @@ export function readPrepNote(form: FormData): { data: PrepNoteInput } | { messag
   return parsed.success ? { data: parsed.data } : { message: parsed.error.issues[0].message };
 }
 
-/** Every entry for one job, newest first, with only the columns the view draws. */
+/**
+ * Every entry for one job, newest first, with only the columns the view draws. A job the owner
+ * deleted reads as having no preparation left, like its schedule.
+ */
 export function listPrepNotes(db: Db, jobId: string) {
   return db.select({
     id: jobPrepNotes.id,
@@ -48,7 +51,9 @@ export function listPrepNotes(db: Db, jobId: string) {
     questions: jobPrepNotes.questions,
     createdAt: jobPrepNotes.createdAt,
     updatedAt: jobPrepNotes.updatedAt,
-  }).from(jobPrepNotes).where(eq(jobPrepNotes.jobId, jobId))
+  }).from(jobPrepNotes)
+    .innerJoin(jobs, eq(jobs.id, jobPrepNotes.jobId))
+    .where(and(eq(jobPrepNotes.jobId, jobId), isNull(jobs.deletedAt)))
     .orderBy(desc(jobPrepNotes.createdAt), desc(jobPrepNotes.id));
 }
 
@@ -75,6 +80,8 @@ export async function updatePrepNote(db: Db, jobId: string, id: string, input: P
 }
 
 export async function deletePrepNote(db: Db, jobId: string, id: string): Promise<boolean> {
+  // A deleted job shows no preparation, so it cannot be changed through its old page either.
+  if (!(await liveJob(db, jobId))) return false;
   const deleted = await db.delete(jobPrepNotes)
     .where(and(eq(jobPrepNotes.id, id), eq(jobPrepNotes.jobId, jobId)))
     .returning({ id: jobPrepNotes.id });

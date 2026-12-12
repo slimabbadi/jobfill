@@ -42,6 +42,21 @@ describe('filling in a follow-up template', () => {
     }
   });
 
+  it('leaves no dangling preposition in the subject when the company or role is empty', () => {
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.de, { company: '', role: 'Senior Engineer' }).subject)
+      .toBe('Rückfrage zu meiner Bewerbung als Senior Engineer');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.de, { company: 'Acme GmbH', role: '' }).subject)
+      .toBe('Rückfrage zu meiner Bewerbung bei Acme GmbH');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.de, { company: '', role: '' }).subject)
+      .toBe('Rückfrage zu meiner Bewerbung');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.en, { company: '', role: 'Senior Engineer' }).subject)
+      .toBe('Following up on my application for Senior Engineer');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.en, { company: 'Acme GmbH', role: '' }).subject)
+      .toBe('Following up on my application at Acme GmbH');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.en, { company: '', role: '' }).subject)
+      .toBe('Following up on my application');
+  });
+
   it('keeps braces the owner wrote that are not placeholders', () => {
     const filled = fillTemplate(
       { subject: 'Frage zu {role}', body: 'Gehalt: {salary}\nBei {company}.' },

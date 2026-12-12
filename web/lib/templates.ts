@@ -60,6 +60,28 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: FollowUpTemplates = {
 
 const PLACEHOLDER = /\{(company|role|link)\}/g;
 
+/** Words that introduce a placeholder in the shipped templates, in both languages. */
+const PREPOSITIONS = 'als|bei|für|von|zu|at|for|of|to';
+
+/**
+ * The subject is one line, so the body's line-dropping rule cannot apply. A missing value instead
+ * takes the word that introduces it, so "… als {role} bei {company}" with no company reads
+ * "… als Senior Engineer" and never "… als Senior Engineer bei ".
+ */
+function fillSubject(subject: string, lookup: (name: string) => string): string {
+  let text = subject.replace(/\r\n?/g, ' ');
+  for (const name of TEMPLATE_PLACEHOLDERS) {
+    if (lookup(name)) continue;
+    text = text.replace(new RegExp(`\\s+(?:${PREPOSITIONS})\\s*\\{${name}\\}`, 'gi'), '');
+    text = text.replace(`{${name}}`, '');
+  }
+  return text
+    .replace(PLACEHOLDER, (_, name: string) => lookup(name))
+    .replace(new RegExp(`\\s+(?:${PREPOSITIONS})\\s*$`, 'i'), '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Fills a template with the job's own words. A body line that names something this job doesn't have
  * — usually the posting link — is left out instead of leaving a dangling "here:" behind. Unknown
@@ -76,7 +98,7 @@ export function fillTemplate(template: FollowUpTemplate, values: Partial<Templat
     .map(fill)
     .join('\n')
     .trim();
-  return { subject: fill(template.subject.replace(/\r\n?/g, ' ')).replace(/\s+/g, ' ').trim(), body };
+  return { subject: fillSubject(template.subject, lookup), body };
 }
 
 /** What Copy puts on the clipboard: the subject, then the body. */

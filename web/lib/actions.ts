@@ -19,7 +19,7 @@ import { CHANNEL, notify } from './live';
 import { parseJobReference, type JobReferenceSaveResult } from './job-reference';
 import { saveJobReference } from './references';
 import { addPrepNote, deletePrepNote, readPrepNote, updatePrepNote } from './prep';
-import { storeFollowUpTemplates } from './template-store';
+import { importFollowUpTemplates, storeFollowUpTemplates } from './template-store';
 import type { TemplatesSaveResult } from './templates';
 import * as store from './jobs';
 
@@ -206,16 +206,20 @@ export async function ignoreEmailAction(emailId: string): Promise<void> {
   refresh();
 }
 
-export async function importAction(jobs: unknown): Promise<string> {
+export async function importAction(jobs: unknown, templates?: unknown): Promise<string> {
   await requireOwner();
   const parsed = store.backupJobs.safeParse(jobs);
   if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
   const { added, skipped, filled } = await store.importJobs(db, parsed.data);
+  // Imported before the pages are refreshed, so Settings shows what the file brought.
+  const templatesResult = templates === undefined ? undefined : await importFollowUpTemplates(db, templates);
   await rematchCached(db, undefined, await currentJudge(db));
   refresh();
   let message = `Added ${added} ${added === 1 ? 'job' : 'jobs'}.`;
   if (skipped) message += ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.`;
-  if (filled) message += ` Posting details and schedule were added where they were missing, for ${filled} of ${skipped === 1 ? 'it' : 'them'}.`;
+  if (filled) message += ` Posting details, schedule and preparation were added where they were missing, for ${filled} of ${skipped === 1 ? 'it' : 'them'}.`;
+  if (templatesResult === 'imported') message += ' Follow-up templates were imported.';
+  if (templatesResult === 'invalid') message += ' The follow-up templates in the file are damaged, so the ones here were kept.';
   return message;
 }
 

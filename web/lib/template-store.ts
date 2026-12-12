@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import type { Db } from './db';
 import { appSettings } from './db/schema';
 import { parseFollowUpTemplates, templatesOrDefaults } from './templates';
@@ -21,4 +22,19 @@ export async function storeFollowUpTemplates(db: Db, input: unknown): Promise<Te
   if (!parsed.ok) return parsed;
   await saveFollowUpTemplates(db, parsed.value);
   return { ok: true, value: parsed.value };
+}
+
+/**
+ * An export carries the templates so another server reads the same words. They fill in only when
+ * this install has none, like a job's saved details, and a damaged block is reported instead of
+ * replacing working templates.
+ */
+export async function importFollowUpTemplates(db: Db, input: unknown): Promise<'imported' | 'kept' | 'invalid'> {
+  const parsed = parseFollowUpTemplates(input);
+  if (!parsed.ok) return 'invalid';
+  const [row] = await db.select({ templates: appSettings.followUpTemplates }).from(appSettings).limit(1);
+  if (row?.templates) return 'kept';
+  if (row) await db.update(appSettings).set({ followUpTemplates: parsed.value }).where(eq(appSettings.id, 'app'));
+  else await db.insert(appSettings).values({ id: 'app', followUpTemplates: parsed.value });
+  return 'imported';
 }

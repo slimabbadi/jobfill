@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildEventIcs, escapeText, foldLine, icsDateTime, icsFileName } from '@/lib/ics';
-import { dayTimeIn, zonedMoment } from '@/lib/zone';
+import { addDays, dayTimeIn, timedEnd, zonedMoment } from '@/lib/zone';
 
 const octets = (line: string) => new TextEncoder().encode(line).length;
 const lines = (file: string) => file.split('\r\n');
@@ -8,18 +8,18 @@ const lines = (file: string) => file.split('\r\n');
 const unfold = (file: string) => file.replace(/\r\n /g, '');
 
 describe('an interview as an .ics file', () => {
-  it('writes a normal event in UTC, with escaped text and CRLF line breaks', () => {
+  it('writes a normal event in UTC, with escaped text, a sequence and CRLF line breaks', () => {
     // 14:30 in Berlin is 13:30 UTC in December and 12:30 UTC in July.
     const start = zonedMoment('2026-12-15', '14:30', 'Europe/Berlin')!;
     const end = zonedMoment('2026-12-15', '15:30', 'Europe/Berlin')!;
     const file = buildEventIcs({
       uid: 'jobfill-interview-1',
       title: 'Interview: Senior Engineer (m/w/d) — Berlin',
-      start,
-      end,
+      timing: { kind: 'timed', start, end },
       location: 'Acme GmbH, Mitte; 3rd floor',
       description: 'Ask about the team, on-call; and the roadmap.\nBring notes, questions and references.',
       stamp: new Date('2026-12-12T10:00:00Z'),
+      sequence: 2,
     });
 
     expect(file.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n')).toBe(true);
@@ -31,6 +31,7 @@ describe('an interview as an .ics file', () => {
     expect(flat).toContain('BEGIN:VEVENT\r\n');
     expect(flat).toContain('UID:jobfill-interview-1\r\n');
     expect(flat).toContain('DTSTAMP:20261212T100000Z\r\n');
+    expect(flat).toContain('SEQUENCE:2\r\n');
     expect(flat).toContain('DTSTART:20261215T133000Z\r\n');
     expect(flat).toContain('DTEND:20261215T143000Z\r\n');
     expect(flat).toContain('SUMMARY:Interview: Senior Engineer (m/w/d) — Berlin\r\n');
@@ -41,24 +42,46 @@ describe('an interview as an .ics file', () => {
 
   it('leaves optional fields out instead of writing empty properties', () => {
     const start = zonedMoment('2026-12-15', '09:00', 'Europe/Berlin')!;
-    const file = buildEventIcs({ uid: 'jobfill-interview-2', title: 'Interview', start, stamp: new Date('2026-12-12T10:00:00Z') });
+    const file = buildEventIcs({
+      uid: 'jobfill-interview-2',
+      title: 'Interview',
+      timing: { kind: 'timed', start, end: new Date(start.getTime() + 3_600_000) },
+      stamp: new Date('2026-12-12T10:00:00Z'),
+    });
 
     const flat = unfold(file);
     expect(flat).toContain('DTSTART:20261215T080000Z\r\n');
     expect(flat).toContain('SUMMARY:Interview\r\n');
-    expect(flat).not.toContain('DTEND');
+    // The revision is always written, even at its first value.
+    expect(flat).toContain('SEQUENCE:0\r\n');
     expect(flat).not.toContain('LOCATION');
     expect(flat).not.toContain('DESCRIPTION');
     expect(lines(file)).not.toContain('LOCATION:');
     expect(lines(file)).not.toContain('DESCRIPTION:');
   });
 
+  it('writes an all-day interview as dates, ending the next day', () => {
+    const file = buildEventIcs({
+      uid: 'jobfill-interview-3',
+      title: 'Interview day',
+      timing: { kind: 'all-day', day: '2026-12-15' },
+      stamp: new Date('2026-12-12T10:00:00Z'),
+    });
+
+    const flat = unfold(file);
+    expect(flat).toContain('DTSTART;VALUE=DATE:20261215\r\n');
+    // DTEND is exclusive: a one-day event ends the next day.
+    expect(flat).toContain('DTEND;VALUE=DATE:20261216\r\n');
+    expect(flat).not.toContain('T000000Z');
+    expect(addDays('2026-12-15', 1)).toBe('2026-12-16');
+  });
+
   it('folds long lines at 75 octets without cutting a German character in half', () => {
     const title = 'Interview für die Stelle als Senior-Entwicklerin bei der Acme Gesellschaft für Gebäudetechnik — Gespräch mit dem Team und der Geschäftsführung';
     const file = buildEventIcs({
-      uid: 'jobfill-interview-3',
+      uid: 'jobfill-interview-4',
       title,
-      start: new Date('2026-12-15T13:30:00Z'),
+      timing: { kind: 'timed', start: new Date('2026-12-15T13:30:00Z'), end: new Date('2026-12-15T14:30:00Z') },
       stamp: new Date('2026-12-12T10:00:00Z'),
     });
 
@@ -71,8 +94,10 @@ describe('an interview as an .ics file', () => {
 });
 
 describe('the calendar format’s escaping and time zones', () => {
-  it('escapes backslashes, separators and line breaks', () => {
+  it('escapes backslashes, separators and line breaks, and drops control characters', () => {
     expect(escapeText('a\\b; c, d\ne\r\nf')).toBe('a\\\\b\\; c\\, d\\ne\\nf');
+    // NUL and the rest would break or hide the value; a tab is legal in TEXT.
+    expect(escapeText('one\u0000two\u0007\tthree')).toBe('onetwo\tthree');
   });
 
   it('folds a line at 75 octets and marks continuations with one space', () => {
@@ -95,11 +120,26 @@ describe('the calendar format’s escaping and time zones', () => {
     });
   });
 
+  it('rolls an end at or before the start into the next morning', () => {
+    const evening = timedEnd('2026-12-15', '23:30', '00:30', 'Europe/Berlin')!;
+    expect(evening.start.toISOString()).toBe('2026-12-15T22:30:00.000Z');
+    // 00:30 on 16 December in Berlin is 23:30 UTC on the 15th.
+    expect(evening.end.toISOString()).toBe('2026-12-15T23:30:00.000Z');
+    expect(evening.end.getTime() - evening.start.getTime()).toBe(3_600_000);
+
+    const midday = timedEnd('2026-12-15', '14:30', '15:30', 'Europe/Berlin')!;
+    expect(midday.end.toISOString()).toBe('2026-12-15T14:30:00.000Z');
+    // An end equal to the start is not a zero-length event; it is the next morning.
+    expect(timedEnd('2026-12-15', '14:30', '14:30', 'Europe/Berlin')!.end.getTime())
+      .toBeGreaterThan(midday.start.getTime());
+  });
+
   it('refuses an hour the clock skips and a time that is not a time', () => {
     // Berlin jumps from 02:00 to 03:00 on 29 March 2026.
     expect(zonedMoment('2026-03-29', '02:30', 'Europe/Berlin')).toBeNull();
     expect(zonedMoment('2026-12-15', '25:00', 'Europe/Berlin')).toBeNull();
     expect(zonedMoment('2026-02-30', '09:00', 'Europe/Berlin')).toBeNull();
+    expect(timedEnd('2026-03-29', '02:30', '03:30', 'Europe/Berlin')).toBeNull();
   });
 
   it('names the downloaded file by its day, with nothing about the company in it', () => {

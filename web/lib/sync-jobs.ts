@@ -8,18 +8,14 @@ import { appSettings, jobAliases, jobs, statusEvents } from './db/schema';
 import type { Job } from './db/schema';
 import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, supersededEvents, writeJobs } from './jobs';
 import type { BlockedEvents } from './jobs';
+import { sanitizePostingText } from './posting-text';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
 /**
- * The posting text is what the owner pasted, so it is kept as written except for the characters a
- * form could not show: Windows line endings become plain ones, and control characters are dropped
- * because Postgres cannot store NUL and the rest would hide text.
+ * The posting text is shared with the import path, so a pasted posting is cleaned in one place.
+ * See `sanitizePostingText`.
  */
-function sanitizePostingText(text: string): string {
-  return text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
-}
-
 function toChange(job: Job, events: Event[]): SyncChange {
   if (job.deletedAt) return { kind: 'delete', id: job.id };
   const { appliedAt, createdAt, updatedAt, deletedAt, revision, ...fields } = job;
@@ -88,6 +84,20 @@ async function mergeHistory(
 
 async function upsert(db: Db, id: string, previous: Job | undefined, incoming: Application) {
   const url = jobInput.shape.url.safeParse(incoming.url);
+  // Resolve a duplicate before reading `previous`: the posting text and its history belong to the
+  // job this change lands on, not to the id the device happened to send.
+  if (!previous) {
+    previous = await findDuplicate(
+      db,
+      url.success && url.data ? urlKey(url.data) : '',
+      incoming.company,
+      incoming.title,
+    );
+    if (previous) {
+      await db.insert(jobAliases).values({ id, jobId: previous.id });
+      id = previous.id;
+    }
+  }
   const fields = {
     company: incoming.company,
     title: incoming.title,
@@ -106,13 +116,6 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
     updatedAt: new Date(incoming.updatedAt),
     deletedAt: null,
   };
-  if (!previous) {
-    previous = await findDuplicate(db, fields.urlKey, fields.company, fields.title);
-    if (previous) {
-      await db.insert(jobAliases).values({ id, jobId: previous.id });
-      id = previous.id;
-    }
-  }
 
   // A tombstone always belongs to a job that exists, so a new job needs no lookup.
   const blocked: BlockedEvents = previous

@@ -41,7 +41,12 @@ it('downloads an uncached JSON file the import recognizes', async () => {
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
   expect(response.headers.get('content-disposition')).toMatch(/^attachment; filename="jobfill-jobs-\d{4}-\d{2}-\d{2}\.json"$/);
-  expect(await response.json()).toMatchObject({ format: 'jobfill-jobs', version: 2, applications: [] });
+  expect(await response.json()).toMatchObject({
+    format: 'jobfill-jobs',
+    version: 3,
+    templates: expect.objectContaining({ de: expect.any(Object), en: expect.any(Object) }),
+    applications: [],
+  });
 });
 
 it('downloads a CSV that spreadsheets open as text, without deleted jobs', async () => {

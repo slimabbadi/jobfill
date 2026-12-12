@@ -1,6 +1,7 @@
 import { viewer } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { exportCsv, exportFileName, exportJobs, exportJson } from '@/lib/export';
+import { readFollowUpTemplates } from '@/lib/template-store';
 
 const PRIVATE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 const TYPES = { json: 'application/json; charset=utf-8', csv: 'text/csv; charset=utf-8' } as const;
@@ -16,7 +17,10 @@ export async function GET(request: Request) {
   }
   const now = new Date();
   const applications = await exportJobs(db);
-  return new Response(format === 'json' ? exportJson(applications, now) : exportCsv(applications), {
+  const body = format === 'json'
+    ? exportJson(applications, now, await readFollowUpTemplates(db))
+    : exportCsv(applications);
+  return new Response(body, {
     headers: {
       ...PRIVATE,
       'content-type': TYPES[format],

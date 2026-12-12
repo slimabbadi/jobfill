@@ -50,3 +50,20 @@ export function zonedMoment(day: string, time: string, zone: string): Date | nul
   const shown = wallParts(at, zone);
   return shown.day === day && shown.time === time ? at : null;
 }
+
+/** A calendar day plus n days, counted in UTC so no time zone can shift it. */
+export function addDays(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * The two moments of a timed entry. An end at or before its start is the next morning, so an
+ * interview from 23:30 to 00:30 stays one event instead of becoming an impossible one.
+ */
+export function timedEnd(day: string, start: string, end: string, zone: string): { start: Date; end: Date } | null {
+  const from = zonedMoment(day, start, zone);
+  if (!from) return null;
+  const sameDay = zonedMoment(day, end, zone);
+  const to = sameDay && sameDay > from ? sameDay : zonedMoment(addDays(day, 1), end, zone);
+  return to && to > from ? { start: from, end: to } : null;
+}

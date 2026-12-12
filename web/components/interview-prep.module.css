@@ -61,6 +61,9 @@
 .export { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .exportFields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
 .wide { grid-column: 1 / -1; }
+.allDay { align-content: start; }
+.checkbox { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
+.checkbox input { width: 16px; height: 16px; accent-color: var(--accent); }
 
 /* Notes kept over time. */
 .field { display: grid; gap: 6px; min-width: 0; }
