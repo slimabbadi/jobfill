@@ -68,18 +68,18 @@ export function CsvImport() {
     try {
       const parsed = parseCsv(await chosen.text());
       if (!parsed.headers.length || !parsed.rows.length) {
+        reset();
         setMessage('That file has no rows to import. The first line must be the column names.');
-        reset();
       } else if (parsed.rows.length > MAX_CSV_ROWS) {
-        setMessage(`That file has more than ${MAX_CSV_ROWS} rows. Split it and import the parts.`);
         reset();
+        setMessage(`That file has more than ${MAX_CSV_ROWS} rows. Split it and import the parts.`);
       } else {
         setFile({ name: chosen.name, ...parsed });
         setMapping(mappingState(guessMapping(parsed.headers)));
       }
     } catch {
-      setMessage('That file couldn’t be read. Save it as a CSV and try again.');
       reset();
+      setMessage('That file couldn’t be read. Save it as a CSV and try again.');
     }
   }
 
@@ -171,7 +171,7 @@ export function CsvImport() {
           {CSV_FIELDS.map((field) => (
             <label className="field" key={field.key}>
               <span>{field.label}</span>
-              <select value={mapping[field.key]} onChange={(event) => change(field.key, event.target.value)}>
+              <select aria-label={field.label} value={mapping[field.key]} onChange={(event) => change(field.key, event.target.value)}>
                 <option value="">Not in this file</option>
                 {file.headers.map((header, index) => (
                   <option key={`${header}-${index}`} value={index}>
