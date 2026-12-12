@@ -537,6 +537,13 @@ describe('panel last fill', () => {
   });
 });
 
+/** The outline revealField sets, as the DOM serializes it (jsdom 31 and browsers write the color as rgb()). */
+function revealOutline(): string {
+  const probe = document.createElement('div');
+  probe.style.setProperty('outline', '3px solid #2450C8');
+  return probe.style.getPropertyValue('outline');
+}
+
 describe('revealField', () => {
   it('scrolls the field in under a sticky header, focuses it and outlines it', () => {
     const input = document.createElement('input');
@@ -549,7 +556,7 @@ describe('revealField', () => {
     expect(document.activeElement).toBe(input);
     expect(scroll).toHaveBeenCalledWith({ block: 'center', inline: 'nearest', behavior: 'smooth' });
     expect(input.style.getPropertyValue('scroll-margin-top')).toBe('96px');
-    expect(input.style.getPropertyValue('outline')).toBe('3px solid #2450C8');
+    expect(input.style.getPropertyValue('outline')).toBe(revealOutline());
   });
 
   it('uses the group container, not an arbitrary option, for a radio group', () => {
@@ -568,7 +575,7 @@ describe('revealField', () => {
 
     expect(document.activeElement).toBe(fieldset);
     expect(fieldset.getAttribute('tabindex')).toBe('-1');
-    expect(fieldset.style.getPropertyValue('outline')).toBe('3px solid #2450C8');
+    expect(fieldset.style.getPropertyValue('outline')).toBe(revealOutline());
   });
 
   it('skips smooth scrolling when reduced motion is asked for', () => {
