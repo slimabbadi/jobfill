@@ -12,9 +12,10 @@
     "build:firefox": "wxt build -b firefox",
     "zip": "wxt zip",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src/lib/fill.ts",
     "test": "vitest run",
     "postinstall": "wxt prepare",
-    "check": "pnpm -r --include-workspace-root run typecheck && bash deploy/tests/pi-update.test.sh && pnpm -r --include-workspace-root run test",
+    "check": "pnpm -r --include-workspace-root run typecheck && pnpm lint && bash deploy/tests/pi-update.test.sh && pnpm -r --include-workspace-root run test",
     "check:full": "pnpm check && pnpm e2e && node scripts/check-extension-size.mjs",
     "e2e": "playwright test"
   },
@@ -26,12 +27,16 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@babel/core": "^8.1.7",
+    "@babel/eslint-parser": "^8.1.7",
+    "@babel/plugin-syntax-typescript": "^8.1.5",
     "@playwright/test": "^1.65.2",
     "@types/chrome": "^0.3.10",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@wxt-dev/module-react": "^1.2.2",
+    "eslint": "^10.16.0",
     "fast-check": "4.11.0",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",

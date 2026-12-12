@@ -14,7 +14,7 @@ export type { SyncStatus } from './sync-status';
 export const SYNC_ALARM = 'job-sync';
 export const SYNC_RETRY = 'job-sync-retry';
 
-/** After this many failed manual runs in a row, Sync now reports the limit. Automatic sync never stops. */
+/** After this many failed runs in a row, Sync now reports the limit. Automatic sync never stops. */
 export const SYNC_RETRY_LIMIT = 5;
 export const retryLimitMessage = (failures: number) =>
   `Sync has failed ${failures} times in a row. Check your server; automatic sync keeps retrying in the background.`;

@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createElement, useState } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureAnswers, captureFormState, collectTargets, describePage, documentFor, fillPage, looksLikeApplication, restoreFormState, useFlow } from '../src/lib/fill';
@@ -719,7 +722,158 @@ describe('autofill undo', () => {
     expect($<HTMLInputElement>('input[value="alpha"]').checked).toBe(false);
   });
 
+  it('keeps same-named radio groups in two forms apart', async () => {
+    const group = (checked: string) => `
+      <fieldset><legend>Office</legend>
+        <label><input type="radio" name="office" value="alpha" ${checked === 'alpha' ? 'checked' : ''}> Alpha</label>
+        <label><input type="radio" name="office" value="beta" ${checked === 'beta' ? 'checked' : ''}> Beta</label>
+        <label><input type="radio" name="office" value="gamma"> Gamma</label>
+      </fieldset>`;
+    document.body.innerHTML = `<form>${group('alpha')}</form><form>${group('beta')}</form>`;
+
+    expect(collectTargets(document, opts).filter((target) => target.kind === 'radio')).toHaveLength(2);
+    const before = captureFormState(document, opts);
+    expect(before.fields.filter((field) => field.radioGroup)).toHaveLength(2);
+
+    await fillPage(document, { profile: {}, answers: [{ id: '1', question: 'Office', answer: 'Gamma', updatedAt: 0 }], overwrite: true }, opts);
+    const after = captureFormState(document, opts);
+
+    expect(restoreFormState(before, after)).toEqual({ restored: 2, skipped: [] });
+    const forms = Array.from(document.querySelectorAll('form'));
+    expect($<HTMLInputElement>('form:first-of-type input[value="alpha"]').checked).toBe(true);
+    expect(forms[1]!.querySelector<HTMLInputElement>('input[value="beta"]')!.checked).toBe(true);
+  });
+
+  it('restores controlled checkboxes and radios through the page’s own events', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    type State = { one: boolean; two: boolean; office: string };
+
+    function ControlledForm() {
+      const [state, setState] = useState<State>({ one: false, two: false, office: 'alpha' });
+      const box = (value: string, key: 'one' | 'two') => createElement(
+        'label',
+        { key: value },
+        createElement('input', {
+          type: 'checkbox', name: 'check', value, checked: state[key],
+          onChange: (event: { target: { checked: boolean } }) => setState({ ...state, [key]: event.target.checked }),
+        }),
+        ` ${value}`,
+      );
+      return createElement(
+        'form',
+        { 'data-state': JSON.stringify(state) },
+        createElement('fieldset', null, createElement('legend', null, 'Question D'), box('One', 'one'), box('Two', 'two')),
+        createElement(
+          'fieldset',
+          null,
+          createElement('legend', null, 'Question C'),
+          ...['alpha', 'beta', 'gamma'].map((value) => createElement(
+            'label',
+            { key: value },
+            createElement('input', {
+              type: 'radio', name: 'office', value, checked: state.office === value,
+              onChange: () => setState({ ...state, office: value }),
+            }),
+            ` ${value}`,
+          )),
+        ),
+      );
+    }
+
+    const container = document.createElement('div');
+    document.body.replaceChildren(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(createElement(ControlledForm)); });
+      const form = container.querySelector('form')!;
+      const state = () => JSON.parse(form.getAttribute('data-state') ?? '{}') as State;
+      const answers = [
+        { id: '1', question: 'Question D', answer: 'One', updatedAt: 0 },
+        { id: '2', question: 'Question C', answer: 'Beta', updatedAt: 0 },
+      ];
+      const before = captureFormState(document, opts);
+
+      await act(async () => { await fillPage(document, { profile: {}, answers, overwrite: true }, opts); });
+      expect(state()).toEqual({ one: true, two: false, office: 'beta' });
+      const after = captureFormState(document, opts);
+
+      await act(async () => { restoreFormState(before, after); });
+      // Property writes would leave React's state at the filled values.
+      expect(state()).toEqual({ one: false, two: false, office: 'alpha' });
+    } finally {
+      await act(async () => { root.unmount(); });
+    }
+  });
+
+  it('reports a changed field the page removed instead of claiming nothing changed', async () => {
+    document.body.innerHTML = '<form><label for="first">First name</label><input id="first"></form>';
+    const before = captureFormState(document, opts);
+    await fillPage(document, { profile: { firstName: 'Ada' }, answers: [], overwrite: true }, opts);
+    $<HTMLInputElement>('#first').remove();
+    const after = captureFormState(document, opts);
+
+    const result = restoreFormState(before, after);
+
+    expect(result).toEqual({ restored: 0, skipped: ['First name'] });
+  });
+
+  it('reports a field the page replaced instead of claiming nothing changed', async () => {
+    document.body.innerHTML = '<form><label for="first">First name</label><input id="first"></form>';
+    const before = captureFormState(document, opts);
+    await fillPage(document, { profile: { firstName: 'Ada' }, answers: [], overwrite: true }, opts);
+    const old = $<HTMLInputElement>('#first');
+    old.replaceWith(old.cloneNode() as HTMLInputElement);
+    const after = captureFormState(document, opts);
+
+    const result = restoreFormState(before, after);
+
+    // The keyed field is still restorable on its live replacement.
+    expect(result).toEqual({ restored: 1, skipped: [] });
+    expect($<HTMLInputElement>('#first').value).toBe('');
+  });
+
+  it('reports a radio group whose members were regrouped', async () => {
+    document.body.innerHTML = `
+      <form>
+        <fieldset><legend>Which office?</legend>
+          <label><input type="radio" name="office" value="alpha" checked> Alpha</label>
+          <label><input type="radio" name="office" value="beta"> Beta</label>
+        </fieldset>
+      </form>`;
+    const before = captureFormState(document, opts);
+    await fillPage(document, { profile: {}, answers: [{ id: '1', question: 'Which office?', answer: 'Beta', updatedAt: 0 }], overwrite: true }, opts);
+    const fieldset = document.querySelector('fieldset')!;
+    fieldset.insertAdjacentHTML('afterbegin', '<label><input type="radio" name="office" value="gamma"> Gamma</label>');
+    const after = captureFormState(document, opts);
+
+    const result = restoreFormState(before, after);
+
+    expect(result).toEqual({ restored: 0, skipped: ['Which office?'] });
+  });
+
   it('restores a radio group the fill answered', async () => {
+    document.body.innerHTML = `
+      <form>
+        <fieldset>
+          <legend>Will you require visa sponsorship?</legend>
+          <label><input type="radio" name="sponsor" value="yes" checked> Yes</label>
+          <label><input type="radio" name="sponsor" value="no"> No</label>
+        </fieldset>
+      </form>`;
+    const before = captureFormState(document, opts);
+
+    await fillPage(document, { ...data, profile: { needsSponsorship: 'no' }, overwrite: true }, opts);
+    const yes = $<HTMLInputElement>('input[value="yes"]');
+    const no = $<HTMLInputElement>('input[value="no"]');
+    expect(no.checked).toBe(true);
+    const after = captureFormState(document, opts);
+
+    expect(restoreFormState(before, after)).toEqual({ restored: 1, skipped: [] });
+    expect(yes.checked).toBe(true);
+    expect(no.checked).toBe(false);
+  });
+
+  it('reports a radio fill it cannot un-pick because nothing was checked before', async () => {
     document.body.innerHTML = `
       <form>
         <fieldset>
@@ -731,13 +885,10 @@ describe('autofill undo', () => {
     const before = captureFormState(document, opts);
 
     await fillPage(document, { ...data, profile: { needsSponsorship: 'no' } }, opts);
-    const no = $<HTMLInputElement>('input[value="no"]');
-    expect(no.checked).toBe(true);
     const after = captureFormState(document, opts);
 
-    expect(restoreFormState(before, after)).toEqual({ restored: 1, skipped: [] });
-    expect(no.checked).toBe(false);
-    expect($<HTMLInputElement>('input[value="yes"]').checked).toBe(false);
+    expect(restoreFormState(before, after)).toEqual({ restored: 0, skipped: ['Will you require visa sponsorship?'] });
+    expect($<HTMLInputElement>('input[value="no"]').checked).toBe(true);
   });
 });
 
@@ -747,7 +898,7 @@ describe('autofill undo properties', () => {
       text: fc.record({ before: fc.constantFrom('', 'old'), fill: fc.stringMatching(/^[a-z]{4,8}$/), edit: fc.boolean() }),
       select: fc.record({ before: fc.constantFrom('', 'a', 'b'), fill: fc.constantFrom('a', 'b', 'c'), edit: fc.boolean() }),
       radio: fc.record({ fill: fc.constantFrom('alpha', 'beta', 'gamma'), edit: fc.boolean() }),
-      check: fc.record({ before: fc.boolean(), fill: fc.constantFrom('One', 'Two'), edit: fc.boolean() }),
+      check: fc.record({ before: fc.boolean(), fill: fc.constantFrom('One', 'Two', 'Three'), edit: fc.boolean() }),
     });
 
     await fc.assert(fc.asyncProperty(scenario, async ({ text, select, radio, check }) => {
@@ -765,6 +916,7 @@ describe('autofill undo properties', () => {
           <fieldset><legend>Question D</legend>
             <label><input type="checkbox" name="check" value="one"> One</label>
             <label><input type="checkbox" name="check" value="two"> Two</label>
+            <label><input type="checkbox" name="check" value="three"> Three</label>
           </fieldset>
         </form>`;
       const input = $<HTMLInputElement>('#text');
@@ -774,7 +926,7 @@ describe('autofill undo properties', () => {
 
       input.value = text.before;
       selectEl.value = select.before;
-      checks[0]!.checked = check.before;
+      checks[2]!.checked = check.before;
 
       const labels = { a: 'Alpha', b: 'Beta', c: 'Charlie' } as const;
       const answers = [
@@ -790,20 +942,26 @@ describe('autofill undo properties', () => {
       expect(input.value).toBe(text.fill);
       expect(selectEl.value).toBe(select.fill);
       expect(radios.find((choice) => choice.value === radio.fill)!.checked).toBe(true);
-      expect(checks[0]!.checked).toBe(check.before || check.fill === 'One');
+      expect(checks[0]!.checked).toBe(check.fill === 'One');
       expect(checks[1]!.checked).toBe(check.fill === 'Two');
+      expect(checks[2]!.checked).toBe(check.before || check.fill === 'Three');
 
       const after = captureFormState(document, opts);
       const editedText = `${text.fill}-edited`;
       // Hand edits never reuse the pre-fill or filled choice.
       const editedSelect = (['a', 'b', 'c'] as const).find((value) => value !== select.before && value !== select.fill)!;
       const editedRadio = (['beta', 'gamma'] as const).find((value) => value !== radio.fill)!;
+      const editedCheck = (['One', 'Two', 'Three'] as const).find((value) => value !== 'Three' && value !== check.fill)!;
       if (text.edit) input.value = editedText;
       if (select.edit) selectEl.value = editedSelect;
       if (radio.edit) radios.find((choice) => choice.value === editedRadio)!.click();
-      if (check.edit) for (const box of checks) box.checked = false;
+      if (check.edit) {
+        // The owner clears the filled boxes and ticks one that is neither the before nor the fill.
+        for (const box of checks) if (box.checked) box.click();
+        checks.find((box) => box.value === editedCheck.toLowerCase())!.click();
+      }
 
-      restoreFormState(before, after);
+      const result = restoreFormState(before, after);
 
       // The owner's own edits survive; untouched fields return to their pre-fill value.
       expect(input.value).toBe(text.edit ? editedText : text.before);
@@ -814,8 +972,25 @@ describe('autofill undo properties', () => {
       } else {
         expect(radios[0]!.checked).toBe(true);
       }
-      expect(checks[0]!.checked).toBe(check.edit ? false : check.before);
-      expect(checks[1]!.checked).toBe(false);
+      if (check.edit) {
+        expect(checks[0]!.checked).toBe(editedCheck === 'One');
+        expect(checks[1]!.checked).toBe(editedCheck === 'Two');
+        expect(checks[2]!.checked).toBe(false);
+      } else {
+        expect(checks[0]!.checked).toBe(false);
+        expect(checks[1]!.checked).toBe(false);
+        expect(checks[2]!.checked).toBe(check.before);
+      }
+
+      // If Undo claims there was nothing to do, the page must really match every captured value.
+      if (!text.edit && !select.edit && !radio.edit && !check.edit && result.restored === 0 && result.skipped.length === 0) {
+        expect(input.value).toBe(text.before);
+        expect(selectEl.value).toBe(select.before);
+        expect(radios[0]!.checked).toBe(true);
+        expect(checks[0]!.checked).toBe(false);
+        expect(checks[1]!.checked).toBe(false);
+        expect(checks[2]!.checked).toBe(check.before);
+      }
     }), { numRuns: 30 });
   });
 });

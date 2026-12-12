@@ -55,7 +55,7 @@ export function ListControls({
 
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
-      if (event.key !== '/' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
+      if (event.key !== '/' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target, event.isComposing)) return;
       const section = event.target instanceof Element ? event.target.closest('section') : null;
       const visible = (el: HTMLElement) => el.getClientRects().length > 0;
       const firstInSection = Array.from(section?.querySelectorAll<HTMLInputElement>('[data-list-search]') ?? []).find(visible);

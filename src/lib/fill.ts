@@ -253,7 +253,11 @@ export function collectTargets(doc: Document, opts: EngineOptions = {}): Target[
         // Styled radios hide the real input; what matters is whether its label shows.
         const shown = !!flow || visible(el) || Array.from(el.labels ?? []).some(visible) || (el.parentElement && visible(el.parentElement));
         if (!shown) continue;
-        const key = (type === 'radio' && field) || `${type}:${el.name || el.closest('fieldset, [role="radiogroup"], [role="group"]')?.id || Math.random()}`;
+        // Two forms can each own a "role" radio; the form owner and name keep them apart.
+        const form = el.form ? Array.from(el.ownerDocument.forms).indexOf(el.form) : -1;
+        const groupName = el.name || el.closest('fieldset, [role="radiogroup"], [role="group"]')?.id
+          || String(Array.from(el.ownerDocument.querySelectorAll('input, select, textarea')).indexOf(el));
+        const key = (type === 'radio' && field) || `${type}:${form}:${groupName}`;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push(el);
         continue;
@@ -526,17 +530,21 @@ function comboboxValue(el: HTMLElement): string {
   return (el as HTMLInputElement).value?.trim() ?? '';
 }
 
-/** One native control's value in a form snapshot. A radio group is one entry with checkedIndex. */
+/** One native control's value in a form snapshot. A radio group is one entry with per-member states. */
 interface NativeFieldState {
+  /** Stable across a re-render: form owner plus name (or a DOM-order fallback). */
+  key: string;
   el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   label: string;
   value?: string;
   checked?: boolean;
   /** File names only: an undo can clear an attached file but never put an old one back. */
   files?: string[];
-  /** Radio group members; `checkedIndex` is the one chosen option, or -1 */
+  /** Radio group members; `radioStates` is one checked flag per member, in DOM order. */
   radioGroup?: HTMLInputElement[];
-  checkedIndex?: number;
+  radioStates?: boolean[];
+  /** Member identities, so a regrouped radio can be reported instead of restored wrongly. */
+  radioMembers?: string[];
 }
 
 /** A custom ARIA widget (button/listbox picker, Workday prompt) whose rendered choice is read, not written. */
@@ -562,8 +570,34 @@ export interface RestoreResult {
 const fileNames = (el: HTMLInputElement) => Array.from(el.files ?? [], (file) => file.name);
 const filesKey = (files: string[] | undefined) => (files ?? []).join('\n');
 
+function formIndexOf(el: Element): number {
+  return el instanceof HTMLInputElement && el.form ? Array.from(el.form.ownerDocument.forms).indexOf(el.form) : -1;
+}
+
+function memberKey(input: HTMLInputElement, index: number): string {
+  return input.value || input.id || String(index);
+}
+
+/** Stable identity for undo matching when a page re-renders a field or a whole form. */
+function nativeKey(el: NativeFieldState['el']): string {
+  const doc = el.ownerDocument;
+  const form = formIndexOf(el);
+  if (el instanceof HTMLInputElement) {
+    const group = el.name || el.closest('fieldset, [role="radiogroup"], [role="group"]')?.id;
+    if (el.type === 'radio') return `radio:${form}:${group || Array.from(doc.querySelectorAll('input[type="radio"]')).indexOf(el)}`;
+    if (el.type === 'checkbox') return `checkbox:${form}:${group || ''}:${el.value || el.id}`;
+  }
+  const named = el.getAttribute('name') || el.id;
+  const fallback = Array.from(doc.querySelectorAll('input, select, textarea')).indexOf(el);
+  return `control:${form}:${named || fallback}`;
+}
+
 function customKey(t: Target): string {
   return `${t.kind}:${t.el.id || t.el.getAttribute('name') || t.question}`;
+}
+
+function radioStates(group: HTMLInputElement[]): boolean[] {
+  return group.map((input) => input.checked);
 }
 
 /**
@@ -582,17 +616,19 @@ export function captureFormState(doc: Document, opts: EngineOptions = {}): FormS
       const type = el.type.toLowerCase();
       if (SKIP_TYPES.has(type)) return;
       if (type === 'file') {
-        fields.push({ el, label, files: fileNames(el) });
+        fields.push({ key: nativeKey(el), el, label, files: fileNames(el) });
         return;
       }
       if (type === 'radio' || type === 'checkbox') {
-        fields.push({ el, label, checked: el.checked });
+        fields.push({ key: nativeKey(el), el, label, checked: el.checked });
         return;
       }
-      fields.push({ el, label, value: el.value });
+      fields.push({ key: nativeKey(el), el, label, value: el.value });
       return;
     }
-    if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) fields.push({ el, label, value: el.value });
+    if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
+      fields.push({ key: nativeKey(el), el, label, value: el.value });
+    }
   };
 
   for (const t of analyse(doc, opts).targets) {
@@ -605,7 +641,14 @@ export function captureFormState(doc: Document, opts: EngineOptions = {}): FormS
     if (t.kind === 'radio') {
       // A radio group is one logical control: restoring single inputs could clobber the owner's later pick.
       const group = [...t.group];
-      fields.push({ el: group[0]!, label, radioGroup: group, checkedIndex: radioIndex(group) });
+      fields.push({
+        key: nativeKey(group[0]!),
+        el: group[0]!,
+        label,
+        radioGroup: group,
+        radioStates: radioStates(group),
+        radioMembers: group.map(memberKey),
+      });
       continue;
     }
     if (t.kind === 'checkgroup') {
@@ -619,60 +662,71 @@ export function captureFormState(doc: Document, opts: EngineOptions = {}): FormS
   return { fields, custom };
 }
 
-function radioIndex(group: HTMLInputElement[]): number {
-  return group.findIndex((input) => input.checked);
-}
-
 function nativeChanged(before: NativeFieldState, after: NativeFieldState): boolean {
   const el = before.el;
-  if (before.radioGroup) return before.checkedIndex !== after.checkedIndex;
+  if (before.radioGroup) return before.radioStates!.join() !== after.radioStates!.join();
   if (el instanceof HTMLInputElement && el.type === 'file') return filesKey(before.files) !== filesKey(after.files);
   if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) return before.checked !== after.checked;
   return before.value !== after.value;
 }
 
 function nativeStillMatches(el: NativeFieldState['el'], after: NativeFieldState): boolean {
-  if (after.radioGroup) return radioIndex(after.radioGroup) === after.checkedIndex;
+  if (after.radioGroup) return radioStates(after.radioGroup).join() === after.radioStates!.join();
   if (el instanceof HTMLInputElement && el.type === 'file') return filesKey(fileNames(el)) === filesKey(after.files);
   if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) return el.checked === after.checked;
   return el.value === after.value;
 }
 
 /**
- * Put back the controls this fill changed and the owner has not touched since. A user edit after the
- * fill leaves its field alone, and custom widgets are reported as skipped rather than claimed.
+ * Put back the controls this fill changed and the owner has not touched since. Controls are matched
+ * by stable key, so a re-rendered field is restored on its live element; a regrouped radio or a field
+ * the page removed is reported as skipped instead of silently claiming the page already matches.
+ * Checkables go through `click()` so React and other controlled forms see the change.
  */
 export function restoreFormState(before: FormState, after: FormState): RestoreResult {
-  const afterByEl = new Map(after.fields.map((field) => [field.el, field]));
+  const afterByKey = new Map(after.fields.map((field) => [field.key, field]));
   const skipped: string[] = [];
   let restored = 0;
 
   for (const b of before.fields) {
-    const a = afterByEl.get(b.el);
-    if (!a || !b.el.isConnected || !nativeChanged(b, a)) continue;
-    const el = b.el;
-    // An edit made after the fill wins: Undo only reverses what the fill itself did.
-    if (!nativeStillMatches(el, a)) continue;
-
-    if (b.radioGroup) {
-      const group = a.radioGroup ?? b.radioGroup;
-      const chosen = b.radioGroup[b.checkedIndex ?? -1];
-      if (chosen) {
-        chosen.checked = true;
-        fire(chosen, 'input');
-        fire(chosen, 'change');
-      } else {
-        for (const radio of group) {
-          if (!radio.checked) continue;
-          radio.checked = false;
-          fire(radio, 'input');
-          fire(radio, 'change');
-        }
-      }
-      // One logical control, however many options it has.
-      restored++;
+    const a = afterByKey.get(b.key);
+    if (!a) {
+      skipped.push(b.label);
       continue;
     }
+
+    if (b.radioGroup) {
+      const group = a.radioGroup;
+      // A changed membership cannot be mapped safely (an option was inserted, removed or regrouped).
+      if (!group || !group.every((radio) => radio.isConnected) || b.radioMembers!.join('\n') !== a.radioMembers!.join('\n')) {
+        skipped.push(b.label);
+        continue;
+      }
+      if (!nativeChanged(b, a) || !nativeStillMatches(a.el, a)) continue;
+      const chosenIndex = b.radioStates!.indexOf(true);
+      // A page cannot un-pick a group through its own handlers, so don't force it.
+      if (chosenIndex < 0) {
+        skipped.push(b.label);
+        continue;
+      }
+      const chosen = group[chosenIndex];
+      if (!chosen) {
+        skipped.push(b.label);
+        continue;
+      }
+      if (!chosen.checked) chosen.click();
+      if (chosen.checked) restored++;
+      else skipped.push(b.label);
+      continue;
+    }
+
+    const el = a.el;
+    if (!el.isConnected) {
+      skipped.push(b.label);
+      continue;
+    }
+    // An edit made after the fill wins: Undo only reverses what the fill itself did.
+    if (!nativeChanged(b, a) || !nativeStillMatches(el, a)) continue;
 
     if (el instanceof HTMLInputElement && el.type === 'file') {
       if (!b.files?.length && a.files?.length) {
@@ -695,10 +749,9 @@ export function restoreFormState(before: FormState, after: FormState): RestoreRe
     }
 
     if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) {
-      el.checked = b.checked!;
-      fire(el, 'input');
-      fire(el, 'change');
-      restored++;
+      if (el.checked !== b.checked) el.click();
+      if (el.checked === b.checked) restored++;
+      else skipped.push(b.label);
       continue;
     }
 

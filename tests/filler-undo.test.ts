@@ -132,6 +132,7 @@ it('a stale toast Undo cannot undo a newer fill', async () => {
   stale.click();
 
   expect(state.restoreFormState).not.toHaveBeenCalled();
+  expect(root.textContent).toContain('That fill can no longer be undone.');
   expect(undoButton(root).hidden).toBe(false);
 
   undoButton(root).click();

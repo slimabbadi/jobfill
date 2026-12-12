@@ -73,7 +73,8 @@ export function SyncSettings() {
         setFailed(true);
         setMessage(result?.error ?? 'Sync couldn’t finish. Try again.');
       }
-    } catch {
+    } catch (error) {
+      console.error('Jobfill: Sync now failed to run', error);
       setFailed(true);
       setMessage('Sync couldn’t finish. Try again.');
     } finally {

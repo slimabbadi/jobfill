@@ -78,7 +78,10 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   }
   /** `record` binds the action to the fill that created it: an old toast cannot undo a newer fill. */
   function undoFill(record: UndoRecord) {
-    if (undo !== record) return;
+    if (undo !== record) {
+      ui.toast('That fill can no longer be undone.');
+      return;
+    }
     const result = restoreFormState(record.before, record.after);
     clearUndo();
     const parts: string[] = [];
