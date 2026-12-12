@@ -19,6 +19,8 @@ test.each(probes)('the typed floating-promise rule still reports in $workspace',
   const [result] = await eslint.lintFiles([file]);
   const fatal = result.messages.filter((message) => message.fatal);
   expect(fatal, JSON.stringify(fatal)).toEqual([]);
-  const floating = result.messages.filter((message) => message.ruleId === '@typescript-eslint/no-floating-promises');
-  expect(floating, JSON.stringify(result.messages)).toHaveLength(2);
+  // Exactly the two bare calls and the bare `void`: that pins `ignoreVoid: false`, while the handled calls below stay
+  // allowed, `void task().catch(report)` among them.
+  const reported = result.messages.map((message) => [message.ruleId, message.source ?? '']);
+  expect(result.messages.map((message) => message.ruleId), JSON.stringify(reported)).toEqual(Array(3).fill('@typescript-eslint/no-floating-promises'));
 }, 120_000);

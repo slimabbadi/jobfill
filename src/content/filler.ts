@@ -49,7 +49,12 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
             overwrite: false,
           }),
         fill: () => fill(),
-        openDashboard: () => launch('opening the dashboard', () => browser.runtime.sendMessage({ type: 'open-dashboard' })),
+        openDashboard: () => {
+          browser.runtime.sendMessage({ type: 'open-dashboard' }).catch((error) => {
+            console.error('Jobfill: could not open the dashboard:', error);
+            ui.toast('Couldn’t open the dashboard. Reload this page and try again.');
+          });
+        },
       })
     : null;
 
@@ -95,7 +100,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
       const attention = report.needsYou ? ` ${report.needsYou} required ${report.needsYou === 1 ? 'field needs' : 'fields need'} you, outlined in amber.` : '';
       // The toast links to the panel's "Last fill" section before it disappears.
       const review = hasLastFillOpener()
-        ? [{ label: 'Review last fill', run: () => { if (!openLastFill() && panel) launch('opening the panel', () => panel.open()); } }]
+        ? [{ label: 'Review last fill', run: () => { if (!openLastFill()) return panel?.open(); } }]
         : [];
       ui.toast(`Filled ${report.filled} ${report.filled === 1 ? 'field' : 'fields'}.${attention} Check them, then submit.`,
         ...review,
@@ -118,6 +123,14 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     const learned = await learnAnswers(answers, info.company);
     const extra = learned ? ` Saved ${learned} new ${learned === 1 ? 'answer' : 'answers'} for next time.` : '';
     ui.toast(`${manual ? 'Marked' : 'Logged'} as applied: ${app.title || 'this job'} at ${app.company}.${extra}`);
+  }
+
+  /** The applicant submitted the form. A failure here would leave the job unlogged, so say so. */
+  function logSubmission() {
+    submitted().catch((error) => {
+      console.error('Jobfill: could not log the application:', error);
+      ui.toast('Couldn’t log this application. Mark it as applied from the Jobfill popup.');
+    });
   }
 
   async function checkConfirmation() {
@@ -146,7 +159,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     const text = norm((target as HTMLInputElement).value || target.textContent || '');
     if (!SUBMIT_TEXT.test(text)) return;
     // "Apply" on a job description just opens the form; only count it where a form is.
-    if (filledHere || looksLikeApplication(document)) launch('logging the application', () => submitted());
+    if (filledHere || looksLikeApplication(document)) logSubmission();
   }
 
   function onSubmit(e: Event) {
@@ -156,7 +169,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     if (flow?.root(document)) return;
     // A search box or newsletter signup elsewhere on the page is a form too.
     if (form.querySelectorAll('input, select, textarea').length < 3) return;
-    if (filledHere || looksLikeApplication(document)) launch('logging the application', () => submitted());
+    if (filledHere || looksLikeApplication(document)) logSubmission();
   }
 
   document.addEventListener('click', onClick, true);
@@ -189,7 +202,12 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   const stopWatching = onChange(() => launch('refreshing the page state', refresh));
   ctx.onInvalidated(stopWatching);
 
-  ui.onFill(() => launch('filling the form', fill));
+  ui.onFill(() => {
+    fill().catch((error) => {
+      console.error('Jobfill: could not fill the form:', error);
+      ui.toast('Couldn’t fill this page. Try again.');
+    });
+  });
   ui.onDismiss(() => {
     dismissed = true;
     ui.setButtonVisible(false);
@@ -199,7 +217,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   launch('checking for a confirmation', checkConfirmation);
   launch('checking for an earlier application', warnIfApplied);
 
-  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the polyfilled browser replies with the promise this listener returns
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the promise this listener returns is the reply to the sender
   browser.runtime.onMessage.addListener((raw: unknown) => {
     const msg = raw as Message;
     switch (msg.type) {
@@ -238,7 +256,8 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
 
 interface ToastAction {
   label: string;
-  run: () => unknown;
+  // Not `unknown`: that would hide a dropped promise from the floating-promise rule.
+  run: () => Promise<unknown> | void;
 }
 
 /** Floating button and messages, in a shadow root so page styles can't reach them. */
@@ -349,7 +368,10 @@ function createUi() {
           btn.textContent = action.label;
           btn.addEventListener('click', () => {
             el.remove();
-            action.run();
+            (async () => action.run())().catch((error) => {
+              console.error(`Jobfill: could not ${action.label.toLowerCase()}:`, error);
+              this.toast(`Couldn’t ${action.label.toLowerCase()}. Reload this page and try again.`);
+            });
           });
           row.append(btn);
         }

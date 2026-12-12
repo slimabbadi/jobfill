@@ -22,7 +22,7 @@ export function AnswersPage({ answers }: { answers: SavedAnswer[] }) {
     setProblem('');
     work().catch((error) => {
       console.error(`Jobfill: could not ${what}:`, error);
-      setProblem(`Couldn’t ${what}. Your answers are unchanged. Try again.`);
+      setProblem(`Couldn’t ${what}. Your saved answers are unchanged. Try again.`);
     });
   };
 

@@ -47,7 +47,9 @@ export default {
           case 'ChainExpression':
             continue;
           case 'LogicalExpression':
-            return true;
+            // `res.ok || fail();` guards. `log(res.status ?? 0)` only passes the value along.
+            if (parent.operator !== '??' && parent.left === child && parent.parent.type === 'ExpressionStatement') return true;
+            continue;
           case 'IfStatement':
           case 'WhileStatement':
           case 'DoWhileStatement':

@@ -147,13 +147,13 @@ function DocumentSlot({ label, file, onSave }: { label: string; file: Resume | n
       setError('That file is over 8 MB. Most application forms reject files that large.');
       return;
     }
-    await save({ name: chosen.name, type: chosen.type || 'application/pdf', size: chosen.size, dataUrl: await readAsDataUrl(chosen) });
+    await save(async () => ({ name: chosen.name, type: chosen.type || 'application/pdf', size: chosen.size, dataUrl: await readAsDataUrl(chosen) }));
   }
 
-  /** Stores or removes the file. A rejected write leaves the stored file as it was, so say so. */
-  async function save(next: Resume | null) {
+  /** Stores or removes the file. A failed read or write leaves the stored file as it was, so say so. */
+  async function save(next: () => Promise<Resume | null>) {
     try {
-      await onSave(next);
+      await onSave(await next());
     } catch (e) {
       console.error('Jobfill: could not save the document:', e);
       setError('Couldn’t save the file. Your stored file is unchanged. Try again.');
@@ -178,7 +178,7 @@ function DocumentSlot({ label, file, onSave }: { label: string; file: Resume | n
           <input type="file" accept=".pdf,.doc,.docx,.txt,.rtf,.odt" className="sr-only" aria-label={label} onChange={(e) => launch('choosing a document', () => choose(e.target.files?.[0]))} />
         </label>
         {file && (
-          <button className="btn quiet danger" type="button" onClick={() => launch('removing the document', () => save(null))}>
+          <button className="btn quiet danger" type="button" onClick={() => launch('removing the document', () => save(async () => null))}>
             Remove
           </button>
         )}

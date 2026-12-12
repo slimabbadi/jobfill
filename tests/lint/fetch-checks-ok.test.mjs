@@ -20,6 +20,9 @@ tester.run('fetch-checks-ok', rule, {
     wrap('const res = await fetch(url);\nconst r2 = res;\nif (!r2.ok) throw new Error("bad");\nreturn r2.json();'),
     wrap('const res = await fetch(url);\nconst ok = res.ok;\nif (!ok) throw new Error("bad");\nreturn res.json();'),
     wrap('const res = await fetch(url);\nconst { ok } = res;\nif (!ok) throw new Error("bad");\nreturn res.json();'),
+    // A short-circuit statement guards too.
+    wrap('const res = await fetch(url);\nres.ok || fail();\nreturn res.json();'),
+    wrap('const res = await fetch(url);\nif (res.status === 404 || res.status === 410) return null;\nreturn res.json();'),
     // An explicit response-check helper.
     wrap('const res = await fetch(url);\nassertOk(res);\nreturn res.json();'),
     wrap('const res = await fetch(url);\ncheckResponse(res);\nreturn res.text();'),
@@ -44,6 +47,8 @@ tester.run('fetch-checks-ok', rule, {
     late(wrap('const res = await fetch(url);\nconsole.log(res.status);\nreturn res.json();')),
     late(wrap('const res = await fetch(url);\nlog(`status ${res.status}`);\nreturn res.json();')),
     late(wrap('const res = await fetch(url);\nlog(res.ok);\nreturn res.json();')),
+    late(wrap('const res = await fetch(url);\nlog(res.status || 0);\nreturn res.json();')),
+    late(wrap('const res = await fetch(url);\nlog(res.status ?? "none");\nreturn res.json();')),
     // Aliases and bracket reads.
     late(wrap('const res = await fetch(url);\nconst r2 = res;\nreturn r2.json();')),
     late(wrap('const res = await fetch(url);\nreturn res["json"]();')),

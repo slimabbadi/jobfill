@@ -94,7 +94,7 @@ export default defineBackground(() => {
     if (tab?.id != null) await browser.tabs.sendMessage(tab.id, { type: 'fill' }).catch(ignoreMissingReceiver);
   }));
 
-  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the polyfilled browser replies with the promise this listener returns
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the promise this listener returns is the reply to the sender
   browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return undefined;
     const msg = raw as BackgroundMessage;

@@ -13,7 +13,7 @@
     "zip": "wxt zip",
     "typecheck": "tsc --noEmit",
     "lint": "pnpm lint:types && eslint .",
-    "lint:types": "pnpm --filter jobfill-web --filter jobfill-inbound run types",
+    "lint:types": "wxt prepare && pnpm --filter jobfill-web --filter jobfill-inbound run types",
     "test": "vitest run",
     "postinstall": "wxt prepare",
     "check": "pnpm -r --include-workspace-root run typecheck && pnpm lint && bash deploy/tests/pi-update.test.sh && pnpm -r --include-workspace-root run test",

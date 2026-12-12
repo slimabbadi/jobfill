@@ -9,9 +9,9 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import jobfill from './eslint-rules/index.mjs';
 
-// Without the generated Next and wrangler types the typed rules degrade silently: a floating `fetch()` in
+// Without the generated WXT, Next and wrangler types the typed rules degrade silently: a floating `fetch()` in
 // inbound/ is `any` and passes. `pnpm lint` generates them first; running eslint directly fails loudly.
-const GENERATED_TYPES = ['web/next-env.d.ts', 'inbound/.wrangler/runtime.d.ts'];
+const GENERATED_TYPES = ['.wxt/wxt.d.ts', 'web/next-env.d.ts', 'inbound/.wrangler/runtime.d.ts'];
 const missing = GENERATED_TYPES.filter((file) => !existsSync(fileURLToPath(new URL(file, import.meta.url))));
 if (missing.length) {
   throw new Error(`Type-aware lint needs generated types that are missing: ${missing.join(', ')}. Run \`pnpm lint\`, or \`pnpm lint:types\` first.`);
