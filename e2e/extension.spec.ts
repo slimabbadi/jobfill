@@ -590,6 +590,38 @@ test('the applications list finds a job by a part of its posting URL', async ({ 
   await expect(dashboard.getByText('No applications match.')).toBeVisible();
 });
 
+test('a job shows its location and last activity, and copying its posting URL confirms', async ({ context, extensionId }) => {
+  const dashboard = await context.newPage();
+  await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html`);
+  await addJob(dashboard, {
+    company: 'Copyco',
+    title: 'Data Engineer',
+    location: 'Berlin',
+    url: 'https://boards.example.com/copyco/req-7',
+  });
+  await dashboard.getByRole('button', { name: 'List' }).click();
+
+  const row = dashboard.getByRole('row', { name: /Copyco/ });
+  await expect(row.getByRole('cell').nth(3)).toHaveText('Berlin');
+  await expect(row.getByRole('cell').nth(6)).toHaveText('Today');
+  await expect(dashboard.getByText(/Last activity is when you last saved or moved a job/)).toBeVisible();
+
+  // Copying confirms on the row itself.
+  await dashboard.getByRole('button', { name: 'Copy posting URL for Copyco' }).click();
+  await expect(dashboard.getByRole('button', { name: 'Copy posting URL for Copyco' })).toHaveText('Copied');
+
+  // The detail view shows the same location and last activity, and offers the posting both ways.
+  await dashboard.getByRole('button', { name: 'Copyco', exact: true }).click();
+  const drawer = dashboard.getByRole('dialog', { name: 'Copyco' });
+  await expect(drawer.getByLabel('Location')).toHaveValue('Berlin');
+  await expect(drawer.getByText(/Last activity today\. It changes when you save this/)).toBeVisible();
+  const posting = drawer.getByRole('link', { name: 'Open posting' });
+  await expect(posting).toHaveAttribute('href', 'https://boards.example.com/copyco/req-7');
+  await expect(posting).toHaveAttribute('target', '_blank');
+  await drawer.getByRole('button', { name: 'Copy URL' }).click();
+  await expect(drawer.getByRole('button', { name: 'Copied' })).toBeVisible();
+});
+
 test('Export CSV downloads exactly the filtered applications and names the active filter', async ({ context, extensionId }) => {
   const dashboard = await context.newPage();
   await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html`);
