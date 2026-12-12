@@ -21,6 +21,20 @@ export function splitIdentifier(s: string): string {
   return norm(s.replace(/([a-z])([A-Z])/g, '$1 $2'));
 }
 
+/** Comma-separated tag text to a clean list: trimmed, non-empty, deduplicated by case. */
+export function tagList(text: string): string[] {
+  const seen = new Set<string>();
+  return text
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter((tag) => {
+      const key = tag.toLowerCase();
+      if (!tag || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
 /** Collapse whitespace and strip required-field asterisks for display. */
 export function cleanLabel(s: string): string {
   return s.replace(/\s+/g, ' ').replace(/\s*\*+\s*$/, '').replace(/^\*+\s*/, '').trim();

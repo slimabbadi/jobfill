@@ -6,8 +6,10 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
+import { tagList } from '@shared/text';
 import { getAuth, requireOwner } from './auth';
 import { addActivity, completeActivity, deleteActivity, reopenActivity, updateActivity, readActivity } from './activities';
+import { csvImportInput, importCsv, previewCsvImport, type CsvImportResult, type CsvPreview } from './csv-import';
 import { dayMoment } from './dates';
 import { db } from './db';
 import { createDeviceToken, revokeDeviceToken } from './device-tokens';
@@ -32,12 +34,17 @@ export interface FormResult {
 
 function readJob(form: FormData) {
   const day = String(form.get('appliedOn') ?? '');
+  const arrangement = String(form.get('arrangement') ?? '');
   return store.jobInput.safeParse({
     company: form.get('company') ?? '',
     title: form.get('title') ?? '',
     location: form.get('location') ?? '',
     url: String(form.get('url') ?? '').trim(),
     notes: form.get('notes') ?? '',
+    salary: form.get('salary') ?? '',
+    arrangement: arrangement || null,
+    tags: tagList(String(form.get('tags') ?? '')),
+    favourite: form.get('favourite') === 'on',
     // A day, stored inside the owner's own calendar day so it can never slip to tomorrow.
     appliedAt: day ? dayMoment(day) : null,
   });
@@ -175,6 +182,41 @@ export async function importAction(jobs: unknown): Promise<string> {
   if (skipped) message += ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.`;
   if (filled) message += ` Posting details and schedule were added where they were missing, for ${filled} of ${skipped === 1 ? 'it' : 'them'}.`;
   return message;
+}
+
+export type CsvPreviewResult = { ok: true; preview: CsvPreview } | { ok: false; message: string };
+export type CsvImportResultMessage = { ok: true; result: CsvImportResult } | { ok: false; message: string };
+
+const csvFailure = (error: unknown) => ({
+  ok: false as const,
+  message: error instanceof Error ? error.message : 'The spreadsheet couldn’t be read.',
+});
+
+/** The dry run for a spreadsheet: validates and finds duplicates without writing anything. */
+export async function previewCsvImportAction(input: unknown): Promise<CsvPreviewResult> {
+  await requireOwner();
+  const parsed = csvImportInput.safeParse(input);
+  if (!parsed.success) return { ok: false, message: 'That file is too large or not a spreadsheet.' };
+  try {
+    return { ok: true, preview: await previewCsvImport(db, parsed.data) };
+  } catch (error) {
+    return csvFailure(error);
+  }
+}
+
+/** Writes a validated spreadsheet in one transaction, after the owner has seen the dry run. */
+export async function importCsvAction(input: unknown): Promise<CsvImportResultMessage> {
+  await requireOwner();
+  const parsed = csvImportInput.safeParse(input);
+  if (!parsed.success) return { ok: false, message: 'That file is too large or not a spreadsheet.' };
+  try {
+    const result = await importCsv(db, parsed.data);
+    await rematchCached(db, undefined, await currentJudge(db));
+    refresh();
+    return { ok: true, result };
+  } catch (error) {
+    return csvFailure(error);
+  }
 }
 
 export async function createDeviceTokenAction(_: { token: string } | { message: string } | null, form: FormData) {

@@ -231,6 +231,10 @@ async function lockedJob(tx: Db, id: string) {
       location: jobs.location,
       url: jobs.url,
       notes: jobs.notes,
+      salary: jobs.salary,
+      arrangement: jobs.arrangement,
+      tags: jobs.tags,
+      favourite: jobs.favourite,
       appliedAt: jobs.appliedAt,
       updatedAt: jobs.updatedAt,
       revision: jobs.revision,
@@ -264,6 +268,10 @@ export function editJob(
       location: patch.location ?? current.location,
       url: patch.url ?? current.url,
       notes: patch.notes ?? current.notes,
+      salary: current.salary,
+      arrangement: current.arrangement,
+      tags: current.tags,
+      favourite: current.favourite,
       appliedAt: patch.appliedAt === undefined ? current.appliedAt : patch.appliedAt,
     };
     await updateJob(tx, id, input);

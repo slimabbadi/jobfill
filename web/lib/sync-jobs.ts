@@ -13,7 +13,8 @@ type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
 function toChange(job: Job, events: Event[]): SyncChange {
   if (job.deletedAt) return { kind: 'delete', id: job.id };
-  const { appliedAt, createdAt, updatedAt, deletedAt, revision, ...fields } = job;
+  // Salary, arrangement, tags and favourite are the web app's own and never leave for a device.
+  const { appliedAt, createdAt, updatedAt, deletedAt, revision, salary, arrangement, tags, favourite, ...fields } = job;
   return {
     kind: 'upsert',
     job: {

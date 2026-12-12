@@ -15,6 +15,7 @@ import { findMeaning } from '@/lib/keywords';
 import { dayMoment, dayOf } from '@/lib/dates';
 import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
 import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
+import { analytics, weekJobs } from '@/lib/analytics';
 import { readJobReference, saveJobReference } from '@/lib/references';
 import { parseJobReference } from '@/lib/job-reference';
 import type { JobReference } from '@/lib/job-reference';
@@ -1690,5 +1691,52 @@ describe('saved posting text and contacts', () => {
     expect(pulled.changes).toEqual([expect.objectContaining({ kind: 'upsert', job: expect.objectContaining({ id: 'file-job' }) })]);
     // The change carries the job the extension knows, and nothing only the web app keeps.
     expect(JSON.stringify(pulled)).not.toMatch(/reference|activities|anna@example\.de|Anna Weber/);
+  });
+});
+
+describe('analytics queries', () => {
+  it('pins the four aggregate reads behind the analytics page, and the week drill-down', async () => {
+    const id = await addJob(db, {
+      ...blank, company: 'Acme', url: 'https://www.linkedin.com/jobs/view/1', appliedAt: new Date('2026-12-08T09:00:00Z'),
+    }, 'applied');
+    await setStatus(db, id.id, 'interviewing', new Date('2026-12-10T09:00:00Z'));
+    queries.length = 0;
+
+    const data = await analytics(db, { from: '2026-12-07', to: '2026-12-13' });
+    expect(data.sources).toEqual([{ source: 'linkedin.com', sent: 1, interviewing: 1 }]);
+    expect(data.stages).toEqual([{ status: 'applied', days: 2, spans: 1 }]);
+    // Weeks, totals, sources and stage spans. Nothing reads job prose or mail.
+    expect(queries).toHaveLength(4);
+    expect(queries.join('\n')).not.toMatch(/"(notes|url|location|excerpt|subject|revision|company|title)"/);
+
+    queries.length = 0;
+    expect((await weekJobs(db, { from: '2026-12-07', to: '2026-12-13' }, '2026-12-07')).map((job) => job.id)).toEqual([id.id]);
+    expect(queries).toHaveLength(1);
+    // Only the columns the drill-down draws, and only the week's live, sent jobs.
+    expect(queries[0]).toMatch(/^select "id", "company", "title", "status", "source", "applied_at" from "jobs"/);
+    expect(queries[0]).toMatch(/"jobs"\."deleted_at" is null/);
+  });
+
+  it('migrates the range, company and per-job history indexes', async () => {
+    const indexes = await db.select({ definition: sql<string>`indexdef` })
+      .from(sql`pg_indexes`)
+      .where(sql`indexname in ('jobs_applied', 'jobs_company', 'status_events_job_at')`);
+
+    expect(indexes.map(({ definition }) => definition)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/INDEX jobs_applied .*\(applied_at\).*WHERE.*deleted_at IS NULL.*applied_at IS NOT NULL/),
+      expect.stringMatching(/INDEX jobs_company .*\(company\).*WHERE.*deleted_at IS NULL/),
+      expect.stringMatching(/INDEX status_events_job_at .*\(job_id, at, id\)$/),
+    ]));
+  });
+
+  it('keeps the board’s single job-card query for the new tag and favourite filters', async () => {
+    await addJob(db, {
+      ...blank, company: 'Acme', tags: ['Frontend', 'Berlin'], favourite: true, salary: '80–95k €', arrangement: 'remote',
+    }, 'saved');
+    queries.length = 0;
+
+    const [card] = (await listJobCards(db)).map(jobCard);
+    expect(card).toMatchObject({ tags: ['Frontend', 'Berlin'], favourite: true, salary: '80–95k €', arrangement: 'remote' });
+    expect(queries).toHaveLength(1);
   });
 });

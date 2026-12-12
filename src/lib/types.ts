@@ -20,6 +20,16 @@ export interface SavedAnswer {
 export const STATUSES = ['saved', 'filled', 'applied', 'interviewing', 'offer', 'rejected', 'withdrawn'] as const;
 export type Status = (typeof STATUSES)[number];
 
+/** How the work is done. Optional on a job; unset is different from "on-site". */
+export const ARRANGEMENTS = ['on-site', 'hybrid', 'remote'] as const;
+export type Arrangement = (typeof ARRANGEMENTS)[number];
+
+export const ARRANGEMENT_LABEL: Record<Arrangement, string> = {
+  'on-site': 'On-site',
+  hybrid: 'Hybrid',
+  remote: 'Remote',
+};
+
 export const STATUS_LABEL: Record<Status, string> = {
   saved: 'Saved',
   filled: 'Filled, not sent',

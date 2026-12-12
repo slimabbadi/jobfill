@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { CreateDeviceToken } from '@/components/create-device-token';
+import { CsvImport } from '@/components/csv-import';
 import { ImportBackup } from '@/components/import-backup';
 import { chooseJudgeAction, disconnectGmailAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
@@ -87,6 +88,22 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           </div>
           <div className="setting-foot">
             <ImportBackup />
+          </div>
+        </section>
+        <section className="setting" aria-labelledby="csv-h">
+          <div className="setting-body">
+            <h2 id="csv-h">Import from a spreadsheet</h2>
+            <p>
+              Bring a list of applications from a CSV file. Match its columns, check the dry run, then
+              import. Rows land as saved jobs unless you keep the file’s status; jobs already on your
+              board are left untouched. Nothing is written until you press Import, and the file is
+              checked again first.
+            </p>
+            <p className="hint">
+              Dates use YYYY-MM-DD. Tags go in one cell, separated by commas. A malformed row is
+              reported with its line number and the rest of the file still imports in one go.
+            </p>
+            <CsvImport />
           </div>
         </section>
         <section className="setting" aria-labelledby="gmail-h">

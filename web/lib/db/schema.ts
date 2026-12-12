@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, jsonb, pgSequence, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { STATUSES } from '@shared/types';
+import { bigint, boolean, check, date, index, jsonb, pgSequence, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { ARRANGEMENTS, STATUSES } from '@shared/types';
 import { ACTIVITY_KINDS } from '../activity-kind';
 import type { JobContact } from '../job-reference';
 
@@ -22,13 +22,26 @@ export const jobs = pgTable('jobs', {
   source: text('source').notNull(),
   status: text('status', { enum: STATUSES }).notNull(),
   notes: text('notes').notNull(),
+  /** Free text the owner typed, such as "80–95k €". Empty when not recorded. */
+  salary: text('salary').notNull().default(''),
+  /** On-site, hybrid or remote. Null when not recorded. */
+  arrangement: text('arrangement', { enum: ARRANGEMENTS }),
+  /** Free-form labels, stored as typed and searched and filtered on the board. */
+  tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
+  favourite: boolean('favourite').notNull().default(false),
   appliedAt: at('applied_at'),
   createdAt: at('created_at').notNull(),
   updatedAt: at('updated_at').notNull(),
   /** Deleted jobs stay as markers so a later sync can't bring them back. */
   deletedAt: at('deleted_at'),
   revision: bigint('revision', { mode: 'number' }).notNull().default(0),
-}, (t) => [index('jobs_revision').on(t.revision)]);
+}, (t) => [
+  index('jobs_revision').on(t.revision),
+  // Analytics reads only live, sent jobs inside a range.
+  index('jobs_applied').on(t.appliedAt).where(sql`${t.deletedAt} IS NULL AND ${t.appliedAt} IS NOT NULL`),
+  // Company autocomplete on Add job and the job page, live rows only.
+  index('jobs_company').on(t.company).where(sql`${t.deletedAt} IS NULL`),
+]);
 
 export const jobAliases = pgTable('job_aliases', {
   id: text('id').primaryKey(),
@@ -90,7 +103,8 @@ export const statusEvents = pgTable(
     status: text('status', { enum: STATUSES }).notNull(),
     at: at('at').notNull(),
   },
-  (t) => [index('status_events_job').on(t.jobId)],
+  // Covers per-job history reads and the ordered window behind time-in-stage.
+  (t) => [index('status_events_job_at').on(t.jobId, t.at, t.id)],
 );
 
 /**

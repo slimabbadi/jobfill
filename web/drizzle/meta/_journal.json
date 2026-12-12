@@ -120,6 +120,20 @@
       "when": 1797086743093,
       "tag": "0016_hot_vin_gonzales",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797098782044,
+      "tag": "0017_eager_hex",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797099056830,
+      "tag": "0018_rich_falcon",
+      "breakpoints": true
     }
   ]
 }

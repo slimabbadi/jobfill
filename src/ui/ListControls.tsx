@@ -27,13 +27,14 @@ interface Props {
   statuses?: readonly Status[];
   sources?: string[];
   companies?: string[];
+  tags?: string[];
   flags?: readonly (keyof typeof FLAGS)[];
   children?: ReactNode;
 }
 
 export function ListControls({
   label, placeholder, view, update, count, total, noun, sorts, defaultSort = 'Default order',
-  dates, statuses, sources, companies, flags, children, busy = false,
+  dates, statuses, sources, companies, tags, flags, children, busy = false,
 }: Props) {
   const filterPanelId = useId();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -133,6 +134,14 @@ export function ListControls({
                 {companies.map((company) => <option key={company}>{company}</option>)}
               </select>
             </label>}
+            {tags && <label className="field">
+              <span>Tag</span>
+              <select value={view.tag} onChange={(e) => update({ tag: e.target.value })}>
+                <option value="">All tags</option>
+                {view.tag && !tags.includes(view.tag) && <option>{view.tag}</option>}
+                {tags.map((tag) => <option key={tag}>{tag}</option>)}
+              </select>
+            </label>}
             {dates.length > 1 && <label className="field">
               <span>Date field</span>
               <select value={dateField} onChange={(e) => update({ dateField: dates.find((key) => key === e.target.value) ?? '' })}>
@@ -179,6 +188,7 @@ export function ListControls({
           {view.statuses.map((status) => chip(STATUS_LABEL[status], { statuses: view.statuses.filter((s) => s !== status) }))}
           {view.source && chip(view.source, { source: '' })}
           {view.company && chip(`Company: ${view.company}`, { company: '' })}
+          {view.tag && chip(`Tag: ${view.tag}`, { tag: '' })}
           {view.date && chip(`${DATE_FIELDS[dateField]}: ${view.date.preset === 'custom'
             ? `${view.date.from || 'Any start'} to ${view.date.to || 'any end'}` : DATE_PRESETS[view.date.preset]}`, { date: null })}
           {view.flags.map((flag) => chip(FLAGS[flag], { flags: view.flags.filter((f) => f !== flag) }))}

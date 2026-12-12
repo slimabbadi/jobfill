@@ -3,11 +3,14 @@ import Link from 'next/link';
 import { Icon } from '@shared-ui/icons';
 import { JobForm } from '@/components/job-form';
 import { requireOwner } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { companyOptions } from '@/lib/jobs';
 
 export const metadata: Metadata = { title: 'Add job' };
 
 export default async function NewJob() {
   await requireOwner();
+  const companies = (await companyOptions(db)).map((row) => row.company);
   return (
     <>
       <div className="topbar">
@@ -19,7 +22,7 @@ export default async function NewJob() {
       </div>
       <div className="content narrow">
         <section className="panel">
-          <JobForm />
+          <JobForm companies={companies} />
         </section>
       </div>
     </>

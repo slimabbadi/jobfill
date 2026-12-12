@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useOptimistic, useState, useTransition } from 'react';
 import type { Status } from '@shared/types';
-import { STATUS_LABEL, STATUSES } from '@shared/types';
+import { ARRANGEMENT_LABEL, STATUS_LABEL, STATUSES } from '@shared/types';
 import { JOB_SORTS, filterItems, hasFilters, sortItems, sourceLabel } from '@shared/list-view';
 import { Highlight, ListControls, listOptions } from '@shared-ui/ListControls';
 import { useListView } from '@/components/use-list-view';
@@ -124,7 +124,9 @@ export function Board({ jobs, rejections, timeZone }: { jobs: Card[]; rejections
           statuses={STATUSES} dates={['applied', 'activity', 'received']}
           sources={listOptions([...jobs, ...rejections].map((j) => sourceLabel(j.source)))}
           companies={listOptions([...jobs, ...rejections].map((j) => j.company))}
-          sorts={[...JOB_SORTS, 'received', 'received-oldest']} defaultSort="Recently updated" flags={['replies', 'disputed', 'unnamed']} />
+          tags={listOptions(jobs.flatMap((j) => j.tags))}
+          sorts={[...JOB_SORTS, 'received', 'received-oldest']} defaultSort="Recently updated"
+          flags={['replies', 'disputed', 'unnamed', 'favourite']} />
         <div className="stage-tabs" role="group" aria-label="Stage">
           {stageLists.map((s, i) => (
             <button key={s.label} type="button" aria-pressed={stage === i} onClick={() => setStage(i)}>
@@ -250,9 +252,20 @@ function JobCard({ job, query, onChange, selected, onPick }: { job: Card; query:
   return (
     <li className="card" draggable data-pickable data-selected={selected || undefined} onDragStart={(e) => e.dataTransfer.setData('text/plain', job.id)}>
       <Link href={`/jobs/${job.id}`} draggable={false}>
-        <strong><Highlight text={job.company || 'Unknown company'} query={query} /></strong>
+        <strong>
+          {job.favourite && <span className="card-star" role="img" aria-label="Favourite">★</span>}
+          <Highlight text={job.company || 'Unknown company'} query={query} />
+        </strong>
         <span><Highlight text={job.title || 'Untitled role'} query={query} /></span>
         {job.location && <span className="card-place"><Highlight text={job.location} query={query} /></span>}
+        {(job.arrangement || job.salary) && (
+          <span className="card-meta">
+            {[job.arrangement ? ARRANGEMENT_LABEL[job.arrangement] : '', job.salary].filter(Boolean).join(' · ')}
+          </span>
+        )}
+        {job.tags.length > 0 && (
+          <span className="card-tags">{job.tags.map((tag) => <span key={tag}>{tag}</span>)}</span>
+        )}
       </Link>
       <div className="card-foot">
         <span className={`status-select s-${job.status}`}>
