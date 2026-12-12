@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SyncMutation } from '../src/lib/sync-protocol';
 import type { Application } from '../src/lib/types';
+import { DEFAULT_SETTINGS } from '../src/lib/types';
 
-const { storage, read, alarm, fetchServer } = vi.hoisted(() => {
+const { storage, read, alarm, fetchServer, background } = vi.hoisted(() => {
   const storage = new Map<string, unknown>();
   return {
     storage,
-    read: vi.fn(async (key: string) => ({ [key]: structuredClone(storage.get(key)) })),
+    read: vi.fn(async (key: string | null) => (key === null
+      ? structuredClone(Object.fromEntries(storage))
+      : { [key]: structuredClone(storage.get(key)) })),
     alarm: vi.fn(),
     fetchServer: vi.fn(),
+    background: {} as Record<string, (message: Record<string, unknown>) => Promise<unknown>>,
   };
 });
 vi.mock('wxt/browser', () => ({
@@ -18,8 +22,14 @@ vi.mock('wxt/browser', () => ({
       set: async (items: Record<string, unknown>) => {
         for (const [key, value] of Object.entries(items)) storage.set(key, structuredClone(value));
       },
+      remove: async (keys: string | string[]) => {
+        for (const key of Array.isArray(keys) ? keys : [keys]) storage.delete(key);
+      },
     } },
     alarms: { create: alarm },
+    runtime: {
+      sendMessage: async (message: Record<string, unknown>) => background[String(message.type)]!(structuredClone(message)),
+    },
   },
 }));
 
@@ -325,4 +335,196 @@ it('reports a server behind a proxy that is down as unreachable and pushes the q
   const back = await engine.getSyncStatus();
   expect(back).toMatchObject({ pending: 0, error: undefined });
   expect(engine.isUnreachable(back)).toBe(false);
+});
+
+const variant = {
+  id: '6f2c1f3e-1a2b-4c3d-8e9f-0a1b2c3d4e5f', name: 'Backend, English', fileName: 'cv-en.pdf',
+  type: 'application/pdf', size: 10, createdAt: 1, updatedAt: 1,
+};
+
+it('pushes a job without any variant data, key for key, with the default settings', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('variants', [variant]);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!saved) throw new Error('Expected the job to be saved');
+  expect(storage.get('variantLinks')).toMatchObject({ [saved.id]: { variantId: variant.id, source: 'chosen' } });
+
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => init.method === 'POST'
+    ? Response.json(JSON.parse(String(init.body)))
+    : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+
+  const push = fetchServer.mock.calls.find(([, init]) => init.method === 'POST');
+  if (!push) throw new Error('Expected the job to be pushed');
+  const sent = JSON.parse(String(push[1].body));
+  // Today's shape, key for key: the local variant link adds nothing to a sync payload.
+  expect(Object.keys(sent.job).sort()).toEqual([
+    'appliedAt', 'company', 'createdAt', 'history', 'id', 'location', 'notes', 'source', 'status',
+    'title', 'updatedAt', 'url', 'urlKey',
+  ]);
+  expect(sent).toEqual({ kind: 'upsert', job: saved });
+  expect(JSON.stringify(sent)).not.toContain(variant.id);
+  expect(JSON.stringify(sent)).not.toContain(variant.name);
+  expect('variantSync' in DEFAULT_SETTINGS).toBe(false);
+});
+
+it('gives a job that arrives by pull no invented variant link', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('variants', [variant]);
+  const remote: Application = {
+    id: 'server-job', ...job, status: 'applied', appliedAt: 5, createdAt: 1, updatedAt: 5, notes: '', history: [],
+  };
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => init.method === 'POST'
+    ? Response.json(JSON.parse(String(init.body)))
+    : Response.json({ changes: [{ kind: 'upsert', job: remote }], cursor: 1, more: false }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  expect(storage.get('applications')).toEqual([remote]);
+  expect(storage.get('variantLinks') ?? {}).toEqual({});
+});
+
+it('moves a variant link to the server’s id when a push renames the job', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('variants', [variant]);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!saved) throw new Error('Expected the job to be saved');
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method !== 'POST') return Response.json({ changes: [], cursor: 1, more: false });
+    const sent: SyncMutation = JSON.parse(String(init.body));
+    return Response.json({ kind: 'upsert', job: { ...(sent.kind === 'upsert' ? sent.job : saved), id: 'server job/1' } });
+  });
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  const links = storage.get('variantLinks') as Record<string, { variantId: string }>;
+  expect(links['server job/1']).toMatchObject({ variantId: variant.id });
+  expect(links[saved.id]).toBeUndefined();
+});
+
+it('drops a variant link when the server deletes the job', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('variants', [variant]);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!saved) throw new Error('Expected the job to be saved');
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => init.method === 'POST'
+    ? Response.json(JSON.parse(String(init.body)))
+    : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  expect(storage.get('variantLinks')).toMatchObject({ [saved.id]: { variantId: variant.id } });
+
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => init.method === 'POST'
+    ? Response.json(JSON.parse(String(init.body)))
+    : Response.json({ changes: [{ kind: 'delete', id: saved.id }], cursor: 2, more: false }));
+  await engine.kickSync();
+  expect(storage.get('applications')).toEqual([]);
+  expect(storage.get('variantLinks')).toEqual({});
+});
+
+it('drops a variant link when a pushed delete comes back under the server’s id', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('variants', [variant]);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!saved) throw new Error('Expected the job to be saved');
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method !== 'POST') return Response.json({ changes: [], cursor: 1, more: false });
+    const sent: SyncMutation = JSON.parse(String(init.body));
+    if (sent.kind === 'delete') return Response.json({ kind: 'delete', id: `server-${sent.id}` });
+    if (sent.kind !== 'upsert') return Response.json(sent);
+    return Response.json({ kind: 'upsert', job: { ...sent.job, id: `server-${sent.job.id}` } });
+  });
+  await engine.configureSync(server, token);
+  await engine.kickSync();
+  const serverId = `server-${saved.id}`;
+  expect(storage.get('variantLinks')).toMatchObject({ [serverId]: { variantId: variant.id } });
+
+  await engine.editLocalApplication({ kind: 'delete', id: serverId });
+  await engine.kickSync();
+  expect(storage.get('applications')).toEqual([]);
+  expect(storage.get('variantLinks')).toEqual({});
+});
+
+it('restores variant files in the same write and keeps merging jobs when sync has state', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const { restoreJson } = await import('../src/lib/backup');
+  background['restore-backup'] = (message) => engine.restoreLocalBackup(message.data as never);
+  // Configure sync first: the restore then takes the merge path instead of replacing the job list.
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.configureSync(server, token);
+
+  const local: Application = {
+    id: 'local-job', ...job, status: 'applied', appliedAt: 10, createdAt: 1, updatedAt: 10, notes: '', history: [],
+  };
+  const newer: Application = { ...local, id: 'restored-job', company: 'Beta', updatedAt: 20 };
+  const older: Application = { ...local, company: 'Older copy', updatedAt: 5 };
+  storage.set('applications', [local]);
+
+  const variantId = '6f2c1f3e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+  const text = JSON.stringify({
+    format: 'jobfill-backup',
+    version: 2,
+    applications: [older, newer],
+    variants: [{
+      ...variant, id: variantId, size: 3, deletedAt: null,
+      file: { name: 'cv-en.pdf', type: 'application/pdf', size: 3, dataUrl: 'data:application/pdf;base64,AAAA' },
+    }],
+    variantLinks: { 'restored-job': { variantId, at: 300, source: 'chosen', corrections: [] } },
+  });
+
+  await expect(restoreJson(text)).resolves.toEqual({ applications: 2, answers: 0, variants: 1, links: 1 });
+  // The newer local copy wins, the restored job is added, and the variant and its bytes land together.
+  expect(storage.get('applications')).toEqual([local, newer]);
+  expect(storage.get(`variant:${variantId}`)).toEqual({
+    name: 'cv-en.pdf', type: 'application/pdf', size: 3, dataUrl: 'data:application/pdf;base64,AAAA',
+  });
+  expect(storage.get('variantLinks')).toEqual({ 'restored-job': { variantId, at: 300, source: 'chosen', corrections: [] } });
+  expect(storage.get('syncState')).toMatchObject({ url: server, token });
+});
+
+/** A version 2 backup file as Settings hands it to the background. */
+const backupTextV2 = (data: Record<string, unknown>) => JSON.stringify({ format: 'jobfill-backup', version: 2, ...data });
+
+it('keeps the link of a local job the backup doesn’t contain', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const { restoreJson } = await import('../src/lib/backup');
+  background['restore-backup'] = (message) => engine.restoreLocalBackup(message.data as never);
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.configureSync(server, token);
+  storage.set('variants', [variant]);
+  const local = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!local) throw new Error('Expected the local job to be saved');
+
+  const remote: Application = {
+    id: 'remote-job', ...job, title: 'Other', status: 'applied', appliedAt: 5, createdAt: 1, updatedAt: 5,
+    notes: '', history: [],
+  };
+  await restoreJson(backupTextV2({ applications: [remote] }));
+
+  expect(storage.get('applications')).toEqual([local, remote]);
+  expect(storage.get('variantLinks')).toMatchObject({
+    [local.id]: { variantId: variant.id, source: 'chosen', corrections: [] },
+  });
+});
+
+it('keeps the local link of a job the backup would replace with an older copy', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const { restoreJson } = await import('../src/lib/backup');
+  background['restore-backup'] = (message) => engine.restoreLocalBackup(message.data as never);
+  fetchServer.mockRejectedValue(new Error('offline'));
+  await engine.configureSync(server, token);
+  storage.set('variants', [variant]);
+  const local = await engine.editLocalApplication({ kind: 'record', job, status: 'applied', variantId: variant.id });
+  if (!local) throw new Error('Expected the local job to be saved');
+
+  const older = { ...local, updatedAt: local.updatedAt - 10 };
+  const otherVariant = 'f1e2d3c4-b5a6-4978-8a9b-0c1d2e3f4a5b';
+  await restoreJson(backupTextV2({
+    applications: [older],
+    variantLinks: { [local.id]: { variantId: otherVariant, at: 1, source: 'chosen', corrections: [] } },
+  }));
+
+  expect(storage.get('applications')).toEqual([local]);
+  expect(storage.get('variantLinks')).toMatchObject({
+    [local.id]: { variantId: variant.id, at: local.updatedAt, source: 'chosen' },
+  });
 });

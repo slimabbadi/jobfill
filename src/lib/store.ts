@@ -1,18 +1,25 @@
 import { browser } from 'wxt/browser';
-import type { Application, JobInfo, Profile, Resume, SavedAnswer, Settings, Status } from './types';
+import type {
+  Application, JobInfo, Profile, Resume, ResumeVariant, SavedAnswer, Settings, Status, VariantLink,
+} from './types';
 import { DEFAULT_SETTINGS, STATUSES } from './types';
 import type { SyncMutation } from './sync-protocol';
 import { norm } from './text';
 
 /**
  * The local copy stays in this browser even when job sync is enabled.
- * Keys are split so saving a profile doesn't rewrite the (possibly large) resume.
+ * Keys are split so saving a profile doesn't rewrite the (possibly large) resume, and so the résumé
+ * variants' metadata (here) never drags their files (each under its own `variant:<id>` key) along.
  */
 export interface Shape {
   profile: Profile;
   resume: Resume | null;
   /** Anschreiben: German applications often require one as a separate upload */
   coverLetter: Resume | null;
+  /** Metadata only: the bytes are under `variant:<id>`, so `getAll()` stays small. */
+  variants: ResumeVariant[];
+  /** Which variant each application was sent with, by application id. Local only: never in a sync payload. */
+  variantLinks: Record<string, VariantLink>;
   answers: SavedAnswer[];
   applications: Application[];
   settings: Settings;
@@ -22,6 +29,8 @@ const DEFAULTS: Shape = {
   profile: {},
   resume: null,
   coverLetter: null,
+  variants: [],
+  variantLinks: {},
   answers: [],
   applications: [],
   settings: DEFAULT_SETTINGS,
@@ -67,6 +76,15 @@ export const saveCoverLetter = (r: Resume | null) => set('coverLetter', r);
 export const getAnswers = () => get('answers');
 /** Background only: pages change answers with `editAnswer`, so the write queue can merge them. */
 export const saveAnswers = (a: SavedAnswer[]) => set('answers', a);
+export const getVariants = () => get('variants');
+export const getVariantLinks = () => get('variantLinks');
+/** A variant's bytes, beside the profile rather than inside it: one key per variant. */
+export const variantFileKey = (variantId: string) => `variant:${variantId}`;
+export async function getVariantFile(variantId: string): Promise<Resume | null> {
+  const key = variantFileKey(variantId);
+  const value = (await browser.storage.local.get(key))[key] as Resume | undefined;
+  return value ?? null;
+}
 export const getApplications = () => get('applications');
 export const getSettings = () => get('settings');
 /** Background only: pages change settings with `updateSettings`, so the write queue can merge them. */
@@ -81,26 +99,45 @@ export async function updateSettings(patch: Partial<Settings>): Promise<void> {
 }
 
 export async function getAll(): Promise<Shape> {
-  const [profile, resume, coverLetter, answers, applications, settings] = await Promise.all([
+  const [profile, resume, coverLetter, variants, variantLinks, answers, applications, settings] = await Promise.all([
     getProfile(),
     getResume(),
     getCoverLetter(),
+    getVariants(),
+    getVariantLinks(),
     getAnswers(),
     getApplications(),
     getSettings(),
   ]);
-  return { profile, resume, coverLetter, answers, applications, settings };
+  return { profile, resume, coverLetter, variants, variantLinks, answers, applications, settings };
 }
 
 /**
- * A backup as read from a file. The background checks its job list before restoring anything, and lays its
- * settings over the current ones without changing when the last backup was made.
+ * A backup as read from a file. The background checks its job list and its variant data before restoring
+ * anything, and lays its settings over the current ones without changing when the last backup was made.
+ * `variants` arrives with each variant's file nested; the background validates it and splits the bytes out.
  */
-export type Backup = Omit<Shape, 'applications' | 'settings'> & { applications: unknown; settings: unknown };
+export type Backup = Omit<Shape, 'applications' | 'settings' | 'variants' | 'variantLinks'> & {
+  applications: unknown;
+  settings: unknown;
+  variants?: unknown;
+  variantLinks?: unknown;
+};
 
-export async function replaceAll(data: Backup): Promise<void> {
-  const result: { ok: boolean; error?: string } | undefined = await browser.runtime.sendMessage({ type: 'restore-backup', data });
+/** What a restore put back, so Settings can say so without re-reading storage. */
+export interface RestoreCounts {
+  applications: number;
+  answers: number;
+  variants: number;
+  links: number;
+}
+
+type RestoreReply = { ok: true; counts: RestoreCounts } | { ok: false; error: string };
+
+export async function replaceAll(data: Backup): Promise<RestoreCounts> {
+  const result: RestoreReply | undefined = await browser.runtime.sendMessage({ type: 'restore-backup', data });
   if (!result?.ok) throw new Error(result?.error ?? 'Your backup couldn’t be restored. Try again.');
+  return result.counts;
 }
 
 /** Re-run `fn` whenever any stored key changes (from this page, the popup, or a tab). */
@@ -124,13 +161,14 @@ export function findApplication(apps: Application[], job: Pick<JobInfo, 'urlKey'
 const rank = (s: Status) => STATUSES.indexOf(s);
 
 export type ApplicationEdit =
-  | { kind: 'record'; job: JobInfo; status: Status }
+  /** `variantId` is the variant the owner picked for this application, if any; see `linkFor`. */
+  | { kind: 'record'; job: JobInfo; status: Status; variantId?: string }
   | { kind: 'add'; job: Application }
   | { kind: 'update'; id: string; patch: Partial<Application> }
   | { kind: 'delete'; id: string };
 
-export const recordJob = (job: JobInfo, status: Status): Promise<Application> =>
-  browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'record', job, status } });
+export const recordJob = (job: JobInfo, status: Status, variantId?: string): Promise<Application> =>
+  browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'record', job, status, variantId } });
 
 export const addApplication = (job: Application): Promise<Application> =>
   browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'add', job } });
@@ -145,6 +183,8 @@ export async function deleteApplication(id: string): Promise<void> {
 
 export function editApplications(apps: Application[], edit: ApplicationEdit): {
   apps: Application[]; job?: Application; change?: SyncMutation;
+  /** A record created this application or moved its status forward, so this is an application event now. */
+  recorded?: boolean;
 } {
   const existing = 'job' in edit
     ? findApplication(apps, edit.job)
@@ -162,6 +202,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
   if (edit.kind === 'update' && !existing) return { apps };
 
   let job: Application;
+  let recorded = false;
   if (edit.kind === 'add') {
     job = edit.job;
   } else if (edit.kind === 'update' && existing) {
@@ -175,6 +216,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
     if (existing) {
       // Filling a form you already sent must not demote that application.
       const forward = rank(edit.status) > rank(existing.status) && rank(existing.status) < rank('applied');
+      recorded = forward;
       job = {
         ...existing,
         company: existing.company || edit.job.company,
@@ -186,6 +228,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
         updatedAt: now,
       };
     } else {
+      recorded = true;
       job = {
         id: id(), ...edit.job, status: edit.status,
         appliedAt: edit.status === 'applied' ? now : undefined,
@@ -199,6 +242,7 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
     apps: existing ? apps.map((item) => item.id === existing.id ? job : item) : [job, ...apps],
     job,
     change: { kind: 'upsert', job },
+    recorded,
   };
 }
 

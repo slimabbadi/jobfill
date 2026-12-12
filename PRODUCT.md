@@ -59,7 +59,10 @@ the web app’s PostgreSQL database holds the shared job list. The web app is si
   Weeks follow the owner's time zone; jobs never sent and deleted jobs stay out.
 - Posting text and recruiter contacts are typed or pasted by the owner and kept with the job;
   nothing is scraped, and no contact is ever messaged automatically.
-- Extension backups include the profile and resume. Sync and web imports send only the job list.
+- Extension backups include the profile, resume, cover letter, saved answers, and every résumé variant
+  with its file and the variant recorded on each application (format 2; a version-1 backup still
+  restores without inventing a variant). Sync and web imports send only the job list: a variant's name,
+  note, file and per-application link never leave the browser.
 - The panel covers the page's own form: its field list, value copy, jump to field and Last fill
   summary leave embedded frames alone. Last fill holds labels and sources in memory for the page
   and drops them when the panel closes; it never holds values and is not stored or synced.

@@ -112,9 +112,11 @@ requirements if tokens remain long-lived. Re-design authorization before adding 
 
 Schema lengths are inconsistent: some imported strings, Gmail parts, and sync history arrays lack
 bounds. Request bodies are parsed without an application-level size limit. Extension backup restore
-validates only `applications`; profile, answers, resume, cover letter, and settings are not fully
-validated: [backup.ts](../src/lib/backup.ts). CSV escaping prevents delimiter breakouts but does not
-neutralize spreadsheet formulas: [backup.ts](../src/lib/backup.ts).
+validates `applications`, and since backup format 2 the résumé variants and their links, with bounded
+schemas and file sizes measured from the bytes rather than declared; profile, answers, resume, cover
+letter, and settings are not fully validated: [backup.ts](../src/lib/backup.ts), with the variant
+schemas in [sync-client.ts](../src/lib/sync-client.ts). CSV escaping prevents delimiter breakouts but
+does not neutralize spreadsheet formulas: [backup.ts](../src/lib/backup.ts).
 
 **Fix**
 
