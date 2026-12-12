@@ -13,6 +13,7 @@ import {
 } from '@/lib/list-view';
 import { readWithdrawnOpen, writeWithdrawnOpen } from '@/lib/fold';
 import { Highlight, ListControls, listOptions } from '@/ui/ListControls';
+import { Icon } from '@/ui/icons';
 import { useListView } from './useListView';
 import { PickBox } from '@/ui/Bulk';
 import { statusColor } from '@/ui/status';
@@ -315,15 +316,66 @@ function List({
   const active = apps.filter((a) => a.status !== 'withdrawn');
   const withdrawn = apps.filter((a) => a.status === 'withdrawn');
 
-  function table(items: Application[], pickAll: boolean) {
+  function row(a: Application) {
+    const url = safePostingUrl(a.url);
+    const label = a.company || a.title || 'this job';
     return (
+      <tr key={a.id} data-selected={picks.has(a.id) || undefined}>
+        <td className="pick-col">
+          <PickBox checked={picks.has(a.id)} label={`Select ${label}`} onPick={(range) => picks.toggle(a.id, range)} />
+        </td>
+        <td>
+          <button type="button" className="linklike" onClick={() => onOpen(a.id)}>
+            <Highlight text={a.company || 'Unknown company'} query={query} />
+          </button>
+        </td>
+        <td><Highlight text={a.title} query={query} /></td>
+        <td><Highlight text={a.location} query={query} /></td>
+        <td>
+          <span className="status-select" style={{ '--s': statusColor(a.status) } as CSSProperties}>
+            <select
+              aria-label={`Status for ${a.company}`}
+              value={a.status}
+              onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
+            >
+              {STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {STATUS_LABEL[s]}
+                </option>
+              ))}
+            </select>
+          </span>
+        </td>
+        <td className="nowrap">{a.appliedAt ? relativeDay(a.appliedAt) : ''}</td>
+        <td className="nowrap">{relativeDay(lastActivityAt(a) ?? a.createdAt)}</td>
+        <td>{a.source}</td>
+        <td className="nowrap">
+          {url && (
+            <span className="row-actions">
+              <a href={url} target="_blank" rel="noreferrer noopener" aria-label={`Open posting for ${label}`}>
+                Open
+              </a>
+              <button type="button" className="linklike" onClick={() => void copy(a.id, url)}
+                aria-label={`Copy posting URL for ${label}`}>
+                {copied === a.id ? 'Copied' : copyFailed === a.id ? 'Copy failed' : 'Copy'}
+              </button>
+            </span>
+          )}
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
+      <p className="sr-only" role="status">
+        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
+      </p>
       <table className="table">
         <thead>
           <tr>
             <th className="pick-col">
-              {pickAll ? (
-                <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
-              ) : null}
+              <PickBox checked={all} partly={picks.count > 0} label="Select all shown jobs" onPick={() => (all ? picks.clear() : picks.selectAll())} />
             </th>
             <th>Company</th>
             <th>Role</th>
@@ -335,77 +387,29 @@ function List({
             <th>Posting</th>
           </tr>
         </thead>
-        <tbody>
-          {items.map((a) => {
-            const url = safePostingUrl(a.url);
-            const label = a.company || a.title || 'this job';
-            return (
-              <tr key={a.id} data-selected={picks.has(a.id) || undefined}>
-                <td className="pick-col">
-                  <PickBox checked={picks.has(a.id)} label={`Select ${label}`} onPick={(range) => picks.toggle(a.id, range)} />
-                </td>
-                <td>
-                  <button type="button" className="linklike" onClick={() => onOpen(a.id)}>
-                    <Highlight text={a.company || 'Unknown company'} query={query} />
+        <tbody>{active.map(row)}</tbody>
+        {withdrawn.length > 0 && (
+          <>
+            <tbody className="fold-row">
+              <tr>
+                <td colSpan={9}>
+                  <button
+                    type="button"
+                    className="fold-toggle"
+                    aria-expanded={withdrawnOpen}
+                    onClick={() => onWithdrawnOpen(!withdrawnOpen)}
+                  >
+                    <Icon name="chevron" />
+                    Withdrawn ({withdrawn.length})
                   </button>
                 </td>
-                <td><Highlight text={a.title} query={query} /></td>
-                <td><Highlight text={a.location} query={query} /></td>
-                <td>
-                  <span className="status-select" style={{ '--s': statusColor(a.status) } as CSSProperties}>
-                    <select
-                      aria-label={`Status for ${a.company}`}
-                      value={a.status}
-                      onChange={(e) => void updateApplication(a.id, { status: e.target.value as Status })}
-                    >
-                      {STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {STATUS_LABEL[s]}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                </td>
-                <td className="nowrap">{a.appliedAt ? relativeDay(a.appliedAt) : ''}</td>
-                <td className="nowrap">{relativeDay(lastActivityAt(a) ?? a.createdAt)}</td>
-                <td>{a.source}</td>
-                <td className="nowrap">
-                  {url && (
-                    <span className="row-actions">
-                      <a href={url} target="_blank" rel="noreferrer noopener" aria-label={`Open posting for ${label}`}>
-                        Open
-                      </a>
-                      <button type="button" className="linklike" onClick={() => void copy(a.id, url)}
-                        aria-label={`Copy posting URL for ${label}`}>
-                        {copied === a.id ? 'Copied' : copyFailed === a.id ? 'Copy failed' : 'Copy'}
-                      </button>
-                    </span>
-                  )}
-                </td>
               </tr>
-            );
-          })}
-        </tbody>
+            </tbody>
+            {/* One table keeps the withdrawn columns aligned with the rows above. */}
+            {withdrawnOpen && <tbody className="fold-body">{withdrawn.map(row)}</tbody>}
+          </>
+        )}
       </table>
-    );
-  }
-
-  return (
-    <div className="table-wrap" onKeyDown={picks.onKeyDown}>
-      <p className="sr-only" role="status">
-        {copied ? 'Copied posting URL.' : copyFailed ? 'Couldn’t copy the posting URL.' : ''}
-      </p>
-      {table(active, true)}
-      {withdrawn.length > 0 && (
-        <details
-          className="fold"
-          open={withdrawnOpen}
-          onToggle={(e) => onWithdrawnOpen(e.currentTarget.open)}
-        >
-          <summary>Withdrawn ({withdrawn.length})</summary>
-          {table(withdrawn, false)}
-        </details>
-      )}
     </div>
   );
 }

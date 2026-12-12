@@ -590,6 +590,29 @@ test('the applications list finds a job by a part of its posting URL', async ({ 
   await expect(dashboard.getByText('No applications match.')).toBeVisible();
 });
 
+test('the withdrawn fold keeps its columns aligned with the rows above', async ({ context, extensionId }) => {
+  const dashboard = await context.newPage();
+  await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html`);
+  await addJob(dashboard, { company: 'Activeco', title: 'Frontend Engineer' });
+  await addJob(dashboard, { company: 'Withdrawnco', title: 'Data Engineer' });
+  await dashboard.getByRole('button', { name: 'List' }).click();
+  await dashboard.getByLabel('Status for Withdrawnco').selectOption('withdrawn');
+
+  const toggle = dashboard.getByRole('button', { name: /Withdrawn \(1\)/ });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  const cells = async (row: string) => dashboard.getByRole('row', { name: new RegExp(row) }).locator('td');
+  const active = await cells('Activeco');
+  const folded = await cells('Withdrawnco');
+  // Same table, so each column starts at the same x in both sections.
+  for (const column of [1, 2, 4, 5, 6, 7, 8]) {
+    const [a, b] = await Promise.all([active.nth(column).boundingBox(), folded.nth(column).boundingBox()]);
+    expect(Math.abs((a?.x ?? 0) - (b?.x ?? 0))).toBeLessThan(1);
+  }
+});
+
 test('Export CSV downloads exactly the filtered applications and names the active filter', async ({ context, extensionId }) => {
   const dashboard = await context.newPage();
   await dashboard.goto(`chrome-extension://${extensionId}/dashboard.html`);

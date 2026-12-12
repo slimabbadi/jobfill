@@ -697,6 +697,28 @@ describe('autofill undo', () => {
     expect(selectedText('#q3')).toBe('--');
   });
 
+  it('does not overwrite a radio choice the owner made after the fill', async () => {
+    document.body.innerHTML = `
+      <form>
+        <fieldset>
+          <legend>Which office?</legend>
+          <label><input type="radio" name="office" value="alpha" checked> Alpha</label>
+          <label><input type="radio" name="office" value="beta"> Beta</label>
+          <label><input type="radio" name="office" value="gamma"> Gamma</label>
+        </fieldset>
+      </form>`;
+    const before = captureFormState(document, opts);
+    await fillPage(document, { profile: {}, answers: [{ id: '1', question: 'Which office?', answer: 'Beta', updatedAt: 0 }], overwrite: true }, opts);
+    const after = captureFormState(document, opts);
+    ($<HTMLInputElement>('input[value="gamma"]')).click();
+
+    const result = restoreFormState(before, after);
+
+    expect(result).toEqual({ restored: 0, skipped: [] });
+    expect($<HTMLInputElement>('input[value="gamma"]').checked).toBe(true);
+    expect($<HTMLInputElement>('input[value="alpha"]').checked).toBe(false);
+  });
+
   it('restores a radio group the fill answered', async () => {
     document.body.innerHTML = `
       <form>
@@ -723,8 +745,8 @@ describe('autofill undo properties', () => {
   it('restores exactly the changed fields the owner did not touch', async () => {
     const scenario = fc.record({
       text: fc.record({ before: fc.constantFrom('', 'old'), fill: fc.stringMatching(/^[a-z]{4,8}$/), edit: fc.boolean() }),
-      select: fc.record({ before: fc.constantFrom('', 'a', 'b'), fill: fc.constantFrom('a', 'b'), edit: fc.boolean() }),
-      radio: fc.record({ before: fc.constantFrom('none', 'yes', 'no'), fill: fc.constantFrom('yes', 'no'), edit: fc.boolean() }),
+      select: fc.record({ before: fc.constantFrom('', 'a', 'b'), fill: fc.constantFrom('a', 'b', 'c'), edit: fc.boolean() }),
+      radio: fc.record({ fill: fc.constantFrom('alpha', 'beta', 'gamma'), edit: fc.boolean() }),
       check: fc.record({ before: fc.boolean(), fill: fc.constantFrom('One', 'Two'), edit: fc.boolean() }),
     });
 
@@ -734,10 +756,11 @@ describe('autofill undo properties', () => {
         <form>
           <label for="text">Question A</label><input id="text">
           <label for="select">Question B</label>
-          <select id="select"><option value="">--</option><option value="a">Alpha</option><option value="b">Beta</option></select>
+          <select id="select"><option value="">--</option><option value="a">Alpha</option><option value="b">Beta</option><option value="c">Charlie</option></select>
           <fieldset><legend>Question C</legend>
-            <label><input type="radio" name="radio" value="yes"> Yes</label>
-            <label><input type="radio" name="radio" value="no"> No</label>
+            <label><input type="radio" name="radio" value="alpha" checked> Alpha</label>
+            <label><input type="radio" name="radio" value="beta"> Beta</label>
+            <label><input type="radio" name="radio" value="gamma"> Gamma</label>
           </fieldset>
           <fieldset><legend>Question D</legend>
             <label><input type="checkbox" name="check" value="one"> One</label>
@@ -751,21 +774,30 @@ describe('autofill undo properties', () => {
 
       input.value = text.before;
       selectEl.value = select.before;
-      if (radio.before !== 'none') (radio.before === 'yes' ? radios[0]! : radios[1]!).checked = true;
       checks[0]!.checked = check.before;
 
+      const labels = { a: 'Alpha', b: 'Beta', c: 'Charlie' } as const;
       const answers = [
         { id: '1', question: 'Question A', answer: text.fill, updatedAt: 0 },
-        { id: '2', question: 'Question B', answer: select.fill === 'a' ? 'Alpha' : 'Beta', updatedAt: 0 },
-        { id: '3', question: 'Question C', answer: radio.fill === 'yes' ? 'Yes' : 'No', updatedAt: 0 },
+        { id: '2', question: 'Question B', answer: labels[select.fill], updatedAt: 0 },
+        { id: '3', question: 'Question C', answer: radio.fill[0]!.toUpperCase() + radio.fill.slice(1), updatedAt: 0 },
         { id: '4', question: 'Question D', answer: check.fill, updatedAt: 0 },
       ];
       const before = captureFormState(document, opts);
       await fillPage(document, { profile: {}, answers, overwrite: true }, opts);
+
+      // The fill really happened: a no-op fillPage fails here, before Undo is even involved.
+      expect(input.value).toBe(text.fill);
+      expect(selectEl.value).toBe(select.fill);
+      expect(radios.find((choice) => choice.value === radio.fill)!.checked).toBe(true);
+      expect(checks[0]!.checked).toBe(check.before || check.fill === 'One');
+      expect(checks[1]!.checked).toBe(check.fill === 'Two');
+
       const after = captureFormState(document, opts);
       const editedText = `${text.fill}-edited`;
-      const editedSelect = select.fill === 'a' ? 'b' : 'a';
-      const editedRadio = radio.fill === 'yes' ? 'no' : 'yes';
+      // Hand edits never reuse the pre-fill or filled choice.
+      const editedSelect = (['a', 'b', 'c'] as const).find((value) => value !== select.before && value !== select.fill)!;
+      const editedRadio = (['beta', 'gamma'] as const).find((value) => value !== radio.fill)!;
       if (text.edit) input.value = editedText;
       if (select.edit) selectEl.value = editedSelect;
       if (radio.edit) radios.find((choice) => choice.value === editedRadio)!.click();
@@ -780,8 +812,7 @@ describe('autofill undo properties', () => {
         expect(radios.find((choice) => choice.value === editedRadio)!.checked).toBe(true);
         expect(radios.find((choice) => choice.value === radio.fill)!.checked).toBe(false);
       } else {
-        expect(radios[0]!.checked).toBe(radio.before === 'yes');
-        expect(radios[1]!.checked).toBe(radio.before === 'no');
+        expect(radios[0]!.checked).toBe(true);
       }
       expect(checks[0]!.checked).toBe(check.edit ? false : check.before);
       expect(checks[1]!.checked).toBe(false);

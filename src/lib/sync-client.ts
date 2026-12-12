@@ -16,7 +16,8 @@ export const SYNC_RETRY = 'job-sync-retry';
 
 /** After this many failed manual runs in a row, Sync now reports the limit. Automatic sync never stops. */
 export const SYNC_RETRY_LIMIT = 5;
-export const RETRY_LIMIT_REACHED = `Sync stopped after ${SYNC_RETRY_LIMIT} failed attempts. Check your server; automatic sync keeps retrying in the background.`;
+export const retryLimitMessage = (failures: number) =>
+  `Sync has failed ${failures} times in a row. Check your server; automatic sync keeps retrying in the background.`;
 
 /** What one run of the sync loop did, for the dashboard's Sync now. */
 export type SyncOutcome = 'synced' | 'waiting' | 'failed' | 'disabled';
@@ -244,7 +245,7 @@ async function syncOnce(): Promise<SyncRun> {
   const { generation } = state;
   if (state.retryAt && state.retryAt > Date.now()) {
     await browser.alarms.create(SYNC_RETRY, { when: state.retryAt });
-    return { outcome: 'waiting', retryAt: state.retryAt };
+    return { outcome: 'waiting', retryAt: state.retryAt, failures: state.failures ?? 0 };
   }
 
   let skipped: string | undefined;
@@ -340,13 +341,19 @@ function syncNowResult(run: SyncRun): SyncNowResult {
       // A kept skipped-change notice is not a failed run; the outcome decides, not the stored error.
       return { ok: true };
     case 'waiting':
-      return { ok: false, waiting: true, retryAt: run.retryAt };
+      return {
+        ok: false,
+        waiting: true,
+        ...(run.retryAt ? { retryAt: run.retryAt } : {}),
+        // The backoff still carries the count, so reaching the limit is reported even between attempts.
+        ...((run.failures ?? 0) >= SYNC_RETRY_LIMIT ? { error: retryLimitMessage(run.failures!) } : {}),
+      };
     case 'disabled':
       return { ok: false, disabled: true };
     case 'failed':
       return {
         ok: false,
-        error: (run.failures ?? 0) >= SYNC_RETRY_LIMIT ? RETRY_LIMIT_REACHED : run.error ?? 'Sync failed. Jobfill will try again.',
+        error: (run.failures ?? 0) >= SYNC_RETRY_LIMIT ? retryLimitMessage(run.failures!) : run.error ?? 'Sync failed. Jobfill will try again.',
         ...(run.retryAt ? { retryAt: run.retryAt } : {}),
       };
   }
@@ -372,16 +379,21 @@ export async function syncNow(): Promise<SyncNowResult> {
 
 let requested = false;
 let running: Promise<SyncRun | undefined> | undefined;
+const SEVERITY: Record<SyncOutcome, number> = { disabled: 0, synced: 1, waiting: 2, failed: 3 };
+
 export function kickSync(): Promise<SyncRun | undefined> {
   requested = true;
   if (!running) {
     running = Promise.resolve().then(async () => {
-      let last: SyncRun | undefined;
+      // Keep the most severe run across follow-up iterations: a failed run stays failed even if a
+      // local edit triggers a second iteration that only waits out the new backoff.
+      let worst: SyncRun | undefined;
       while (requested) {
         requested = false;
-        last = await syncOnce();
+        const run = await syncOnce();
+        if (!worst || SEVERITY[run.outcome] > SEVERITY[worst.outcome]) worst = run;
       }
-      return last;
+      return worst;
     }).finally(() => { running = undefined; });
   }
   return running;

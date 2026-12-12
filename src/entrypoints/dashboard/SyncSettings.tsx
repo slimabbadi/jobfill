@@ -58,10 +58,15 @@ export function SyncSettings() {
       } else if (result?.disabled) {
         setMessage('Sync is off.');
       } else if (result?.waiting) {
-        const time = result.retryAt
-          ? new Date(result.retryAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-          : '';
-        setMessage(time ? `Backoff is still counting down. Next try at ${time}.` : 'Backoff is still counting down. Try again shortly.');
+        if (result.error) {
+          setFailed(true);
+          setMessage(result.error);
+        } else {
+          const time = result.retryAt
+            ? new Date(result.retryAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+            : '';
+          setMessage(time ? `Backoff is still counting down. Next try at ${time}.` : 'Backoff is still counting down. Try again shortly.');
+        }
       } else if (result?.ok) {
         setMessage('Synced.');
       } else {

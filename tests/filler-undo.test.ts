@@ -121,6 +121,39 @@ it('removes the navigation listener when the content script is invalidated', asy
   expect(undoButton(root).hidden).toBe(true);
 });
 
+it('a stale toast Undo cannot undo a newer fill', async () => {
+  const root = start();
+  await state.listener?.({ type: 'fill' });
+  const stale = Array.from(root.querySelectorAll<HTMLButtonElement>('button.act'))
+    .find((button) => button.textContent === 'Undo fill');
+  if (!stale) throw new Error('the first fill offered no Undo toast action');
+
+  await state.listener?.({ type: 'fill' });
+  stale.click();
+
+  expect(state.restoreFormState).not.toHaveBeenCalled();
+  expect(undoButton(root).hidden).toBe(false);
+
+  undoButton(root).click();
+  expect(state.restoreFormState).toHaveBeenCalledOnce();
+});
+
+it('starts the URL poll only when an undo exists and stops it when cleared', async () => {
+  Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+  const set = vi.spyOn(globalThis, 'setInterval');
+  const clear = vi.spyOn(globalThis, 'clearInterval');
+  const polled = () => set.mock.calls.some(([, ms]) => ms === 500);
+
+  start();
+  expect(polled()).toBe(false);
+
+  await fillOnce();
+  expect(polled()).toBe(true);
+
+  await state.listener?.({ type: 'mark-applied' });
+  expect(clear).toHaveBeenCalled();
+});
+
 it('falls back to watching the URL when the Navigation API is missing', async () => {
   Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
   const root = start();

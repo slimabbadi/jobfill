@@ -5,6 +5,7 @@ import { useStore } from '@/ui/useStore';
 import { useSyncStatus } from '@/ui/useSyncStatus';
 import { isStale } from '@/lib/dates';
 import { sectionShortcutIndex } from '@/lib/keyboard';
+import { isTyping } from '@/ui/useSelection';
 import { backupFileName, backupJson, downloadText, markBackedUp } from '@/lib/backup';
 import { Applications } from './Applications';
 import { ProfilePage } from './ProfilePage';
@@ -52,7 +53,7 @@ export function App() {
     const onKey = (event: KeyboardEvent) => {
       const index = sectionShortcutIndex(event);
       if (index === null) return;
-      if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (isTyping(event.target, event.isComposing)) return;
       event.preventDefault();
       const target = PAGES[index]!;
       location.hash = target.id;

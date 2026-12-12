@@ -69,14 +69,17 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   }
 
   // The last fill's before/after state, offered as Undo until navigation, submit, or another fill.
-  let undo: { before: FormState; after: FormState } | null = null;
+  type UndoRecord = { before: FormState; after: FormState };
+  let undo: UndoRecord | null = null;
   function clearUndo() {
     undo = null;
     ui.setUndo(null);
+    stopWatchingNavigation();
   }
-  function undoFill() {
-    if (!undo) return;
-    const result = restoreFormState(undo.before, undo.after);
+  /** `record` binds the action to the fill that created it: an old toast cannot undo a newer fill. */
+  function undoFill(record: UndoRecord) {
+    if (undo !== record) return;
+    const result = restoreFormState(record.before, record.after);
     clearUndo();
     const parts: string[] = [];
     if (result.restored) {
@@ -91,14 +94,29 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
 
   // A SPA route change drops the undo: the fields it knew belong to the page it was captured on.
   let pageHref = location.href;
+  const navigation = window.navigation;
+  let navigationTimer: ReturnType<typeof setInterval> | undefined;
+  let watching = false;
   function watchNavigation() {
     if (location.href === pageHref) return;
     pageHref = location.href;
     clearUndo();
   }
-  const navigation = window.navigation;
-  navigation?.addEventListener('currententrychange', watchNavigation);
-  const navigationTimer = navigation ? undefined : setInterval(watchNavigation, 500);
+  /** The URL fallback runs only while an undo exists, not on every page the extension fills. */
+  function startWatchingNavigation() {
+    if (watching) return;
+    watching = true;
+    pageHref = location.href;
+    navigation?.addEventListener('currententrychange', watchNavigation);
+    if (!navigation) navigationTimer = setInterval(watchNavigation, 500);
+  }
+  function stopWatchingNavigation() {
+    if (!watching) return;
+    watching = false;
+    navigation?.removeEventListener('currententrychange', watchNavigation);
+    clearInterval(navigationTimer);
+    navigationTimer = undefined;
+  }
 
   async function fillCurrentStep(): Promise<FillReport> {
     // The control that started the fill gets focus back when a confirmation closes.
@@ -119,8 +137,14 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     const after = captureFormState(document);
     setLastFill(report);
     filledHere = true;
-    undo = report.filled ? { before, after } : null;
-    ui.setUndo(undo ? undoFill : null);
+    const record = report.filled ? { before, after } : null;
+    undo = record;
+    if (record) {
+      ui.setUndo(() => undoFill(record));
+      startWatchingNavigation();
+    } else {
+      ui.setUndo(null);
+    }
     if (report.filled) await recordJob(job(), 'filled');
     const profileEmpty = !Object.values(data.profile).some((v) => v?.trim());
     if (profileEmpty) {
@@ -134,7 +158,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
       const review = hasLastFillOpener()
         ? [{ label: 'Review last fill', run: () => { if (!openLastFill()) void panel?.open().catch(console.error); } }]
         : [];
-      const undoAction = undo ? [{ label: 'Undo fill', run: undoFill }] : [];
+      const undoAction = record ? [{ label: 'Undo fill', run: () => undoFill(record) }] : [];
       ui.toast(`Filled ${report.filled} ${report.filled === 1 ? 'field' : 'fields'}.${attention} Check them, then submit.`,
         ...undoAction,
         ...review,
@@ -221,8 +245,6 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   ctx.onInvalidated(() => {
     clearTimeout(timer);
     observer.disconnect();
-    navigation?.removeEventListener('currententrychange', watchNavigation);
-    clearInterval(navigationTimer);
     clearUndo();
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('submit', onSubmit, true);

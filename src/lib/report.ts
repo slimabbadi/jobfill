@@ -1,7 +1,8 @@
 /**
  * An unsupported-form report: the site's domain, the page language and how many form controls
- * the page has. It never carries field values, labels, page text or anything typed. Reports are
- * opt-in (Settings, off by default) and the panel shows this exact object before sending.
+ * the page has, hidden ones included. It never carries field values, labels, page text or
+ * anything typed. Reports are opt-in (Settings, off by default) and the panel shows this exact
+ * object before sending.
  *
  * No reporting endpoint exists in this build (roadmap Phase 3 specifies one), so submitFormReport
  * deliberately sends nothing and says so. Wiring it up later only needs to replace this function.
@@ -12,7 +13,7 @@ export interface UnsupportedFormReport {
   domain: string;
   /** Two-letter page language, or "unknown" */
   language: string;
-  /** Visible form controls on the page, excluding Jobfill's own UI */
+  /** Form controls on the page, including hidden ones, excluding Jobfill's own UI */
   formControls: number;
   extensionVersion: string;
 }

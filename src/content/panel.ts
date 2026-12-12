@@ -259,9 +259,16 @@ export function createPanel(deps: PanelDeps) {
     consent.addEventListener('change', () => { send.disabled = !consent.checked; });
     send.addEventListener('click', async () => {
       send.disabled = true;
-      const result = await submitFormReport(report);
-      flash(result.sent ? 'Thanks, the report was sent.' : result.reason ?? 'Nothing was sent.');
-      consent.checked = false;
+      try {
+        const result = await submitFormReport(report);
+        flash(result.sent ? 'Thanks, the report was sent.' : result.reason ?? 'Nothing was sent.');
+      } catch (error) {
+        console.error('Jobfill: could not send the form report', error);
+        flash('Couldn’t send the report. Try again.');
+      } finally {
+        consent.checked = false;
+        send.disabled = true;
+      }
     });
     return h(
       'section',

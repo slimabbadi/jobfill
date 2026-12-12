@@ -4,8 +4,11 @@ import type { KeyboardEvent } from 'react';
 const SELECTING = 'jobfill:selecting';
 
 /** True where typing happens, so a shortcut must not take the key. */
-export function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && !!target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable]');
+export function isTyping(target: EventTarget | null, composing = false): boolean {
+  if (composing) return true;
+  return target instanceof HTMLElement && !!target.closest(
+    'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable]:not([contenteditable="false"])',
+  );
 }
 
 /**
@@ -63,7 +66,7 @@ export function useSelection(scope: string, order: readonly string[]) {
   useEffect(() => {
     if (!ids.length) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !isTyping(event.target)) clear();
+      if (event.key === 'Escape' && !isTyping(event.target, event.isComposing)) clear();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -71,7 +74,7 @@ export function useSelection(scope: string, order: readonly string[]) {
 
   /** For the list's container: Ctrl or Cmd+A picks every row, when focus is inside it and not typing. */
   const onKeyDown = useCallback((event: KeyboardEvent) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && !isTyping(event.target) && order.length) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && !isTyping(event.target, event.nativeEvent.isComposing) && order.length) {
       event.preventDefault();
       event.stopPropagation();
       selectAll();

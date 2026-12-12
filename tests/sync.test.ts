@@ -377,6 +377,52 @@ it('reports a successful Sync now even while a skipped-change notice is kept', a
   expect(await engine.getSyncStatus()).toMatchObject({ error: expect.stringContaining('skipped') });
 });
 
+it('reports the retry limit while the backoff is still waiting', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', {
+    url: server, token, generation: 'g1', cursor: 0, queue: [], failures: engine.SYNC_RETRY_LIMIT,
+    retryAt: now + 60_000, error: 'Couldn’t reach the server.',
+  });
+
+  await expect(engine.syncNow()).resolves.toMatchObject({
+    ok: false, waiting: true, retryAt: now + 60_000, error: expect.stringContaining('failed 5 times in a row'),
+  });
+  expect(fetchServer).not.toHaveBeenCalled();
+});
+
+it('reports the retry limit when a failed run reaches it', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', {
+    url: server, token, generation: 'g1', cursor: 0, queue: [], failures: engine.SYNC_RETRY_LIMIT - 1,
+  });
+  fetchServer.mockRejectedValue(new Error('offline'));
+
+  const result = await engine.syncNow();
+
+  expect(result).toMatchObject({ ok: false, error: expect.stringContaining('failed 5 times in a row') });
+  expect(alarm).toHaveBeenCalled();
+});
+
+it('keeps a failed outcome when a local edit starts a follow-up waiting iteration', async () => {
+  const engine = await import('../src/lib/sync-client');
+  storage.set('syncState', { url: server, token, generation: 'g1', cursor: 0, queue: [] });
+  let reject!: (error: Error) => void;
+  let calls = 0;
+  fetchServer.mockImplementationOnce(() => {
+    calls++;
+    return new Promise<Response>((_resolve, fail) => { reject = fail; });
+  });
+
+  const pending = engine.syncNow();
+  await vi.waitFor(() => expect(calls).toBe(1));
+  await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  reject(new Error('offline'));
+
+  await expect(pending).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Couldn’t reach') });
+  // The second iteration only saw the backoff the first failure created.
+  expect(storage.get('syncState')).toMatchObject({ failures: 1 });
+});
+
 it('reports the backoff as waiting with the next try time, not a failure', async () => {
   const engine = await import('../src/lib/sync-client');
   storage.set('syncState', {

@@ -526,7 +526,7 @@ function comboboxValue(el: HTMLElement): string {
   return (el as HTMLInputElement).value?.trim() ?? '';
 }
 
-/** One native control's value in a form snapshot. */
+/** One native control's value in a form snapshot. A radio group is one entry with checkedIndex. */
 interface NativeFieldState {
   el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   label: string;
@@ -534,6 +534,9 @@ interface NativeFieldState {
   checked?: boolean;
   /** File names only: an undo can clear an attached file but never put an old one back. */
   files?: string[];
+  /** Radio group members; `checkedIndex` is the one chosen option, or -1 */
+  radioGroup?: HTMLInputElement[];
+  checkedIndex?: number;
 }
 
 /** A custom ARIA widget (button/listbox picker, Workday prompt) whose rendered choice is read, not written. */
@@ -599,7 +602,13 @@ export function captureFormState(doc: Document, opts: EngineOptions = {}): FormS
       custom.push({ key: customKey(t), label, value: currentValue(t), read: () => currentValue(t) });
       continue;
     }
-    if (t.kind === 'radio' || t.kind === 'checkgroup') {
+    if (t.kind === 'radio') {
+      // A radio group is one logical control: restoring single inputs could clobber the owner's later pick.
+      const group = [...t.group];
+      fields.push({ el: group[0]!, label, radioGroup: group, checkedIndex: radioIndex(group) });
+      continue;
+    }
+    if (t.kind === 'checkgroup') {
       for (const input of t.group) add(input, label);
       continue;
     }
@@ -610,14 +619,20 @@ export function captureFormState(doc: Document, opts: EngineOptions = {}): FormS
   return { fields, custom };
 }
 
+function radioIndex(group: HTMLInputElement[]): number {
+  return group.findIndex((input) => input.checked);
+}
+
 function nativeChanged(before: NativeFieldState, after: NativeFieldState): boolean {
   const el = before.el;
+  if (before.radioGroup) return before.checkedIndex !== after.checkedIndex;
   if (el instanceof HTMLInputElement && el.type === 'file') return filesKey(before.files) !== filesKey(after.files);
   if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) return before.checked !== after.checked;
   return before.value !== after.value;
 }
 
 function nativeStillMatches(el: NativeFieldState['el'], after: NativeFieldState): boolean {
+  if (after.radioGroup) return radioIndex(after.radioGroup) === after.checkedIndex;
   if (el instanceof HTMLInputElement && el.type === 'file') return filesKey(fileNames(el)) === filesKey(after.files);
   if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) return el.checked === after.checked;
   return el.value === after.value;
@@ -638,6 +653,26 @@ export function restoreFormState(before: FormState, after: FormState): RestoreRe
     const el = b.el;
     // An edit made after the fill wins: Undo only reverses what the fill itself did.
     if (!nativeStillMatches(el, a)) continue;
+
+    if (b.radioGroup) {
+      const group = a.radioGroup ?? b.radioGroup;
+      const chosen = b.radioGroup[b.checkedIndex ?? -1];
+      if (chosen) {
+        chosen.checked = true;
+        fire(chosen, 'input');
+        fire(chosen, 'change');
+      } else {
+        for (const radio of group) {
+          if (!radio.checked) continue;
+          radio.checked = false;
+          fire(radio, 'input');
+          fire(radio, 'change');
+        }
+      }
+      // One logical control, however many options it has.
+      restored++;
+      continue;
+    }
 
     if (el instanceof HTMLInputElement && el.type === 'file') {
       if (!b.files?.length && a.files?.length) {

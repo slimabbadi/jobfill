@@ -191,22 +191,37 @@
   margin-top: 16px;
 }
 
-/* Withdrawn jobs fold under the list; the summary reads as the last row of the same card. */
-.fold {
+/* Withdrawn jobs fold into the same table, so their columns stay aligned with the rows above. */
+.fold-row td {
+  padding: 0;
   border-top: 1px solid var(--line);
 }
 
-.fold > summary {
-  cursor: pointer;
-  width: fit-content;
+.fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   padding: 12px 14px;
-  font-size: 13px;
-  font-weight: 500;
+  background: none;
+  border: 0;
   color: var(--text-2);
+  font: 500 13px/1.4 var(--font);
+  text-align: left;
+  cursor: pointer;
 }
 
-.fold > summary:hover {
+.fold-toggle:hover {
   color: var(--text);
+  background: var(--bg-hover);
+}
+
+.fold-toggle .icon {
+  transition: transform 120ms;
+}
+
+.fold-toggle[aria-expanded='true'] .icon {
+  transform: rotate(90deg);
 }
 
 .list-toolbar .btn.primary { margin-inline-start: auto; }
