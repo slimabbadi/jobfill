@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 import { z } from 'zod/mini';
-import { syncApplication, syncChange, syncPull } from './sync-protocol';
+import { syncApplication, syncChange, syncMutation, syncPull } from './sync-protocol';
 import type { SyncChange, SyncMutation } from './sync-protocol';
 import { editAnswers, editApplications, getAnswers, getApplications, getSettings, mergeProfile, saveAnswers, saveSettings } from './store';
 import type { AnswerEdit, ApplicationEdit, Backup, Shape } from './store';
@@ -101,12 +101,16 @@ const SKIPPED = 'The server refused one change, so it was skipped. Edit that job
 async function request(config: Credentials, cursor: number, mutation?: SyncMutation): Promise<unknown> {
   const url = new URL('/api/sync', config.url);
   if (!mutation) url.searchParams.set('cursor', String(cursor));
+  // Only protocol keys leave the browser: parsing drops anything else a stored job or an edit carries. A change the
+  // protocol rejects is one the server would refuse, so skip it the same way instead of retrying it forever.
+  const body = mutation && syncMutation.safeParse(mutation);
+  if (body && !body.success) throw new Refused(SKIPPED);
   let response: Response;
   try {
     response = await fetch(url, {
       method: mutation ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${config.token}`, ...(mutation ? { 'Content-Type': 'application/json' } : {}) },
-      body: mutation && JSON.stringify(mutation),
+      body: body && JSON.stringify(body.data),
       credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',

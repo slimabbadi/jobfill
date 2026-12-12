@@ -36,6 +36,18 @@ it('finds the issues a PR body closes, ignoring comments and other repositoriesâ
   expect(closedIssues('')).toEqual([]);
 });
 
+it('ignores closing keywords in inline code and fenced blocks, and still matches plain text around them', () => {
+  expect(closedIssues('The check fails on `Closes #19` in a PR body')).toEqual([]);
+  expect(closedIssues('Quoted ``Fixes #20`` and `Resolves #21`.')).toEqual([]);
+  expect(closedIssues('```\nCloses #19\n```')).toEqual([]);
+  expect(closedIssues('Before\n~~~md\nFixes #4\n~~~\nAfter')).toEqual([]);
+  expect(closedIssues('```text\nCloses #19\nnever closed')).toEqual([]);
+  expect(closedIssues('  ```\nCloses #19\n  ```\nFixes #7')).toEqual([7]);
+  expect(closedIssues('`code` then Closes #8, and `Fixes #9`')).toEqual([8]);
+  expect(closedIssues('```\nCloses #19\n```\nCloses #20\n```\nFixes #21\n```')).toEqual([20]);
+  expect(closedIssues('a ` stray tick\nCloses #5')).toEqual([5]);
+});
+
 it('reads only unticked boxes from the issue as criteria', () => {
   expect(openCriteria(issue)).toEqual([
     'Sync retries after a failure',

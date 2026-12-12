@@ -414,3 +414,49 @@ it('keeps scheduling and attempting automatic sync after many consecutive failur
   expect(await engine.getSyncStatus()).toMatchObject({ lastSync: now, error: undefined });
   expect(storage.get('syncState')).toMatchObject({ failures: undefined, retryAt: undefined });
 });
+
+it('strips keys outside the protocol from a pushed job, whether stored or added by an edit', async () => {
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'saved' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  await engine.editLocalApplication({
+    kind: 'update', id: saved.id, patch: { notes: 'kept', typedText: 'PATCH SECRET' } as Partial<Application>,
+  });
+  await engine.kickSync();
+  const state = storage.get('syncState') as { queue: { job: object }[] };
+  state.queue.push({ kind: 'upsert', job: { ...saved, typedText: 'STORED SECRET' } } as never);
+
+  now += 60_000;
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST' ? Response.json(JSON.parse(String(init.body))) : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.kickSync();
+
+  const bodies = fetchServer.mock.calls.filter(([, init]) => init.method === 'POST').map(([, init]) => String(init.body));
+  expect(bodies).toHaveLength(3);
+  for (const body of bodies) expect(body).not.toMatch(/typedText|SECRET/);
+  const [, edited] = bodies.map((body) => JSON.parse(body));
+  expect(keysOf(edited.job)).toEqual(SYNC_JOB_KEYS.filter((key) => key !== 'appliedAt'));
+  expect(edited.job.notes).toBe('kept');
+});
+
+it('skips a change the protocol rejects without contacting the server, and carries on with the next', async () => {
+  fetchServer.mockRejectedValue(new Error('offline'));
+  const engine = await import('../src/lib/sync-client');
+  await engine.configureSync(server, token);
+  await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'Huge' }, status: 'saved' });
+  const good = await engine.editLocalApplication({ kind: 'record', job: { ...job, company: 'Fine' }, status: 'saved' });
+  await engine.kickSync();
+  const state = storage.get('syncState') as { queue: { job: { notes: string } }[] };
+  state.queue[0]!.job.notes = 'x'.repeat(20_001);
+
+  now += 60_000;
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) =>
+    init.method === 'POST' ? Response.json(JSON.parse(String(init.body))) : Response.json({ changes: [], cursor: 1, more: false }));
+  await engine.kickSync();
+
+  const pushed = fetchServer.mock.calls.filter(([, init]) => init.method === 'POST').map(([, init]) => JSON.parse(String(init.body)));
+  expect(pushed).toMatchObject([{ kind: 'upsert', job: { id: good?.id, company: 'Fine' } }]);
+  expect(await engine.getSyncStatus()).toMatchObject({ pending: 0, error: expect.stringContaining('skipped') });
+});

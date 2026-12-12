@@ -24,10 +24,15 @@ export function syncBoundaryProblem(changedFiles) {
 
 const withoutComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
 
-/** Issue numbers a PR body closes. Comments are ignored, so the template's own instructions never count. */
+/** Fenced blocks (an unclosed one runs to the end, as on GitHub) and inline code spans: quoted keywords close nothing. */
+const withoutCode = (text) => text
+  .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^[ \t]*\1[`~]*[ \t]*$|[\s\S]*)/gm, '')
+  .replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, '');
+
+/** Issue numbers a PR body closes. Comments and code are ignored, so the template's instructions and quoted keywords never count. */
 export function closedIssues(body) {
   const numbers = new Set();
-  for (const match of withoutComments(body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi)) {
+  for (const match of withoutCode(withoutComments(body ?? '')).matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi)) {
     numbers.add(Number(match[1]));
   }
   return [...numbers];
