@@ -9,6 +9,11 @@ const config: NextConfig = {
   poweredByHeader: false,
   // It covers the phone navigation.
   devIndicators: false,
+  experimental: {
+    // CSV import caps a chosen file at 2 MB (web/lib/csv-file.ts). Escaping can double the text
+    // in the action's JSON body, so it gets 6 MB; the zod row/cell caps are the per-row guard.
+    serverActions: { bodySizeLimit: '6mb' },
+  },
 };
 
 export default config;

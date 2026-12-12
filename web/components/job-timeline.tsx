@@ -10,6 +10,7 @@ import { ExpandEmails } from '@/components/expand-emails';
 import { useNotice } from '@/components/notice';
 import { useListView } from '@/components/use-list-view';
 import { correctAppliedDateAction, setEventDateAction } from '@/lib/actions';
+import { durationLabel, type StageAverage } from '@/lib/stages';
 
 interface Event {
   id: string;
@@ -34,13 +35,14 @@ export interface AppliedDateCorrection {
   sent: string;
 }
 
-export function JobTimeline({ jobId, timeline, added, timeZone, correction, footer }: {
+export function JobTimeline({ jobId, timeline, added, timeZone, correction, footer, stages }: {
   jobId: string;
   timeline: Event[];
   added: string;
   timeZone: string;
   correction?: AppliedDateCorrection;
   footer?: React.ReactNode;
+  stages?: StageAverage[];
 }) {
   const { view, update, busy: viewBusy } = useListView('history-');
   const show = useNotice();
@@ -140,6 +142,21 @@ export function JobTimeline({ jobId, timeline, added, timeZone, correction, foot
         ))}
         {timeline.length === 0 && <li><strong>Added</strong><time>{added}</time></li>}
       </ol>
+      {stages && stages.length > 0 && (
+        <div className="stage-times">
+          <h3>Time in stage</h3>
+          <ul>
+            {stages.map((stage) => (
+              <li key={stage.status} className={`s-${stage.status}`}>
+                <span className="status">{STATUS_LABEL[stage.status]}</span>
+                <span className="stage-time">{durationLabel(stage.days)}</span>
+                <span className="stage-span-count">{stage.spans === 1 ? '1 change' : `${stage.spans} changes`}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="hint">Worked out from the status changes below. The current stage has no end yet.</p>
+        </div>
+      )}
       {footer}
     </section>
   );

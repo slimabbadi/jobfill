@@ -83,6 +83,8 @@ test.afterAll(async () => {
 const chart = (page: Page) => page.getByRole('table', { name: /Applications sent each week/ });
 const outcomes = (page: Page) => page.getByRole('region', { name: 'What came back' });
 const step = (page: Page, key: string) => outcomes(page).locator(`[data-step="${key}"]`);
+const sources = (page: Page) => page.getByRole('region', { name: 'Where they came from' });
+const stages = (page: Page) => page.getByRole('region', { name: 'Average time in stage' });
 
 test('weekly volume and conversions come from sent applications in the chosen range', async ({ page }) => {
   await page.goto(`${server()}/analytics?from=2019-01-07&to=2019-02-03`);
@@ -111,6 +113,29 @@ test('weekly volume and conversions come from sent applications in the chosen ra
   await expect(page.getByText(/not from every email reply/)).toBeVisible();
   await expect(page.getByText(/A rejection alone doesn’t count as an interview/)).toBeVisible();
   await expect(step(page, 'interviewing')).toContainText('Interviewed');
+
+  // Source performance: all three sent from e2e, two reached interviewing or later.
+  const sourceRow = sources(page).getByRole('row', { name: /e2e/ });
+  await expect(sourceRow).toContainText('3');
+  await expect(sourceRow).toContainText('2 · 67%');
+
+  // Time in stage comes from the confirmed timeline: the offered and rejected jobs both move on.
+  await expect(stages(page)).toContainText('Applied');
+  await expect(stages(page)).toContainText('days');
+});
+
+test('a week opens exactly the jobs counted in it', async ({ page }) => {
+  await page.goto(`${server()}/analytics?from=2019-01-07&to=2019-02-03`);
+
+  await page.getByRole('link', { name: '14 Jan: 1 application' }).click();
+  await expect(page).toHaveURL(/week=2019-01-14/);
+
+  const week = page.getByRole('region', { name: 'Week of 14 Jan' });
+  await expect(week.locator('ul a')).toHaveCount(1);
+  await expect(week.locator('ul a')).toContainText(id('offer'));
+  // The empty week opens too, and says so rather than showing another week's jobs.
+  await page.getByRole('link', { name: '21 Jan: 0 applications' }).click();
+  await expect(page.getByRole('region', { name: 'Week of 21 Jan' })).toContainText('No applications were sent in that week');
 });
 
 test('the date controls redraw the range', async ({ page }) => {

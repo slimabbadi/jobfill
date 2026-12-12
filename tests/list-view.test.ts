@@ -77,6 +77,7 @@ describe('job and mail list views', () => {
     const view: ListView = {
       ...range({ preset: 'custom', from: '2026-03-01', to: '2026-04-01' }), query: 'Müller', statuses: ['applied', 'offer'],
       dateField: 'activity', flags: ['replies'], sort: 'company', source: 'LinkedIn', company: 'Müller GmbH',
+      tag: 'Frontend',
     };
     writeListView(params, view, 'jobs-');
     expect(readListView(params, 'jobs-')).toEqual(view);
@@ -98,6 +99,19 @@ describe('job and mail list views', () => {
     expect(filterItems([row], { ...DEFAULT_VIEW, query: 'jobs.example.com' })).toEqual([]);
   });
 
+  it('filters by tag and favourite, and searches tags', () => {
+    const frontend = { company: 'Acme', title: 'Engineer', tags: ['Frontend', 'Berlin'], favourite: true } satisfies ListItem;
+    const other = { company: 'Other', title: 'Designer', tags: ['Design'], favourite: false } satisfies ListItem;
+    const rows = [frontend, other];
+
+    expect(filterItems(rows, { ...DEFAULT_VIEW, tag: 'frontend' })).toEqual([frontend]);
+    expect(filterItems(rows, { ...DEFAULT_VIEW, tag: 'berlin' })).toEqual([frontend]);
+    expect(filterItems(rows, { ...DEFAULT_VIEW, tag: 'design' })).toEqual([other]);
+    expect(filterItems(rows, { ...DEFAULT_VIEW, tag: 'backend' })).toEqual([]);
+    expect(filterItems(rows, { ...DEFAULT_VIEW, flags: ['favourite'] })).toEqual([frontend]);
+    expect(filterItems(rows, { ...DEFAULT_VIEW, query: 'berlin' })).toEqual([frontend]);
+  });
+
   it('reads last activity from the newest saved edit or status change', () => {
     expect(lastActivityAt({ updatedAt: 9, history: [{ at: 4 }, { at: 7 }] })).toBe(9);
     expect(lastActivityAt({ updatedAt: 4, history: [{ at: 9 }] })).toBe(9);
@@ -110,8 +124,8 @@ describe('job and mail list views', () => {
     expect(describeFilters(DEFAULT_VIEW)).toBe('');
     expect(describeFilters({
       ...DEFAULT_VIEW, query: 'Müller', statuses: ['applied', 'offer'], source: 'LinkedIn',
-      company: 'Müller GmbH', dateField: 'activity', date: { preset: '7d' }, flags: ['unnamed'],
-    })).toBe('search “Müller”, status Applied or Offer, source LinkedIn, company Müller GmbH, last activity last 7 days, no company name');
+      company: 'Müller GmbH', tag: 'Frontend', dateField: 'activity', date: { preset: '7d' }, flags: ['unnamed'],
+    })).toBe('search “Müller”, status Applied or Offer, source LinkedIn, company Müller GmbH, tag Frontend, last activity last 7 days, no company name');
     expect(describeFilters({
       ...DEFAULT_VIEW, date: { preset: 'custom', from: '', to: '2026-04-01' }, sort: 'company',
     })).toBe('applied date any start to 2026-04-01');

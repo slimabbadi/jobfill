@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { STATUSES, type Status } from '@shared/types';
+import { STATUSES, isSent, type Status } from '@shared/types';
 import type { Db } from '../lib/db';
 import { jobInput } from '../lib/jobs';
 import { dayMoment, dayOf } from '../lib/dates';
@@ -84,7 +84,6 @@ async function safely(run: () => Promise<CallToolResult>): Promise<CallToolResul
 }
 
 const label = (value: string, empty = 'none') => (value.trim() ? value : empty);
-const sent = (status: Status) => status !== 'saved' && status !== 'filled';
 /**
  * Job text is untrusted: a company or note can contain a line break or a sentence that reads like
  * part of the prompt. JSON-quoting keeps every value on one line and shows the owner it is data.
@@ -227,7 +226,7 @@ export function createJobfillMcpServer({
         if (!parsed.success) return invalid(parsed.error);
         const input = parsed.data;
         if (!input.company && !input.title) return failure('invalid_input', 'Add a company or a role.');
-        if (input.appliedAt && !sent(args.status)) {
+        if (input.appliedAt && !isSent(args.status)) {
           return failure(
             'invalid_input',
             'A date sent only belongs to a status that means the application was sent. ' +
@@ -235,7 +234,7 @@ export function createJobfillMcpServer({
           );
         }
         // A sent job without a date gets today, and the owner sees that date before confirming.
-        const appliedAt = input.appliedAt ?? (sent(args.status) ? new Date() : null);
+        const appliedAt = input.appliedAt ?? (isSent(args.status) ? new Date() : null);
         const stored = { ...input, appliedAt };
 
         // A twin would make addJob a no-op, so the owner is never asked to confirm one.

@@ -21,6 +21,7 @@ const ADDED = Date.UTC(2026, 10, 1, 9);
 const kept = {
   id: 'export-kept', company: 'Müller & Söhne, GmbH', title: '=Engineer', location: 'Köln', url: 'https://jobs.example.com/export-kept',
   urlKey: 'jobs.example.com/export-kept', source: 'e2e', status: 'interviewing', notes: 'Said "hi", then\nwaited',
+  salary: '', arrangement: null, tags: [], favourite: false,
   appliedAt: APPLIED, createdAt: ADDED, updatedAt: APPLIED + 1000,
   history: [{ status: 'applied', at: APPLIED }, { status: 'interviewing', at: APPLIED + 1000 }],
 };

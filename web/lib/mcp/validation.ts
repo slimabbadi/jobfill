@@ -1,4 +1,5 @@
 import type { Status } from '@shared/types';
+import { isSent } from '@shared/types';
 import { dayOf } from '../dates';
 
 /**
@@ -34,7 +35,6 @@ export interface ValidationDuplicate {
 }
 
 const DAY = 86_400_000;
-const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
 
 /** Calendar days apart, counted from the stored dates rather than from the clock. */
 const daysApart = (a: string, b: string) => Math.abs(Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / DAY;

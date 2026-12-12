@@ -26,7 +26,11 @@ export const MAX_SUBMITTED_CONTACTS = 200;
 const EMAIL_PATTERN = /^[^\s@"\p{C}]{1,64}@(?=[^@]{1,255}$)[^\s@\p{C}]+\.[^\s@\p{C}]*[^\s@\p{C}.]$/u;
 
 /** Postgres text cannot hold NUL; other C0 controls would render as nothing and hide text. */
-const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+export const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+const INVISIBLE_EVERYWHERE = new RegExp(INVISIBLE.source, 'g');
+
+/** Free text keeps its tab, line break and carriage return; every other C0 control and DEL goes. */
+export const stripInvisible = (text: string): string => text.replace(INVISIBLE_EVERYWHERE, '');
 
 const descriptionSchema = z
   .string({ error: 'The description must be text.' })

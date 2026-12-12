@@ -48,6 +48,9 @@
 }
 .chart td { padding: 7px 0 7px 12px; border-top: 1px solid var(--line); }
 .chart tbody tr:first-child th, .chart tbody tr:first-child td { border-top: 0; }
+.chart tbody th a { color: inherit; text-decoration: none; }
+.chart tbody th a:hover { color: var(--text); text-decoration: underline; }
+.chart tbody tr[data-current] th a { color: var(--accent-text); }
 .barRow { display: flex; align-items: center; gap: 10px; }
 .track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bar {
@@ -85,6 +88,54 @@
 
 .note { padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 12.5px; line-height: 1.45; }
 
+.sources { width: 100%; border-collapse: collapse; }
+.sources caption { text-align: left; }
+.sources thead th {
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.sources thead th:not(:first-child) { text-align: right; }
+.sources tbody th {
+  max-width: 16ch;
+  padding: 7px 12px 7px 0;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sources td { padding: 7px 0 7px 12px; border-top: 1px solid var(--line); vertical-align: middle; }
+.sources tbody tr:first-child th, .sources tbody tr:first-child td { border-top: 0; }
+.sourceSent { width: 5ch; color: var(--text-2); font: 500 12px/1 var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.sources td:last-child { min-width: 150px; }
+
+.stages { display: grid; }
+.stages li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.stages li:first-child { border-top: 0; padding-top: 0; }
+.stageDays { color: var(--text); font: 500 14px/1.2 var(--mono); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.stageSpans { min-width: 5ch; color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; }
+
+.weekList { background: none; }
+.weekList a { gap: 16px; min-height: 48px; }
+.weekList .who { flex: 1 1 220px; }
+.weekList .status { flex: none; }
+.weekSource { min-width: 8ch; color: var(--text-3); font-size: 12.5px; }
+.weekList time { color: var(--text-3); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 .empty {
   display: grid;
   justify-items: start;
@@ -118,4 +169,7 @@
   .chart tbody th { width: 74px; font-size: 12.5px; }
   .chart td { padding-left: 10px; }
   .empty { padding: 22px 18px; }
+  .weekList a { flex-wrap: wrap; gap: 2px 12px; }
+  .weekList .who { flex-basis: 100%; }
+  .weekSource { display: none; }
 }
