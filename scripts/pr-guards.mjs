@@ -24,7 +24,14 @@ export function syncBoundaryProblem(changedFiles) {
   return `${SYNC_MESSAGE}\nChanged without PRODUCT.md: ${touched.join(', ')}`;
 }
 
-const withoutComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
+/** Repeats until stable, so a comment hidden inside another one's removal leaves nothing behind. */
+function withoutComments(text) {
+  for (let previous = ''; previous !== text;) {
+    previous = text;
+    text = text.replace(/<!--[\s\S]*?-->/g, '');
+  }
+  return text;
+}
 
 /** Fenced blocks (an unclosed one runs to the end, as on GitHub) and inline code spans: quoted keywords close nothing. */
 const withoutCode = (text) => text

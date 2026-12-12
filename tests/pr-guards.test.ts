@@ -33,6 +33,7 @@ it('finds the issues a PR body closes, ignoring comments and other repositoriesâ
   expect(closedIssues('Closes #19 and Fixes #19')).toEqual([19]);
   expect(closedIssues('<!-- Use Closes #19 only when every criterion is done -->\nRefs #19')).toEqual([]);
   expect(closedIssues('Closes #N when done; discloses #3; fixes the #4 bug')).toEqual([]);
+  expect(closedIssues('<<!-- x -->!-- Closes #5 -->')).toEqual([]);
   expect(closedIssues('')).toEqual([]);
 });
 
