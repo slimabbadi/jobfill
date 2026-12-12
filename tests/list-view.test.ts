@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_VIEW, filterItems, matchesText, readListView, sortItems, writeListView } from '../src/lib/list-view';
+import {
+  DEFAULT_VIEW, describeFilters, filterItems, lastActivityAt, matchesText, readListView, safePostingUrl, sortItems,
+  writeListView,
+} from '../src/lib/list-view';
 import type { ListItem, ListView } from '../src/lib/list-view';
 
 const instant = (text: string) => Date.parse(text);
@@ -82,5 +85,45 @@ describe('job and mail list views', () => {
     expect(readListView(new URLSearchParams('status=wrong&sort=constructor&date=custom&from=2026-02-31&flag=bad'))).toEqual(range({
       preset: 'custom', from: '', to: '',
     }));
+  });
+
+  it('finds a job by its posting URL as well as its text', () => {
+    const row = {
+      company: 'Acme', title: 'Engineer', url: 'https://boards.example.com/apply/42',
+      notes: 'Remote on Fridays',
+    } satisfies ListItem;
+    expect(filterItems([row], { ...DEFAULT_VIEW, query: 'boards.example.com' })).toEqual([row]);
+    expect(filterItems([row], { ...DEFAULT_VIEW, query: 'https://boards.example.com/apply/42' })).toEqual([row]);
+    expect(filterItems([row], { ...DEFAULT_VIEW, query: 'apply 42' })).toEqual([row]);
+    expect(filterItems([row], { ...DEFAULT_VIEW, query: 'jobs.example.com' })).toEqual([]);
+  });
+
+  it('reads last activity from the newest saved edit or status change', () => {
+    expect(lastActivityAt({ updatedAt: 9, history: [{ at: 4 }, { at: 7 }] })).toBe(9);
+    expect(lastActivityAt({ updatedAt: 4, history: [{ at: 9 }] })).toBe(9);
+    expect(lastActivityAt({ history: [{ at: 5 }, { at: 9 }] })).toBe(9);
+    expect(lastActivityAt({ updatedAt: 0 })).toBe(0);
+    expect(lastActivityAt({})).toBeUndefined();
+  });
+
+  it('names the active filters for an export confirmation', () => {
+    expect(describeFilters(DEFAULT_VIEW)).toBe('');
+    expect(describeFilters({
+      ...DEFAULT_VIEW, query: 'Müller', statuses: ['applied', 'offer'], source: 'LinkedIn',
+      company: 'Müller GmbH', dateField: 'activity', date: { preset: '7d' }, flags: ['unnamed'],
+    })).toBe('search “Müller”, status Applied or Offer, source LinkedIn, company Müller GmbH, last activity last 7 days, no company name');
+    expect(describeFilters({
+      ...DEFAULT_VIEW, date: { preset: 'custom', from: '', to: '2026-04-01' }, sort: 'company',
+    })).toBe('applied date any start to 2026-04-01');
+  });
+
+  it('only offers http(s) posting links', () => {
+    expect(safePostingUrl('https://example.com/job')).toBe('https://example.com/job');
+    expect(safePostingUrl(' http://example.com/job ')).toBe('http://example.com/job');
+    expect(safePostingUrl('javascript:alert(1)')).toBeNull();
+    expect(safePostingUrl('data:text/html,hello')).toBeNull();
+    expect(safePostingUrl('/relative/path')).toBeNull();
+    expect(safePostingUrl('')).toBeNull();
+    expect(safePostingUrl(undefined)).toBeNull();
   });
 });

@@ -3,9 +3,11 @@ import type { SyncChange, SyncMutation } from '@shared/sync-protocol';
 import type { Application } from '@shared/types';
 import { urlKey } from '@shared/job';
 import type { Db } from './db';
+import { dayOf } from './dates';
 import { appSettings, jobAliases, jobs, statusEvents } from './db/schema';
 import type { Job } from './db/schema';
-import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, writeJobs } from './jobs';
+import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, supersededEvents, writeJobs } from './jobs';
+import type { BlockedEvents } from './jobs';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
@@ -48,12 +50,24 @@ export function pullChanges(db: Db, cursor: number) {
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
-async function mergeHistory(db: Db, id: string, known: Event[], incoming: Application['history']) {
+/**
+ * Adds the events the server does not know yet. A (status, at) the server moved away from is
+ * dropped even when a device that has not pulled the correction still sends it, so a correction
+ * never reappears as a second event.
+ */
+async function mergeHistory(
+  db: Db,
+  id: string,
+  known: Event[],
+  incoming: Application['history'],
+  blocked?: BlockedEvents,
+): Promise<boolean> {
+  const moved = blocked ?? (await supersededEvents(db, id));
   const seen = new Set(known.map(({ status, at }) => `${status}:${at.getTime()}`));
   const added: Event[] = [];
   for (const { status, at } of incoming) {
     const key = `${status}:${at}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key) || moved.keys.has(key)) continue;
     seen.add(key);
     added.push({ status, at: new Date(at) });
   }
@@ -86,6 +100,17 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
     }
   }
 
+  // A tombstone always belongs to a job that exists, so a new job needs no lookup.
+  const blocked: BlockedEvents = previous
+    ? await supersededEvents(db, id)
+    : { keys: new Set(), appliedAt: new Set(), appliedDays: new Set() };
+  // The owner corrected the date sent on the server. A device edit that carries the old day is
+  // not newer for that field: keep the correction while taking the rest of the edit.
+  if (previous && fields.appliedAt
+    && (blocked.appliedAt.has(fields.appliedAt.getTime()) || blocked.appliedDays.has(dayOf(fields.appliedAt)))) {
+    fields.appliedAt = previous.appliedAt;
+  }
+
   const wins = !previous || incoming.updatedAt > previous.updatedAt.getTime();
   const timeline = previous ? await history(db, [id]) : [];
   const createdAt = new Date(Math.min(incoming.createdAt, previous?.createdAt.getTime() ?? incoming.createdAt));
@@ -96,9 +121,11 @@ async function upsert(db: Db, id: string, previous: Job | undefined, incoming: A
   }
   const events = [...incoming.history];
   if (!events.some((event) => event.status === incoming.status)) {
-    events.push({ status: incoming.status, at: incoming.updatedAt });
+    // A change without history still knows when it was applied; the last edit is not that day.
+    const at = incoming.status === 'applied' ? (fields.appliedAt ?? new Date(incoming.updatedAt)) : new Date(incoming.updatedAt);
+    events.push({ status: incoming.status, at: at.getTime() });
   }
-  if (await mergeHistory(db, id, timeline, events) && !wins) {
+  if (await mergeHistory(db, id, timeline, events, blocked) && !wins) {
     await db.update(jobs).set({ updatedAt: previous.updatedAt }).where(eq(jobs.id, id));
   }
   return previous;

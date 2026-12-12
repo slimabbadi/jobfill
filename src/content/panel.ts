@@ -1,9 +1,18 @@
-import { FIELD_BY_KEY } from '@/lib/fields';
+import { FIELD_BY_KEY, formatDate } from '@/lib/fields';
 import type { FieldRow, RowStatus } from '@/lib/fill';
-import { revealTarget } from '@/lib/fill';
 import { editAnswer, getAll, id, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
 import type { FillReport, Resume } from '@/lib/types';
+import { copyText } from './copy-text';
+import {
+  clearLastFill,
+  getLastFill,
+  onLastFill,
+  registerLastFillOpener,
+  summariseFill,
+} from './last-fill';
+import type { FillSummaryEntry } from './last-fill';
 import { PANEL_CSS } from './panel-css';
+import { clearReveal, revealField } from './reveal-field';
 
 export interface PanelDeps {
   /** Describe the fields on the page with the latest saved data */
@@ -13,12 +22,14 @@ export interface PanelDeps {
 }
 
 const SECTIONS: { status: RowStatus; title: string; note: string }[] = [
+  { status: 'confirm', title: 'Needs your confirmation', note: 'Jobfill asks before attaching a saved document here.' },
   { status: 'missing', title: 'Missing from your profile', note: 'Jobfill knows these fields but has nothing saved for them.' },
   { status: 'unknown', title: 'No saved answer', note: 'Questions your profile doesn’t cover. Answers you add here are reused on later forms.' },
   { status: 'ready', title: 'Ready to fill', note: '' },
   { status: 'onPage', title: 'Already filled on the page', note: '' },
 ];
 
+const LAST_FILL_CAP = 8;
 const MAX_FILE = 8 * 1024 * 1024;
 
 function h<K extends keyof HTMLElementTagNameMap>(
@@ -47,7 +58,7 @@ function readAsDataUrl(file: File): Promise<string> {
 
 function sourceLabel(row: FieldRow): string {
   if (row.target.kind === 'file') {
-    if (row.document === 'resume') return 'Your resume';
+    if (row.document === 'resume') return 'Your résumé';
     if (row.document === 'coverLetter') return 'Your cover letter';
     return 'Jobfill doesn’t upload this kind of file';
   }
@@ -63,7 +74,70 @@ function shownValue(row: FieldRow): string {
   return FIELD_BY_KEY.get(row.key)?.options?.find((o) => o.value === row.value)?.label ?? row.value;
 }
 
-/** Side tab on every page, opening a panel that lists the page's fields. */
+function pageIsGerman(): boolean {
+  return document.documentElement.lang.toLowerCase().startsWith('de');
+}
+
+/**
+ * Exactly what fill would put in the field: trimmed, enum labels, a locale-formatted birth
+ * date on text fields, and a file's name, never its contents.
+ */
+function copyValue(row: FieldRow): string {
+  if (row.target.kind === 'file') return row.value.trim();
+  if (row.key === 'birthDate' && row.target.inputType !== 'date' && row.target.kind !== 'dateParts') {
+    const placeholder = row.target.el instanceof HTMLInputElement ? row.target.el.placeholder : '';
+    return formatDate(row.value, placeholder, pageIsGerman()).trim();
+  }
+  return shownValue(row).trim();
+}
+
+/** One capped group of the last fill, with "and N more" so a long form stays readable. */
+function fillGroup(title: string, entries: FillSummaryEntry[], more: number): HTMLElement | null {
+  if (!entries.length) return null;
+  const list = h('ul', { class: 'fill-list' });
+  for (const entry of entries) {
+    list.append(
+      h(
+        'li',
+        {},
+        h('span', { class: 'q' }, entry.label),
+        h('span', { class: 'source' }, entry.source),
+        entry.reason ? h('span', { class: 'reason' }, entry.reason) : null,
+      ),
+    );
+  }
+  if (more) list.append(h('li', { class: 'more' }, `and ${more} more`));
+  return h(
+    'div',
+    { class: 'fill-group' },
+    h('h4', {}, title, h('span', { class: 'n' }, String(entries.length + more))),
+    list,
+  );
+}
+
+/** The transient "Last fill" summary: labels, sources and reasons, never field values. */
+function lastFillSection(report: FillReport): HTMLElement {
+  const summary = summariseFill(report, LAST_FILL_CAP);
+  const needed = report.needsYou
+    ? ` ${report.needsYou} required ${report.needsYou === 1 ? 'field still needs' : 'fields still need'} you, outlined in amber.`
+    : '';
+  const headline = `${report.filled} ${report.filled === 1 ? 'field' : 'fields'} filled.${needed}`;
+  const groups = [
+    fillGroup('Changed', summary.changed, summary.moreChanged),
+    fillGroup('Left alone', summary.leftAlone, summary.moreLeftAlone),
+    fillGroup("Couldn't fill", summary.failed, summary.moreFailed),
+    fillGroup('Waiting for your confirmation', summary.awaiting, summary.moreAwaiting),
+  ].filter((group): group is HTMLElement => group !== null);
+  return h(
+    'section',
+    { class: 'last-fill', 'aria-labelledby': 'jobfill-last-fill' },
+    h('h3', { id: 'jobfill-last-fill', tabindex: '-1' }, 'Last fill'),
+    h('p', { class: 'note' }, headline),
+    ...groups,
+  );
+}
+
+/** The page's side panel, opened from the popup or the fill toast. */
 export function createPanel(deps: PanelDeps) {
   const host = document.createElement('div');
   host.setAttribute('data-jobfill-ui', '');
@@ -74,41 +148,77 @@ export function createPanel(deps: PanelDeps) {
   // Keep the page's own keyboard shortcuts from firing while typing in the panel.
   for (const type of ['keydown', 'keyup', 'keypress']) host.addEventListener(type, (e) => e.stopPropagation());
 
-  const tab = h('button', { class: 'tab', type: 'button', 'aria-label': 'Open Jobfill panel', 'aria-expanded': 'false' }, 'Jobfill');
-  const panel = h('aside', { class: 'panel', 'aria-label': 'Jobfill', hidden: true });
-  root.append(tab, panel);
+  const panel = h('aside', {
+    class: 'panel',
+    role: 'dialog',
+    'aria-labelledby': 'jobfill-panel-title',
+    tabindex: '-1',
+    hidden: true,
+  });
+  root.append(panel);
 
   let open = false;
   let pending = false;
+  let focusLastFill = false;
   let status = '';
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let copyAttempt = 0;
+  let returnFocus: HTMLElement | null = null;
   const expanded = new Set<FieldRow['target']['el']>();
 
   const mount = () => {
     if (!host.isConnected) (document.body ?? document.documentElement).append(host);
   };
 
-  function setOpen(next: boolean) {
-    open = next;
-    panel.hidden = !open;
-    tab.hidden = open;
-    tab.setAttribute('aria-expanded', String(open));
-    if (open) void render();
-    else tab.focus();
+  function setOpen(next: boolean, focusLast = false) {
+    if (next) {
+      mount();
+      if (!open) {
+        const active = document.activeElement;
+        returnFocus = active instanceof HTMLElement && active !== host && !host.contains(active) ? active : null;
+      }
+      open = true;
+      focusLastFill = focusLast;
+      panel.hidden = false;
+      panel.focus({ preventScroll: true });
+      void render();
+      return;
+    }
+    if (!open) {
+      host.remove();
+      clearLastFill();
+      return;
+    }
+    open = false;
+    focusLastFill = false;
+    panel.hidden = true;
+    // The summary lives only while the panel is open, and never outlives this page.
+    clearLastFill();
+    const back = returnFocus;
+    returnFocus = null;
+    if (back?.isConnected) back.focus({ preventScroll: true });
   }
-
-  tab.addEventListener('click', () => setOpen(true));
 
   function flash(text: string) {
     status = text;
+    // One message and one timer: a second flash replaces the first instead of stacking.
+    clearTimeout(statusTimer);
     const el = root.querySelector('.status');
     if (el) el.textContent = text;
-    setTimeout(() => {
-      if (status === text) {
-        status = '';
-        const s = root.querySelector('.status');
-        if (s) s.textContent = '';
-      }
+    statusTimer = setTimeout(() => {
+      status = '';
+      const s = root.querySelector('.status');
+      if (s) s.textContent = '';
     }, 2500);
+  }
+
+  /** Copy what the panel shows, and say which field it was. Late results from older clicks lose. */
+  async function copyRow(row: FieldRow) {
+    const attempt = ++copyAttempt;
+    const name = row.question || 'field';
+    const copied = await copyText(copyValue(row), root);
+    if (attempt !== copyAttempt) return;
+    flash(copied ? `Copied ${name}` : `Couldn't copy ${name}`);
   }
 
   async function saveProfileValue(key: string, value: string) {
@@ -194,15 +304,25 @@ export function createPanel(deps: PanelDeps) {
   function rowEl(row: FieldRow, profile: Record<string, string>): HTMLElement {
     const el = row.target.el;
     const editable = row.status === 'missing' || row.status === 'unknown' || expanded.has(el);
-    const show = h('button', { type: 'button', class: 'link' }, 'Show');
-    show.addEventListener('click', () => revealTarget(row.target));
+    const unanswered = row.status === 'missing' || row.status === 'unknown';
+    const go = h('button', { type: 'button', class: 'link' }, unanswered ? 'Go to field' : 'Show');
+    go.addEventListener('click', () => {
+      if (!revealField(row.target)) flash("Couldn't reach this field on the page");
+    });
+    // Only rows with a saved value are worth copying; the text is what fill would put in.
+    const text = copyValue(row);
+    const copy = text
+      ? h('button', { type: 'button', class: 'link', 'aria-label': `Copy ${row.question || 'field'}` }, 'Copy')
+      : null;
+    copy?.addEventListener('click', () => void copyRow(row));
 
     const head = h(
       'div',
       { class: 'row-head' },
       h('span', { class: `dot ${row.status}`, 'aria-hidden': 'true' }),
       h('span', { class: 'q' }, row.question || 'Unlabelled field', row.target.required ? h('span', { class: 'req', title: 'Required' }, ' *') : null),
-      show,
+      go,
+      copy,
     );
 
     const details: (Node | null)[] = [h('p', { class: 'source' }, sourceLabel(row))];
@@ -210,6 +330,7 @@ export function createPanel(deps: PanelDeps) {
     // On-page rows only repeat the saved value when it differs from what the page holds.
     const differs = row.status !== 'onPage' || (row.target.kind === 'file' ? false : shownValue(row) !== row.pageValue);
     if (!editable && row.value && differs) details.push(h('p', { class: 'value' }, row.status === 'onPage' ? h('span', { class: 'muted' }, 'Saved: ') : null, shownValue(row)));
+    if (row.status === 'confirm') details.push(h('p', { class: 'hint' }, 'Jobfill asks before attaching this file.'));
 
     if (editable) {
       details.push(editor(row, profile));
@@ -227,28 +348,54 @@ export function createPanel(deps: PanelDeps) {
   async function render() {
     if (!open) return;
     // Rebuilding mid-typing would throw the cursor out of the field; wait for blur.
-    if (root.activeElement && panel.contains(root.activeElement) && root.activeElement.matches('input, textarea, select')) {
+    if (!focusLastFill && root.activeElement && panel.contains(root.activeElement) && root.activeElement.matches('input, textarea, select')) {
       pending = true;
       return;
     }
     pending = false;
     const data = await getAll();
+    // Closed while the store was loading: leave the hidden panel alone.
+    if (!open) return;
     const rows = deps.describe(data);
     const count = (s: RowStatus) => rows.filter((r) => r.status === s).length;
+    const report = getLastFill();
 
     const close = h('button', { type: 'button', class: 'close', 'aria-label': 'Close panel' }, '×');
     close.addEventListener('click', () => setOpen(false));
-    const fillBtn = h('button', { type: 'button', class: 'btn primary', disabled: !count('ready') }, 'Fill empty fields');
+    // An upload that needs confirmation still gets filled: the fill asks first.
+    const fillBtn = h('button', { type: 'button', class: 'btn primary', disabled: count('ready') + count('confirm') === 0 }, 'Fill empty fields');
     fillBtn.addEventListener('click', async () => {
       fillBtn.disabled = true;
-      const report = await deps.fill();
-      flash(`Filled ${report.filled} ${report.filled === 1 ? 'field' : 'fields'}`);
-      void render();
+      try {
+        const result = await deps.fill();
+        flash(`Filled ${result.filled} ${result.filled === 1 ? 'field' : 'fields'}`);
+      } catch {
+        flash("Couldn't fill this page. Try again.");
+      } finally {
+        void render();
+      }
     });
     const dash = h('button', { type: 'button', class: 'btn' }, 'Dashboard');
     dash.addEventListener('click', deps.openDashboard);
 
+    const waiting = count('confirm');
+    const summary = rows.length
+      ? h(
+          'p',
+          { class: 'summary' },
+          [
+            `${rows.length} ${rows.length === 1 ? 'field' : 'fields'} on this page`,
+            `${count('ready')} ready to fill`,
+            waiting ? `${waiting} waiting for your confirmation` : '',
+            `${count('missing') + count('unknown')} without an answer`,
+            `${count('onPage')} already filled`,
+          ].filter(Boolean).join(', ') + '.',
+        )
+      : null;
+
     const body = h('div', { class: 'body' });
+    if (summary) body.append(summary);
+    if (report) body.append(lastFillSection(report));
     if (!rows.length) {
       body.append(
         h(
@@ -268,30 +415,36 @@ export function createPanel(deps: PanelDeps) {
             { class: 'section' },
             h('h3', {}, h('span', { class: `dot ${section.status}`, 'aria-hidden': 'true' }), section.title, h('span', { class: 'n' }, String(list.length))),
             section.note ? h('p', { class: 'note' }, section.note) : null,
-            h('ul', {}, ...list.map((r) => rowEl(r, data.profile))),
+            h('ul', { class: 'rows' }, ...list.map((r) => rowEl(r, data.profile))),
           ),
         );
       }
     }
 
-    const summary = rows.length
-      ? h(
-          'p',
-          { class: 'summary' },
-          `${rows.length} ${rows.length === 1 ? 'field' : 'fields'} on this page: ${count('ready')} ready, ${count('missing') + count('unknown')} without an answer, ${count('onPage')} already filled.`,
-        )
-      : null;
-
     // Pages re-render often; keep the reader's place in the list across rebuilds.
     const scrollTop = panel.querySelector('.body')?.scrollTop ?? 0;
     panel.replaceChildren(
-      h('header', { class: 'head' }, h('strong', {}, 'Jobfill'), h('span', { class: 'status', role: 'status' }, status), close),
+      h('header', { class: 'head' }, h('strong', { id: 'jobfill-panel-title' }, 'Jobfill'), h('span', { class: 'status', role: 'status' }, status), close),
       h('div', { class: 'actions' }, fillBtn, dash),
-      summary ?? '',
       body,
     );
     body.scrollTop = scrollTop;
+
+    if (focusLastFill) {
+      focusLastFill = false;
+      const heading = root.querySelector<HTMLElement>('.last-fill h3');
+      if (heading) {
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
   }
+
+  const stopLastFill = onLastFill(() => {
+    if (open) void render();
+  });
+  // The fill toast's "Review last fill" opens the panel straight at the summary.
+  const unregisterOpener = registerLastFillOpener(() => setOpen(true, true));
 
   panel.addEventListener('focusout', () => {
     setTimeout(() => pending && void render(), 0);
@@ -302,8 +455,17 @@ export function createPanel(deps: PanelDeps) {
 
   return {
     setVisible(visible: boolean) {
-      if (visible) mount();
-      else host.remove();
+      // Mounting waits for the popup or the toast: nothing fixed sits on the page until asked.
+      if (visible) {
+        // A page that re-renders its body can drop our host; put an open panel back.
+        if (open) mount();
+        return;
+      }
+      setOpen(false);
+      host.remove();
+    },
+    open(focusLast = false) {
+      setOpen(true, focusLast);
     },
     refresh() {
       void render();
@@ -312,7 +474,14 @@ export function createPanel(deps: PanelDeps) {
       return open;
     },
     destroy() {
+      stopLastFill();
+      unregisterOpener();
+      clearTimeout(statusTimer);
+      clearReveal();
+      clearLastFill();
       host.remove();
     },
   };
 }
+
+export type Panel = ReturnType<typeof createPanel>;

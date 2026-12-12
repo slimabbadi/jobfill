@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
+import { relativeDay } from '@/lib/dates';
 import { extractJob, urlKey } from '@/lib/job';
+import { lastActivityAt, safePostingUrl } from '@/lib/list-view';
 import { addApplication, deleteApplication, id, updateApplication } from '@/lib/store';
 
 interface Draft {
@@ -40,7 +42,9 @@ function draftOf(app: Application | null): Draft {
 export function AppDrawer({ app, onClose }: { app: Application | null; onClose: () => void }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(app));
   const [reading, setReading] = useState(false);
-  const [message, setMessage] = useState('');
+  const [urlMessage, setUrlMessage] = useState('');
+  const [formMessage, setFormMessage] = useState('');
+  const [copied, setCopied] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   // The parent passes a new function on every render; the effect below must run once per open.
   const close = useRef(onClose);
@@ -71,14 +75,33 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
   }, []);
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  const postingUrl = safePostingUrl(draft.url);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  async function copyPosting() {
+    if (!postingUrl) return;
+    try {
+      await navigator.clipboard.writeText(postingUrl);
+      setUrlMessage('');
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      setUrlMessage('Couldn’t copy the link. Open it and copy from the address bar.');
+    }
+  }
 
   async function readLink() {
-    setMessage('');
+    setUrlMessage('');
     let url: URL;
     try {
       url = new URL(draft.url.trim());
     } catch {
-      setMessage('That doesn’t look like a full link. Paste it including https://');
+      setUrlMessage('That doesn’t look like a full link. Paste it including https://');
       return;
     }
     setReading(true);
@@ -94,9 +117,9 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
         location: job.location || d.location,
         source: job.source,
       }));
-      setMessage(job.title ? 'Filled in from the posting. Check it before saving.' : 'The page didn’t say much. Fill in the rest yourself.');
+      setUrlMessage(job.title ? 'Filled in from the posting. Check it before saving.' : 'The page didn’t say much. Fill in the rest yourself.');
     } catch {
-      setMessage('Couldn’t load that page. Fill in the details yourself.');
+      setUrlMessage('Couldn’t load that page. Fill in the details yourself.');
     } finally {
       setReading(false);
     }
@@ -122,7 +145,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
       return;
     }
     if (!fields.company && !fields.title) {
-      setMessage('Add at least a company or a role.');
+      setFormMessage('Add at least a company or a role.');
       return;
     }
     const now = Date.now();
@@ -131,7 +154,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
       id: newId, ...fields, createdAt: now, updatedAt: now, history: [{ status: fields.status, at: now }],
     });
     if (saved.id !== newId) {
-      setMessage(`You already track this job (${STATUS_LABEL[saved.status]}). Search for ${saved.company} to open it.`);
+      setFormMessage(`You already track this job (${STATUS_LABEL[saved.status]}). Search for ${saved.company} to open it.`);
       return;
     }
     onClose();
@@ -147,7 +170,10 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" ref={panel}>
         <div className="drawer-head">
-          <h2 id="drawer-title">{isNew ? 'Add a job' : draft.company || 'Job'}</h2>
+          <div>
+            <h2 id="drawer-title">{isNew ? 'Add a job' : draft.company || 'Job'}</h2>
+            {!isNew && draft.location && <p className="muted small">{draft.location}</p>}
+          </div>
           <button className="btn quiet" type="button" onClick={onClose}>
             Close
           </button>
@@ -162,12 +188,32 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
           <label className="field">
             <span>Link to the posting</span>
             <div className="row">
-              <input type="url" value={draft.url} onChange={(e) => set('url', e.target.value)} placeholder="https://" />
+              <input type="url" value={draft.url} placeholder="https://"
+                onChange={(e) => {
+                  set('url', e.target.value);
+                  setUrlMessage('');
+                  setCopied(false);
+                }} />
               <button className="btn" type="button" onClick={readLink} disabled={!draft.url || reading}>
                 {reading ? 'Reading…' : 'Read details'}
               </button>
             </div>
           </label>
+          {postingUrl && (
+            <div className="actions">
+              <a className="btn" href={postingUrl} target="_blank" rel="noreferrer noopener">
+                Open posting
+              </a>
+              <button className="btn" type="button" onClick={() => void copyPosting()}>
+                {copied ? 'Copied' : 'Copy URL'}
+              </button>
+            </div>
+          )}
+          {urlMessage && (
+            <p className="form-message" role="status">
+              {urlMessage}
+            </p>
+          )}
           <label className="field">
             <span>Company</span>
             <input type="text" value={draft.company} onChange={(e) => set('company', e.target.value)} />
@@ -206,9 +252,9 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
             />
           </label>
 
-          {message && (
+          {formMessage && (
             <p className="form-message" role="status">
-              {message}
+              {formMessage}
             </p>
           )}
 
@@ -235,6 +281,13 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
                 ))}
               </ol>
             </section>
+          )}
+
+          {app && (
+            <p className="hint">
+              Last activity {relativeDay(lastActivityAt(app) ?? app.createdAt).toLowerCase()}. It changes when you save this
+              job or move it to another status here. Email replies aren’t kept in this browser, so they don’t count.
+            </p>
           )}
         </form>
       </div>

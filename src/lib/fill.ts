@@ -1,4 +1,4 @@
-import type { FillData, FillReport, SavedAnswer } from './types';
+import type { FillData, FillFieldResult, FillOutcome, FillReport, FillSource, SavedAnswer } from './types';
 import { classify, displayValue, ENUMS, enumMatcher, formatDate, profileValue } from './fields';
 import { chooseOption, cleanLabel, isPlaceholderOption, norm, similarity, splitIdentifier } from './text';
 
@@ -82,11 +82,26 @@ function flowFor(doc: Document): Flow | null {
   return site?.root(doc) ? site : null;
 }
 
+/** An upload field whose label doesn't say which saved document belongs there. */
+export interface UploadPrompt {
+  /** The field's label as the applicant sees it */
+  label: string;
+  document: 'resume' | 'coverLetter';
+  fileName: string;
+  /** The page's own input, so callers can remember a decision for this field */
+  el: HTMLInputElement;
+}
+
 export interface EngineOptions {
   /** Injected so tests can run in jsdom, which has no layout. */
   isVisible?: (el: Element) => boolean;
   /** How long to wait for a custom dropdown's options to appear. */
   optionTimeoutMs?: number;
+  /**
+   * Asked before a saved document goes into a file input whose label doesn't name it.
+   * Without it (or with a false answer) the input stays empty and is reported as awaiting confirmation.
+   */
+  confirmUpload?: (prompt: UploadPrompt) => boolean | Promise<boolean>;
 }
 
 const SKIP_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'password', 'search', 'range', 'color']);
@@ -287,6 +302,8 @@ export interface Resolved {
   value: string;
   key?: string;
   matcher?: RegExp;
+  /** Where the value came from, when the engine itself resolved it */
+  source?: FillSource;
 }
 
 function findAnswer(answers: SavedAnswer[], question: string): SavedAnswer | undefined {
@@ -354,7 +371,7 @@ export function resolve(t: Target, data: FillData, key = profileKeyFor(t), germa
         key === 'birthDate' && t.inputType !== 'date' && t.kind !== 'dateParts'
           ? formatDate(raw, (t.el as HTMLInputElement).placeholder ?? '', german)
           : displayValue(key, raw, german);
-      return { key, value, matcher: enumMatcher(key, raw) };
+      return { key, value, matcher: enumMatcher(key, raw), source: { kind: 'profile', key } };
     }
   }
   // A field the profile could have answered but is blank stays blank, rather than
@@ -363,7 +380,10 @@ export function resolve(t: Target, data: FillData, key = profileKeyFor(t), germa
   const answer = answerFor(t, data.answers);
   if (!answer) return null;
   const matcher = ENUMS.yesNo.find((option) => norm(answer.answer) === option.value || norm(answer.answer) === norm(option.de ?? ''))?.match;
-  return { value: answer.answer, matcher };
+  const source: FillSource = answer.learnedFrom
+    ? { kind: 'answer', learnedFrom: answer.learnedFrom }
+    : { kind: 'answer' };
+  return { value: answer.answer, matcher, source };
 }
 
 function fire(el: Element, type: string) {
@@ -607,16 +627,33 @@ function dataUrlToFile(dataUrl: string, name: string, type: string): File {
   return new File([bytes], name, { type });
 }
 
-/** Which saved document an upload field wants, if any. */
-export function documentFor(t: Target, all: Target[]): 'resume' | 'coverLetter' | null {
+/** An upload field's document match, and whether the field itself named the document. */
+export interface UploadGuess {
+  document: 'resume' | 'coverLetter';
+  /** The label or hints named this document, rather than the single-file fallback */
+  explicit: boolean;
+}
+
+/**
+ * Which saved document an upload field wants. A page with exactly one file input and no
+ * document wording is a guess, so callers must ask before attaching.
+ */
+export function uploadFor(t: Target, all: Target[]): UploadGuess | null {
   const text = norm(`${t.question} ${t.hints}`);
   const resume = /resume|\bcv\b|lebenslauf|curriculum/.test(text);
-  if (/cover|anschreiben|motivationsschreiben|motivation letter|begleitschreiben/.test(text) && !resume) return 'coverLetter';
-  if (resume) return 'resume';
+  if (/cover|anschreiben|motivationsschreiben|motivation letter|begleitschreiben/.test(text) && !resume) {
+    return { document: 'coverLetter', explicit: true };
+  }
+  if (resume) return { document: 'resume', explicit: true };
   if (/letter|transcript|zeugnis|certificate|zertifikat|photo|picture|avatar|foto|\bbild\b|portfolio|sonstige|weitere|other|additional|anlage/.test(text)) {
     return null;
   }
-  return all.filter((x) => x.kind === 'file').length === 1 ? 'resume' : null;
+  return all.filter((x) => x.kind === 'file').length === 1 ? { document: 'resume', explicit: false } : null;
+}
+
+/** Which saved document an upload field wants, if any. */
+export function documentFor(t: Target, all: Target[]): 'resume' | 'coverLetter' | null {
+  return uploadFor(t, all)?.document ?? null;
 }
 
 function fillSync(t: Target, r: Resolved, overwrite: boolean, flow: Flow | null, country: string): boolean {
@@ -661,9 +698,24 @@ function fillSync(t: Target, r: Resolved, overwrite: boolean, flow: Flow | null,
   }
 }
 
+function labelOf(t: Target): string {
+  return cleanLabel(t.question) || (t.kind === 'file' ? 'File upload' : 'Unlabelled field');
+}
+
+/** Plain-language reason a field was left empty, never an error code. */
+function failReason(t: Target): string {
+  if (t.kind === 'file') return 'The browser wouldn’t attach the file.';
+  if (t.kind === 'select' || t.kind === 'combobox' || t.kind === 'prompt') return 'No matching option on the page.';
+  if (t.kind === 'radio' || t.kind === 'checkgroup') return 'No matching choice on the page.';
+  if (t.kind === 'dateParts') return 'The page’s date fields didn’t take the date.';
+  return 'The page didn’t accept the value.';
+}
+
 /**
  * Fill every field we have an answer for. Never submits. Fields already holding a
  * value are left alone unless `data.overwrite` is set, so a second run is harmless.
+ * The report lists labels and sources for the panel's transient "Last fill" summary;
+ * it never carries the values themselves.
  */
 export async function fillPage(doc: Document, data: FillData, opts: EngineOptions = {}): Promise<FillReport> {
   let page = analyse(doc, opts);
@@ -676,15 +728,34 @@ export async function fillPage(doc: Document, data: FillData, opts: EngineOption
   const done = new Set<HTMLElement>();
   const failed = new Set<HTMLElement>();
   const comboboxes: [Target, Resolved][] = [];
+  const results: { target: Target; field: FillFieldResult }[] = [];
+  const noted = new Set<HTMLElement>();
 
-  function record(t: Target, ok: boolean) {
+  function note(t: Target, outcome: FillOutcome, source: FillSource, reason?: string) {
+    if (!active(t) || noted.has(t.el)) return;
+    noted.add(t.el);
+    results.push({ target: t, field: { label: labelOf(t), source, outcome, ...(reason ? { reason } : {}) } });
+  }
+
+  /** The value's origin, for fields a flow filled without going through resolve(). */
+  function sourceOf(t: Target, r?: Resolved): FillSource {
+    if (r?.source) return r.source;
+    const key = page.keyOf.get(t) ?? profileKeyFor(t);
+    if (key) return { kind: 'profile', key };
+    const answer = answerFor(t, data.answers);
+    return answer?.learnedFrom ? { kind: 'answer', learnedFrom: answer.learnedFrom } : { kind: 'answer' };
+  }
+
+  function record(t: Target, ok: boolean, source?: FillSource) {
     if (!active(t)) return;
     if (!ok) {
       failed.add(t.el);
+      note(t, 'failed', source ?? sourceOf(t), failReason(t));
       return;
     }
     filled++;
     done.add(t.el);
+    note(t, 'filled', source ?? sourceOf(t));
     mark(t, FILLED_STYLE);
   }
 
@@ -703,41 +774,68 @@ export async function fillPage(doc: Document, data: FillData, opts: EngineOption
   const { targets, keyOf, german } = page;
   for (const t of targets) {
     if (!active(t) || prep?.skip(t)) continue;
-    if (!data.overwrite && currentValue(t)) {
-      done.add(t.el);
-      continue;
-    }
+
     if (t.kind === 'file') {
-      const which = documentFor(t, targets);
-      const file = which === 'resume' ? data.resume : which === 'coverLetter' ? data.coverLetter : undefined;
-      if (file) {
-        try {
-          const dt = new DataTransfer();
-          dt.items.add(dataUrlToFile(file.dataUrl, file.name, file.type));
-          (t.el as HTMLInputElement).files = dt.files;
-          fire(t.el, 'input');
-          fire(t.el, 'change');
-          filled++;
-          done.add(t.el);
-        } catch {
-          // DataTransfer is missing in some test environments; leave the upload to the user.
+      const guess = uploadFor(t, targets);
+      if (!guess) continue;
+      const file = guess.document === 'resume' ? data.resume : data.coverLetter;
+      const source: FillSource = { kind: guess.document };
+      // Nothing saved for this kind of document: the panel lists it as missing.
+      if (!file) continue;
+      if (currentValue(t) && !data.overwrite) {
+        done.add(t.el);
+        note(t, 'leftAlone', source, 'A file is already attached.');
+        continue;
+      }
+      // A label that names the document fills directly; the single-file fallback asks first.
+      if (!guess.explicit) {
+        const attach = opts.confirmUpload ? await opts.confirmUpload({
+          label: labelOf(t),
+          document: guess.document,
+          fileName: file.name,
+          el: t.el as HTMLInputElement,
+        }) : false;
+        if (!attach) {
+          note(t, 'awaitingConfirmation', source, 'Needs your confirmation before Jobfill attaches this file.');
+          continue;
         }
+      }
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(dataUrlToFile(file.dataUrl, file.name, file.type));
+        (t.el as HTMLInputElement).files = dt.files;
+        fire(t.el, 'input');
+        fire(t.el, 'change');
+        record(t, true, source);
+      } catch {
+        // DataTransfer is missing in some older engines; leave the upload to the user.
+        record(t, false, source);
       }
       continue;
     }
+
     const r = resolve(t, data, keyOf.get(t) ?? null, german);
     if (!r) continue;
+    const source = r.source ?? sourceOf(t, r);
+    if (!data.overwrite && currentValue(t)) {
+      done.add(t.el);
+      note(t, 'leftAlone', source, 'Already filled on the page.');
+      continue;
+    }
     if (t.kind === 'combobox' || t.kind === 'prompt') {
       comboboxes.push([t, r]);
       continue;
     }
-    if (prep && !prep.adjust(t, r)) continue;
-    record(t, fillNative(t, r));
+    if (prep && !prep.adjust(t, r)) {
+      note(t, 'failed', source, failReason(t));
+      continue;
+    }
+    record(t, fillNative(t, r), source);
   }
 
   // Custom dropdowns open one shared popup, so they have to go one at a time.
   for (const [t, r] of comboboxes) {
-    if (active(t)) record(t, await fillChoice(t, r));
+    if (active(t)) record(t, await fillChoice(t, r), r.source);
   }
 
   let needsYou = 0;
@@ -746,10 +844,11 @@ export async function fillPage(doc: Document, data: FillData, opts: EngineOption
     needsYou++;
     mark(t, ATTENTION_STYLE);
   }
-  return { filled, needsYou };
+  results.sort((a, b) => byPagePosition(a.target, b.target));
+  return { filled, needsYou, fields: results.map((r) => r.field) };
 }
 
-export type RowStatus = 'missing' | 'unknown' | 'ready' | 'onPage';
+export type RowStatus = 'missing' | 'unknown' | 'ready' | 'confirm' | 'onPage';
 
 /** One form field as the side panel shows it: what it is, and whether Jobfill can answer it. */
 export interface FieldRow {
@@ -795,10 +894,18 @@ export function describePage(doc: Document, data: FillData, opts: EngineOptions 
     const question = cleanLabel(t.question);
     const pageValue = currentValue(t);
     if (t.kind === 'file') {
-      const which = documentFor(t, targets);
-      const file = which === 'resume' ? data.resume : which === 'coverLetter' ? data.coverLetter : undefined;
-      const status: RowStatus = pageValue ? 'onPage' : which ? (file ? 'ready' : 'missing') : 'unknown';
-      rows.push({ target: t, question: question || 'File upload', key: null, document: which, value: file?.name ?? '', pageValue, status, choices: [] });
+      const guess = uploadFor(t, targets);
+      const file = guess ? (guess.document === 'resume' ? data.resume : data.coverLetter) : undefined;
+      const status: RowStatus = pageValue
+        ? 'onPage'
+        : !guess
+          ? 'unknown'
+          : !file
+            ? 'missing'
+            : guess.explicit
+              ? 'ready'
+              : 'confirm';
+      rows.push({ target: t, question: question || 'File upload', key: null, document: guess?.document ?? null, value: file?.name ?? '', pageValue, status, choices: [] });
       continue;
     }
     // Unlabelled widgets (a phone field's country-code picker) are noise in a list of questions.
@@ -810,19 +917,6 @@ export function describePage(doc: Document, data: FillData, opts: EngineOptions 
     rows.push({ target: t, question, key, answer, value, pageValue, status, choices: choicesOf(t) });
   }
   return rows;
-}
-
-/** Scroll a field into view and flash it, so the applicant can find it. */
-export function revealTarget(t: Target): void {
-  const box = (t.kind === 'radio' || t.kind === 'checkgroup' ? t.el.closest('fieldset') : null) ?? t.el;
-  const el = (box.getClientRects().length ? box : (t.el.closest('label, div') ?? box)) as HTMLElement;
-  el.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-  el.style.setProperty('outline', '3px solid #2450C8', 'important');
-  el.style.setProperty('outline-offset', '3px', 'important');
-  setTimeout(() => {
-    el.style.removeProperty('outline');
-    el.style.removeProperty('outline-offset');
-  }, 1600);
 }
 
 /** Fields that look like a job application rather than a login or search box. */

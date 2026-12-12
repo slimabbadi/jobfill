@@ -52,7 +52,6 @@ export interface Settings {
   enabled: boolean;
   dailyGoal: number;
   showFloatingButton: boolean;
-  showSideTab: boolean;
   overwriteFilled: boolean;
   learnAnswers: boolean;
   autoBackup: boolean;
@@ -63,7 +62,6 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   dailyGoal: 5,
   showFloatingButton: true,
-  showSideTab: true,
   overwriteFilled: false,
   learnAnswers: true,
   autoBackup: true,
@@ -91,11 +89,35 @@ export type Message =
   | { type: 'fill' }
   | { type: 'page-info' }
   | { type: 'mark-applied' }
-  | { type: 'save-job' };
+  | { type: 'save-job' }
+  | { type: 'open-panel' }
+  /** Content script to background: inject the on-demand panel script into this tab's top frame. */
+  | { type: 'panel-script' };
+
+/** Where a filled value came from. Labels only: the fill report never carries the value itself. */
+export type FillSource =
+  | { kind: 'profile'; key: string }
+  | { kind: 'answer'; learnedFrom?: string }
+  | { kind: 'resume' }
+  | { kind: 'coverLetter' };
+
+export type FillOutcome = 'filled' | 'leftAlone' | 'failed' | 'awaitingConfirmation';
+
+/** One field's part in a fill, for the panel's transient "Last fill" summary. */
+export interface FillFieldResult {
+  /** The field's label as the page showed it */
+  label: string;
+  source: FillSource;
+  outcome: FillOutcome;
+  /** Plain-language explanation for a field Jobfill left or couldn't fill */
+  reason?: string;
+}
 
 export interface FillReport {
   filled: number;
   needsYou: number;
+  /** One entry per field Jobfill had a value for, in page order. fillPage always sets it. */
+  fields?: FillFieldResult[];
 }
 
 export interface PageInfo {

@@ -139,6 +139,85 @@ it('decorates current and recycled cards and the header, then removes all marks 
   expect(document.querySelector(badge)).toBeNull();
 });
 
+it('marks an imported job by its screen-reader-hidden company line', () => {
+  document.body.innerHTML = `
+    <div role="button" tabindex="0" componentkey="job-card-component-ref-303">
+      <div>
+        <p><span>Selected, </span><span aria-hidden="true">Product Designer</span></p>
+        <p><span class="visually-hidden">Company, </span><span aria-hidden="true">Example Studio</span></p>
+      </div>
+    </div>
+  `;
+  const imported = application('303', { company: 'Example Studio', title: 'Product Designer', url: '', urlKey: '' });
+  createLinkedInHighlights(document).render(new URL(`${origin}/jobs/search-results/`), createLinkedInMatcher([imported]));
+  expect(document.querySelector(badge)?.textContent).toBe('Possibly applied');
+  expect(document.querySelector('[role="button"]')?.getAttribute('data-jobfill-linkedin-status')).toBe('possible-applied');
+});
+
+it('reads a card that only has paragraphs for its title and company', () => {
+  // Shape a layout change can leave behind: no class names, no posting ID, just the text.
+  document.body.innerHTML = `
+    <div data-view-name="job-card">
+      <div><p>Product Designer</p><p>Example Studio</p><p>Berlin</p></div>
+    </div>
+  `;
+  const imported = application('303', { company: 'Example Studio', title: 'Product Designer', url: '', urlKey: '' });
+  createLinkedInHighlights(document).render(new URL(`${origin}/jobs/search-results/`), createLinkedInMatcher([imported]));
+  expect(document.querySelector(`[data-view-name="job-card"] ${badge}`)?.textContent).toBe('Possibly applied');
+});
+
+it('follows a card whose text changes without its element or URL changing', async () => {
+  await storage.set({
+    applications: [
+      application('101', { company: 'Example Systems', title: 'Platform Engineer', url: '', urlKey: '' }),
+      application('202', { company: 'Example Labs', title: 'Research Engineer', status: 'rejected', history: [] }),
+    ],
+  });
+  // A virtualized card that carries no posting link: only its text says which job it shows.
+  vi.stubGlobal('location', new URL(`${origin}/jobs/search/?currentJobId=101`));
+  document.body.innerHTML = `
+    <ul>
+      <li>
+        <div class="job-card-container">
+          <div class="artdeco-entity-lockup__content">
+            <h2><a class="job-card-list__title">Platform Engineer</a></h2>
+            <p class="artdeco-entity-lockup__subtitle">Example Systems</p>
+          </div>
+        </div>
+      </li>
+    </ul>
+  `;
+  cleanups.push(mountLinkedInHighlighter());
+  await setToolEnabled(tool, true);
+  const card = document.querySelector('.job-card-container') as HTMLElement;
+  await vi.waitFor(() => expect(card.querySelector(badge)?.textContent).toBe('Possibly applied'));
+
+  // The same card, recycled in place to another company and role: the badge must follow the text.
+  const title = card.querySelector('.job-card-list__title')!;
+  const company = card.querySelector('.artdeco-entity-lockup__subtitle')!;
+  title.textContent = 'Research Engineer';
+  company.textContent = 'Example Labs';
+  await vi.waitFor(() => expect(card.querySelector(badge)?.textContent).toBe('Possibly rejected'));
+
+  // A role nothing in Jobfill matches loses the badge instead of keeping the old one.
+  title.textContent = 'Site Reliability Engineer';
+  company.textContent = 'Example Services';
+  await vi.waitFor(() => expect(card.querySelector(badge)).toBeNull());
+
+  // A card the list renders after the first scan still gets its badge.
+  const fresh = document.createElement('li');
+  fresh.innerHTML = `
+    <div class="job-card-container">
+      <div class="artdeco-entity-lockup__content">
+        <h2><a class="job-card-list__title">Platform Engineer</a></h2>
+        <p class="artdeco-entity-lockup__subtitle">Example Systems</p>
+      </div>
+    </div>
+  `;
+  document.querySelector('ul')!.append(fresh);
+  await vi.waitFor(() => expect(fresh.querySelector(badge)?.textContent).toBe('Possibly applied'));
+});
+
 it('uses the active URL for detail headers without a posting link', () => {
   document.body.innerHTML = `
     <article data-job-id="202">

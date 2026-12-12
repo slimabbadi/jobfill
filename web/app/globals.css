@@ -241,6 +241,12 @@ option { background: var(--bg-raised); color: var(--text); }
 .timeline summary .icon { color: var(--text-3); }
 .timeline details p { margin-top: 6px; color: var(--text-2); font-size: 13px; }
 .timeline details .from { color: var(--text-3); }
+.timeline .event-meta { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 10px; }
+.timeline .event-date { display: inline-flex; align-items: center; gap: 6px; }
+.timeline .event-date input { width: 9.5rem; height: 28px; padding: 0 8px; font-size: 12.5px; }
+.timeline .event-date .btn { height: 28px; padding: 0 9px; font-size: 12px; }
+.timeline .date-edit { height: auto; padding: 2px 6px; border-color: transparent; background: none; color: var(--text-3); font-size: 12px; font-weight: 400; }
+.timeline .date-edit:hover { border-color: transparent; background: var(--bg-hover); color: var(--text); }
 .job-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
 .job-form .wide { grid-column: 1 / -1; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }

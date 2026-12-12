@@ -1,8 +1,10 @@
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { browser } from 'wxt/browser';
 import { captureAnswers, describePage, fillPage, looksLikeApplication } from '@/lib/fill';
-import type { Flow } from '@/lib/fill';
-import { createPanel } from '@/content/panel';
+import type { Flow, UploadPrompt } from '@/lib/fill';
+import { createPanelLoader } from '@/content/panel-loader';
+import { hasLastFillOpener, openLastFill, setLastFill } from '@/content/last-fill';
+import { confirmUpload, dismissUploadConfirmation } from '@/content/upload-confirm';
 import { extractJob, looksLikeConfirmation } from '@/lib/job';
 import {
   findApplication,
@@ -33,9 +35,10 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   let lastSubmitAt = 0;
   let dismissed = false;
   const ui = createUi();
-  // The side panel lives in the top page only; one per tab, not one per embedded frame.
+  // The panel lives in the top page only; one per tab, not one per embedded frame. Its
+  // script is injected the first time something opens it.
   const panel = isTop
-    ? createPanel({
+    ? createPanelLoader({
         describe: (data) =>
           describePage(document, {
             profile: data.profile,
@@ -55,7 +58,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     const settings = await getSettings();
     hasForm = settings.enabled && looksLikeApplication(document);
     ui.setButtonVisible(hasForm && settings.showFloatingButton && !dismissed);
-    panel?.setVisible(settings.enabled && settings.showSideTab);
+    panel?.setVisible(settings.enabled);
     ui.setEnabled(settings.enabled);
     if (settings.enabled && panel?.isOpen) panel.refresh();
   }
@@ -66,15 +69,19 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
   }
 
   async function fillCurrentStep(): Promise<FillReport> {
+    // The control that started the fill gets focus back when a confirmation closes.
+    const returnFocus = ui.focusedControl();
     const data = await getAll();
-    if (!data.settings.enabled) return { filled: 0, needsYou: 0 };
+    if (!data.settings.enabled) return { filled: 0, needsYou: 0, fields: [] };
+    const confirm = (prompt: UploadPrompt) => confirmUpload(prompt, returnFocus);
     const report = await fillPage(document, {
       profile: data.profile,
       answers: data.answers,
       resume: data.resume ?? undefined,
       coverLetter: data.coverLetter ?? undefined,
       overwrite: data.settings.overwriteFilled,
-    });
+    }, { confirmUpload: confirm });
+    setLastFill(report);
     filledHere = true;
     if (report.filled) await recordJob(job(), 'filled');
     const profileEmpty = !Object.values(data.profile).some((v) => v?.trim());
@@ -85,10 +92,14 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
       });
     } else {
       const attention = report.needsYou ? ` ${report.needsYou} required ${report.needsYou === 1 ? 'field needs' : 'fields need'} you, outlined in amber.` : '';
-      ui.toast(`Filled ${report.filled} ${report.filled === 1 ? 'field' : 'fields'}.${attention} Check them, then submit.`, {
-        label: 'Mark as applied',
-        run: () => submitted(true),
-      });
+      // The toast links to the panel's "Last fill" section before it disappears.
+      const review = hasLastFillOpener()
+        ? [{ label: 'Review last fill', run: () => { if (!openLastFill()) void panel?.open().catch(console.error); } }]
+        : [];
+      ui.toast(`Filled ${report.filled} ${report.filled === 1 ? 'field' : 'fields'}.${attention} Check them, then submit.`,
+        ...review,
+        { label: 'Mark as applied', run: () => submitted(true) },
+      );
     }
     return report;
   }
@@ -170,6 +181,7 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     observer.disconnect();
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('submit', onSubmit, true);
+    dismissUploadConfirmation();
     ui.destroy();
     panel?.destroy();
   });
@@ -191,9 +203,10 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
     switch (msg.type) {
       case 'fill':
         // Every frame gets the message; only frames with a form answer, so the popup
-        // hears from the one that did the work.
+        // hears from the one that did the work. Field labels and sources stay in this
+        // page: the popup only needs the counts.
         hasForm = looksLikeApplication(document);
-        return hasForm ? fill() : undefined;
+        return hasForm ? fill().then(({ filled, needsYou }) => ({ filled, needsYou })) : undefined;
       case 'page-info': {
         if (!isTop) return undefined;
         return getApplications().then((apps): PageInfo => {
@@ -208,6 +221,14 @@ export function startFiller(ctx: ContentScriptContext, flow: Flow | null = null)
       case 'save-job':
         if (!isTop) return undefined;
         return getSettings().then((settings) => settings.enabled ? recordJob(job(), 'saved') : undefined);
+      case 'open-panel':
+        // The popup's trigger lands in every frame; only the top page owns the panel.
+        if (!isTop || !panel) return undefined;
+        return getSettings().then(async (settings) => {
+          if (!settings.enabled) return false;
+          await panel.open();
+          return true;
+        });
     }
     return undefined;
   });
@@ -226,22 +247,30 @@ function createUi() {
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `
     <style>
-      .stack, button { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #17233A; }
+      .stack, button { font: 13px/1.5 'Geist Variable', ui-sans-serif, system-ui, sans-serif; color: #ececef; }
       .stack { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-      .fill { display: none; align-items: center; gap: 2px; background: #17233A; border-radius: 999px;
-        box-shadow: 0 6px 20px rgba(23, 35, 58, 0.28); }
+      .fill { display: none; align-items: center; gap: 2px; background: #4560e0; border: 1px solid #4560e0;
+        border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.35); }
       .fill.show { display: inline-flex; }
+      .fill:hover { background: #4a69e8; border-color: #4a69e8; }
+      .fill:active { background: #3f5bd9; border-color: #3f5bd9; }
       button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; }
-      .go { color: #fff; font-weight: 600; padding: 10px 6px 10px 16px; display: inline-flex; align-items: center; gap: 8px; }
+      .go { color: #fff; font-weight: 500; padding: 9px 6px 9px 14px; display: inline-flex; align-items: center; gap: 7px; }
       .go svg { width: 16px; height: 16px; }
-      .x { color: #9AA6BC; padding: 10px 14px 10px 8px; font-size: 16px; line-height: 1; }
-      .go:focus-visible, .x:focus-visible, .act:focus-visible { outline: 2px solid #8FB0FF; outline-offset: 2px; border-radius: 999px; }
-      .toast { max-width: 340px; background: #fff; border: 1px solid #D3DAE4; border-left: 4px solid #2450C8;
-        border-radius: 8px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(23, 35, 58, 0.16); }
-      .act { margin-top: 8px; color: #2450C8; font-weight: 600; padding: 0; }
-      .banner { max-width: 340px; background: #FFF6DE; border: 1px solid #E9C979; border-radius: 8px; padding: 10px 14px; }
-      @media (prefers-reduced-motion: no-preference) { .toast { animation: rise 160ms ease-out; } }
-      @keyframes rise { from { transform: translateY(6px); opacity: 0; } }
+      .x { color: rgb(255 255 255 / 0.72); padding: 9px 12px 9px 6px; font-size: 16px; line-height: 1; }
+      .x:hover { color: #fff; }
+      .go:focus-visible, .x:focus-visible { outline: 2px solid #a5b6ff; outline-offset: 2px; border-radius: 999px; }
+      .toast { max-width: 340px; background: #22232a; color: #ececef; border: 1px solid rgb(255 255 255 / 0.13);
+        border-radius: 8px; padding: 12px 14px; box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.35); }
+      .act { color: #a5b6ff; font-weight: 500; padding: 0; }
+      .act:hover { text-decoration: underline; }
+      .act:focus-visible { outline: 2px solid #5c7cfa; outline-offset: 2px; border-radius: 4px; }
+      .acts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+      .acts .act { margin-top: 0; }
+      .banner { max-width: 340px; background: rgb(245 181 68 / 0.12); border: 1px solid rgb(245 181 68 / 0.35);
+        border-radius: 8px; padding: 10px 14px; }
+      @media (prefers-reduced-motion: no-preference) { .toast { animation: rise 220ms cubic-bezier(0.16, 1, 0.3, 1); } }
+      @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
     </style>
     <div class="stack">
       <div class="msgs"></div>
@@ -255,6 +284,12 @@ function createUi() {
     </div>`;
   const fillBox = root.querySelector('.fill')!;
   const msgs = root.querySelector('.msgs')!;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  // What had focus inside this shadow root, for returning it after a modal dialog.
+  let lastFocused: HTMLElement | null = null;
+  root.addEventListener('focusin', (event) => {
+    if (event.target instanceof HTMLElement) lastFocused = event.target;
+  });
   // Sites that render the whole document with React (Greenhouse, for one) throw away
   // nodes they didn't create when they hydrate, so re-attach whenever it goes missing.
   const mount = () => {
@@ -264,7 +299,11 @@ function createUi() {
   function show(el: HTMLElement, ms: number) {
     mount();
     msgs.replaceChildren(el);
-    setTimeout(() => el.remove(), ms);
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      el.remove();
+    }, ms);
+    timers.add(timer);
   }
 
   return {
@@ -277,28 +316,44 @@ function createUi() {
       fillBox.classList.toggle('show', visible);
     },
     onFill(fn: () => void) {
-      root.querySelector('.go')!.addEventListener('click', fn);
+      const go = root.querySelector<HTMLButtonElement>('.go')!;
+      go.addEventListener('click', () => {
+        // Firefox doesn't focus buttons on click, so remember it as the fill's start.
+        lastFocused = go;
+        fn();
+      });
+    },
+    /** The control that started the fill: our own button, or whatever the page had focused. */
+    focusedControl(): HTMLElement | null {
+      const active = document.activeElement;
+      if (active === host) return lastFocused;
+      return active instanceof HTMLElement ? active : null;
     },
     onDismiss(fn: () => void) {
       root.querySelector('.x')!.addEventListener('click', fn);
     },
-    toast(text: string, action?: ToastAction) {
+    toast(text: string, ...actions: ToastAction[]) {
       const el = document.createElement('div');
       el.className = 'toast';
       el.setAttribute('role', 'status');
       el.textContent = text;
-      if (action) {
-        const btn = document.createElement('button');
-        btn.className = 'act';
-        btn.type = 'button';
-        btn.textContent = action.label;
-        btn.addEventListener('click', () => {
-          el.remove();
-          action.run();
-        });
-        el.append(document.createElement('br'), btn);
+      if (actions.length) {
+        const row = document.createElement('div');
+        row.className = 'acts';
+        for (const action of actions) {
+          const btn = document.createElement('button');
+          btn.className = 'act';
+          btn.type = 'button';
+          btn.textContent = action.label;
+          btn.addEventListener('click', () => {
+            el.remove();
+            action.run();
+          });
+          row.append(btn);
+        }
+        el.append(row);
       }
-      show(el, action ? 12_000 : 6_000);
+      show(el, actions.length ? 12_000 : 6_000);
     },
     banner(text: string) {
       const el = document.createElement('div');
@@ -308,6 +363,8 @@ function createUi() {
       show(el, 10_000);
     },
     destroy() {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
       host.remove();
     },
   };

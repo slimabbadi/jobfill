@@ -432,7 +432,15 @@ export function addFoundJob(db: Db, ids: string[], company: string, role: string
       'applied',
     );
     const status = KIND_STATUS[last.kind];
-    if (status && isLater(status, 'applied')) await setStatus(tx, id, status, last.receivedAt);
+    // A new job is exactly this application; an existing one may be a different one at the same company.
+    const live = existed
+      ? (await tx.select({ status: jobs.status, appliedAt: jobs.appliedAt }).from(jobs).where(eq(jobs.id, id)))[0]
+      : { status: 'applied' as const, appliedAt: first.receivedAt };
+    // A found application only moves a job forward, and only from its own time: an older
+    // application at the same company must not undo a later one's stage.
+    const advances = !!status && !!live && isLater(status, live.status)
+      && (!live.appliedAt || last.receivedAt >= live.appliedAt);
+    if (advances) await setStatus(tx, id, status, last.receivedAt);
     await tx
       .update(emails)
       .set({ state: 'accepted', jobId: id })

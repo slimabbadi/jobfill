@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { ago, agoInline, dayLabel, dayPlus } from '@/lib/dates';
 
@@ -37,3 +39,17 @@ it('names a stored day for the owner: today, tomorrow, a date, or overdue', () =
   // The year is kept when the day is not in this one.
   expect(dayLabel('2027-01-04', now)).toBe('4 Jan 2027');
 });
+
+it('keeps a real far-east timestamp and a same-day edit straight', () => {
+  // The time zone is read when the date helpers load, so this needs its own process.
+  const run = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', fileURLToPath(new URL('./fixtures/far-east-days.ts', import.meta.url))],
+    {
+      cwd: fileURLToPath(new URL('..', import.meta.url)),
+      env: { ...process.env, TIME_ZONE: 'Pacific/Auckland' },
+      encoding: 'utf8',
+    },
+  );
+  expect(run.status, run.stderr).toBe(0);
+}, 120_000);

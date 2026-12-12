@@ -31,7 +31,7 @@ export default defineConfig({
     name: 'Jobfill',
     version: extensionVersion(),
     description: 'Fill job applications from your saved details and track where you applied. Local by default, with optional sync to your own server.',
-    permissions: ['storage', 'unlimitedStorage', 'activeTab', 'alarms', 'downloads'],
+    permissions: ['storage', 'unlimitedStorage', 'activeTab', 'alarms', 'downloads', 'scripting'],
     host_permissions: ['<all_urls>'],
     commands: {
       'fill-form': {

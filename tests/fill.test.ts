@@ -1,13 +1,44 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureAnswers, collectTargets, describePage, documentFor, fillPage, looksLikeApplication, useFlow } from '../src/lib/fill';
 import { classify } from '../src/lib/fields';
+import { summariseFill } from '../src/content/last-fill';
+import { confirmUpload } from '../src/content/upload-confirm';
 import type { FillData } from '../src/lib/types';
 import { workdayFlow } from '../src/lib/workday-flow';
 import { workdayFixture } from './workday-fixture';
 
 const opts = { isVisible: () => true, optionTimeoutMs: 50 };
+
+const resume = { name: 'cv.pdf', type: 'application/pdf', size: 8, dataUrl: 'data:application/pdf;base64,JVBERi0xLjQK' };
+
+/**
+ * jsdom has no DataTransfer and won't accept a plain array for input.files. Give the
+ * engine a working stand-in so upload attachment is testable here.
+ */
+class TestDataTransfer {
+  files: File[] = [];
+  items = { add: (file: File) => { this.files = [...this.files, file]; } };
+}
+const filesDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files')!;
+
+beforeAll(() => {
+  vi.stubGlobal('DataTransfer', TestDataTransfer);
+  Object.defineProperty(HTMLInputElement.prototype, 'files', {
+    configurable: true,
+    get(this: HTMLInputElement & { attachedFiles?: File[] }) {
+      return this.attachedFiles ?? filesDescriptor.get!.call(this);
+    },
+    set(this: HTMLInputElement & { attachedFiles?: File[] }, value: File[]) {
+      this.attachedFiles = value;
+    },
+  });
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+  Object.defineProperty(HTMLInputElement.prototype, 'files', filesDescriptor);
+});
 
 function load(name: string) {
   document.body.innerHTML = readFileSync(join(__dirname, 'fixtures', name), 'utf8');
@@ -153,6 +184,231 @@ describe('Ashby-style form', () => {
   });
 });
 
+describe('fill report', () => {
+  it('lists each changed field with its label and source, in page order', async () => {
+    load('greenhouse.html');
+    const report = await fillPage(document, data, opts);
+    const fields = report.fields ?? [];
+
+    expect(fields.filter((field) => field.outcome === 'filled')).toHaveLength(report.filled);
+    expect(fields).toContainEqual({
+      label: 'First Name',
+      outcome: 'filled',
+      source: { kind: 'profile', key: 'firstName' },
+    });
+    expect(fields).toContainEqual({
+      label: 'How did you hear about this job?',
+      outcome: 'filled',
+      source: { kind: 'answer' },
+    });
+    expect(fields[0]?.label).toBe('First Name');
+    // No field values, page text or option lists in the result.
+    expect(fields.every((field) => !('value' in field) && !('pageValue' in field))).toBe(true);
+  });
+
+  it('names the company a saved answer was learned from', async () => {
+    load('greenhouse.html');
+    const answers = [{ id: '1', question: 'How did you hear about this job?', answer: 'LinkedIn', learnedFrom: 'Acme GmbH', updatedAt: 0 }];
+    const report = await fillPage(document, { ...data, answers }, opts);
+    expect(report.fields?.find((field) => field.label === 'How did you hear about this job?')?.source)
+      .toEqual({ kind: 'answer', learnedFrom: 'Acme GmbH' });
+  });
+
+  it('reports a pre-filled field as left alone rather than filled', async () => {
+    load('greenhouse.html');
+    $<HTMLInputElement>('#first_name').value = 'Grace';
+    const report = await fillPage(document, data, opts);
+    const fields = report.fields ?? [];
+
+    expect($<HTMLInputElement>('#first_name').value).toBe('Grace');
+    expect(fields.find((field) => field.label === 'First Name')).toEqual({
+      label: 'First Name',
+      outcome: 'leftAlone',
+      reason: 'Already filled on the page.',
+      source: { kind: 'profile', key: 'firstName' },
+    });
+    expect(fields.filter((field) => field.outcome === 'filled')).toHaveLength(report.filled);
+  });
+
+  it('reports a failed combobox with a plain-language reason', async () => {
+    document.body.innerHTML = `
+      <form>
+        <label for="team">Which team do you prefer?</label>
+        <input id="team" role="combobox" aria-controls="teams">
+        <ul id="teams" role="listbox"></ul>
+      </form>`;
+    const answers = [{ id: '1', question: 'Which team do you prefer?', answer: 'Platform', updatedAt: 0 }];
+    const report = await fillPage(document, { ...data, profile: {}, answers }, opts);
+    const field = report.fields?.find((entry) => entry.label === 'Which team do you prefer?');
+
+    expect(field).toMatchObject({ outcome: 'failed', source: { kind: 'answer' } });
+    expect(field?.reason).toMatch(/matching option/);
+    expect(report.filled).toBe(0);
+  });
+});
+
+describe('upload confirmation', () => {
+  const fileData: FillData = { ...data, profile: { email: 'ada@example.com' }, resume };
+  afterEach(() => document.documentElement.removeAttribute('lang'));
+
+  function ambiguousForm(label: string) {
+    document.body.innerHTML = `
+      <form>
+        <label for="email">Email</label><input id="email" type="email">
+        <div>${label ? `<label for="attachment">${label}</label>` : ''}<input id="attachment" type="file"></div>
+      </form>`;
+    return $<HTMLInputElement>('#attachment');
+  }
+
+  const upload = (report: Awaited<ReturnType<typeof fillPage>>) =>
+    report.fields?.find((field) => field.source.kind === 'resume' || field.source.kind === 'coverLetter');
+
+  it('leaves a single unlabelled upload empty and reports it as awaiting confirmation', async () => {
+    const input = ambiguousForm('');
+    const report = await fillPage(document, fileData, opts);
+
+    expect(upload(report)).toMatchObject({ label: 'File upload', outcome: 'awaitingConfirmation', source: { kind: 'resume' } });
+    expect(input.files).toHaveLength(0);
+    // The upload does not count as filled; only the email was.
+    expect(report.filled).toBe(1);
+    expect(report.fields?.filter((field) => field.outcome === 'filled')).toHaveLength(report.filled);
+  });
+
+  it('asks for a generic "Upload document" field too, naming the file and document', async () => {
+    const input = ambiguousForm('Upload document');
+    const confirm = vi.fn(() => true);
+    const report = await fillPage(document, fileData, { ...opts, confirmUpload: confirm });
+
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      document: 'resume',
+      fileName: 'cv.pdf',
+      label: 'Upload document',
+      el: input,
+    }));
+    expect(upload(report)).toMatchObject({ outcome: 'filled', source: { kind: 'resume' } });
+    expect(input.files?.[0]?.name).toBe('cv.pdf');
+    expect(report.filled).toBe(2);
+  });
+
+  it('leaves the upload empty when confirmed as Skip', async () => {
+    const input = ambiguousForm('');
+    const report = await fillPage(document, fileData, { ...opts, confirmUpload: () => false });
+
+    expect(upload(report)?.outcome).toBe('awaitingConfirmation');
+    expect(input.files).toHaveLength(0);
+  });
+
+  it('fills a labelled résumé input directly, without asking', async () => {
+    load('greenhouse.html');
+    const confirm = vi.fn(() => true);
+    const report = await fillPage(document, { ...data, resume }, { ...opts, confirmUpload: confirm });
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect($<HTMLInputElement>('#resume').files?.[0]?.name).toBe('cv.pdf');
+    expect(report.fields?.find((field) => field.label === 'Resume/CV')).toMatchObject({ outcome: 'filled', source: { kind: 'resume' } });
+  });
+
+  it('fills a labelled cover letter input directly, and never a certificate field', async () => {
+    load('german-form.html');
+    document.documentElement.lang = 'de';
+    const coverLetter = { name: 'anschreiben.pdf', type: 'application/pdf', size: 8, dataUrl: resume.dataUrl };
+    const confirm = vi.fn(() => true);
+    const report = await fillPage(document, { ...data, resume, coverLetter }, { ...opts, confirmUpload: confirm });
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect($<HTMLInputElement>('#cv').files?.[0]?.name).toBe('cv.pdf');
+    expect($<HTMLInputElement>('#cover').files?.[0]?.name).toBe('anschreiben.pdf');
+    expect($<HTMLInputElement>('#zeugnisse').files).toHaveLength(0);
+    expect(report.fields?.find((field) => field.label === 'Lebenslauf')?.source).toEqual({ kind: 'resume' });
+    expect(report.fields?.find((field) => field.label === 'Anschreiben')?.source).toEqual({ kind: 'coverLetter' });
+    expect(report.fields?.some((field) => field.label === 'Zeugnisse')).toBe(false);
+  });
+
+  it('marks the ambiguous upload as needing confirmation in the panel rows', () => {
+    ambiguousForm('Upload document');
+    const row = describePage(document, fileData, opts).find((entry) => entry.target.kind === 'file');
+    expect(row).toMatchObject({ document: 'resume', status: 'confirm', value: 'cv.pdf' });
+  });
+});
+
+describe('upload confirmation dialog', () => {
+  function open(prompt: Parameters<typeof confirmUpload>[0], back: HTMLElement) {
+    let shadow: ShadowRoot | null = null;
+    const attach = Element.prototype.attachShadow;
+    const spy = vi.spyOn(Element.prototype, 'attachShadow').mockImplementation(function (this: Element, init: ShadowRootInit) {
+      const root = attach.call(this, init);
+      shadow = root;
+      return root;
+    });
+    try {
+      const answered = confirmUpload(prompt, back);
+      return { answered, root: shadow as ShadowRoot | null };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('names the file, takes focus, and Escape skips without attaching', async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    document.body.innerHTML = '';
+    document.body.append(input);
+    input.focus();
+
+    const { answered, root } = open({ label: 'Upload document', document: 'resume', fileName: 'cv.pdf', el: input }, input);
+    const dialog = root!.querySelector<HTMLElement>('.dialog')!;
+    expect(dialog.textContent).toContain('Attach your résumé (cv.pdf) to this upload field?');
+    expect(dialog.getAttribute('role')).toBe('alertdialog');
+    expect(root!.activeElement).toBe(dialog);
+
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await expect(answered).resolves.toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(input.files).toHaveLength(0);
+  });
+
+  it('answers Attach only when the button is used, and adds no other page action', async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    document.body.innerHTML = '';
+    document.body.append(input);
+
+    const { answered, root } = open({ label: 'File upload', document: 'coverLetter', fileName: 'letter.pdf', el: input }, input);
+    expect(root!.querySelector<HTMLElement>('.dialog')!.textContent).toContain('Attach your cover letter (letter.pdf)');
+    root!.querySelector<HTMLButtonElement>('.attach')!.click();
+    await expect(answered).resolves.toBe(true);
+    // Answering the question never attaches the file itself.
+    expect(input.files).toHaveLength(0);
+  });
+});
+
+describe('fill summary', () => {
+  it('caps a long changed list and keeps the rest as a count', () => {
+    const fields = Array.from({ length: 12 }, (_, i) => ({
+      label: `Field ${i}`,
+      outcome: 'filled' as const,
+      source: { kind: 'profile' as const, key: 'email' },
+    }));
+    const summary = summariseFill({
+      filled: 12,
+      needsYou: 0,
+      fields: [
+        ...fields,
+        { label: 'Upload', outcome: 'awaitingConfirmation', source: { kind: 'resume' }, reason: 'Needs confirmation.' },
+        { label: 'Team', outcome: 'failed', source: { kind: 'answer' }, reason: 'No matching option on the page.' },
+        { label: 'Phone', outcome: 'leftAlone', source: { kind: 'profile', key: 'phone' }, reason: 'Already filled on the page.' },
+      ],
+    }, 8);
+
+    expect(summary.changed).toHaveLength(8);
+    expect(summary.moreChanged).toBe(4);
+    expect(summary.changed[0]).toEqual({ label: 'Field 0', source: 'Profile: Email' });
+    expect(summary.awaiting[0]).toMatchObject({ label: 'Upload', source: 'Your résumé' });
+    expect(summary.failed[0]?.reason).toBe('No matching option on the page.');
+    expect(summary.leftAlone[0]).toMatchObject({ label: 'Phone', source: 'Profile: Phone (Telefon)' });
+  });
+});
+
 describe('SmartRecruiters-style form', () => {
   beforeEach(() => load('smartrecruiters.html'));
 
@@ -230,7 +486,7 @@ describe('Workday application wizard', () => {
     loadWorkday(lang);
     expect(looksLikeApplication(document, workdayOpts)).toBe(true);
 
-    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 9, needsYou: 0 });
+    expect(await fillPage(document, workdayData, workdayOpts)).toMatchObject({ filled: 9, needsYou: 0 });
     expect($('#country').textContent).toBe(country);
     expect($<HTMLInputElement>('#first').value).toBe('Ada');
     expect($('#first').dataset).toMatchObject({ reactValue: 'Ada', changed: 'Ada', blurred: 'Ada' });
@@ -244,7 +500,7 @@ describe('Workday application wizard', () => {
     expect($('#source--source + ul').textContent).toBe('LinkedIn');
     expect($<HTMLInputElement>('#authorized-yes').checked).toBe(false);
     expect($('#questions').hidden).toBe(true);
-    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 0, needsYou: 0 });
+    expect(await fillPage(document, workdayData, workdayOpts)).toMatchObject({ filled: 0, needsYou: 0 });
 
     $('#information button[data-automation-id="pageFooterNextButton"]').click();
 
@@ -252,7 +508,7 @@ describe('Workday application wizard', () => {
     const rows = describePage(document, workdayData, workdayOpts);
     expect(rows.some(({ target }) => target.el.id === 'first')).toBe(false);
     expect(rows.filter(({ key }) => key === 'startDate')).toHaveLength(1);
-    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 3, needsYou: 2 });
+    expect(await fillPage(document, workdayData, workdayOpts)).toMatchObject({ filled: 3, needsYou: 2 });
     expect($<HTMLInputElement>('#authorized-yes').checked).toBe(true);
     expect($('#sponsorship').textContent).toBe(sponsorship);
     expect($<HTMLInputElement>('#start-dateSectionMonth-input').value).toBe('06');
@@ -301,8 +557,35 @@ describe('Workday application wizard', () => {
     loadWorkday('en');
     $('#information').insertAdjacentHTML('beforeend', '<input type="password" aria-label="Password">');
     expect(looksLikeApplication(document, workdayOpts)).toBe(false);
-    expect(await fillPage(document, workdayData, workdayOpts)).toEqual({ filled: 0, needsYou: 0 });
+    expect(await fillPage(document, workdayData, workdayOpts)).toMatchObject({ filled: 0, needsYou: 0 });
     expect($<HTMLInputElement>('#email').value).toBe('');
+  });
+
+  it('asks before attaching the résumé to a Workday step with one unlabelled upload', async () => {
+    loadWorkday('en');
+    $('#information').insertAdjacentHTML(
+      'beforeend',
+      '<div data-automation-id="formField-attachments"><input id="attachment" type="file"></div>',
+    );
+    const input = $<HTMLInputElement>('#attachment');
+
+    const skipped = await fillPage(document, { ...workdayData, resume }, workdayOpts);
+    expect(skipped.fields?.find((field) => field.source.kind === 'resume')?.outcome).toBe('awaitingConfirmation');
+    expect(input.files).toHaveLength(0);
+    expect(skipped.filled).toBe(9);
+
+    // A fresh step: the first fill already populated the page's own fields.
+    loadWorkday('en');
+    $('#information').insertAdjacentHTML(
+      'beforeend',
+      '<div data-automation-id="formField-attachments"><input id="attachment" type="file"></div>',
+    );
+    const confirm = vi.fn(() => true);
+    const attached = await fillPage(document, { ...workdayData, resume }, { ...workdayOpts, confirmUpload: confirm });
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ document: 'resume', fileName: 'cv.pdf' }));
+    expect($<HTMLInputElement>('#attachment').files?.[0]?.name).toBe('cv.pdf');
+    expect(attached.filled).toBe(10);
+    expect(attached.fields?.find((field) => field.source.kind === 'resume')).toMatchObject({ outcome: 'filled' });
   });
 });
 

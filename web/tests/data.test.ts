@@ -12,7 +12,8 @@ import { gmailMessage, readGmail } from '@/lib/gmail';
 import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
-import { addJob, backupJobs, deleteJob, getJob, importJobs, jobCard, jobInput, listJobCards, listJobs, setStatus } from '@/lib/jobs';
+import { dayMoment, dayOf } from '@/lib/dates';
+import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
 import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
 import { readJobReference, saveJobReference } from '@/lib/references';
 import { parseJobReference } from '@/lib/job-reference';
@@ -68,6 +69,209 @@ describe('jobs', () => {
     expect((await getJob(db, id))!.job.appliedAt).toEqual(new Date('2026-12-01'));
     await setStatus(db, id, 'saved');
     expect((await getJob(db, id))!.job.appliedAt).toBeNull();
+  });
+
+  it('starts a new application on the day it was sent, in its history too', async () => {
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: new Date('2026-09-05') }, 'applied')).id;
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.appliedAt).toEqual(new Date('2026-09-05'));
+    expect(events).toEqual([expect.objectContaining({ status: 'applied', at: new Date('2026-09-05') })]);
+  });
+
+  it('moves the applied history when the owner corrects the date sent', async () => {
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: new Date('2026-12-11') }, 'applied')).id;
+    await setStatus(db, id, 'rejected', new Date('2026-12-11'));
+
+    await updateJob(db, id, { ...blank, company: 'Kake', appliedAt: new Date('2026-09-05') });
+
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.appliedAt).toEqual(new Date('2026-09-05'));
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'applied', at: new Date('2026-09-05') }),
+      expect.objectContaining({ status: 'rejected', at: new Date('2026-12-11') }),
+    ]));
+  });
+
+  it('puts an imported applied date back only when the owner asks, and keeps a later application', async () => {
+    const imported = new Date('2026-12-11T09:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Kake', title: 'Developer', appliedAt: new Date('2026-09-05') }, 'applied')).id;
+    // What the old found-application import left behind: the first status at the job's creation time.
+    await db.update(schema.jobs).set({ createdAt: imported }).where(eq(schema.jobs.id, id));
+    await db.update(schema.statusEvents).set({ at: imported }).where(eq(schema.statusEvents.jobId, id));
+    await db.insert(schema.statusEvents).values({ id: 'second', jobId: id, status: 'applied', at: new Date('2026-12-20') });
+
+    const before = (await getJob(db, id))!;
+    expect(importedAppliedEvent(before.job, before.events)).toMatchObject({ status: 'applied', at: imported });
+    // Reading the page changes nothing; the owner decides.
+    expect(before.events).toHaveLength(2);
+
+    expect(await correctImportedAppliedDate(db, id)).toBe(true);
+    const after = (await getJob(db, id))!;
+    expect(after.events).toHaveLength(2);
+    expect(after.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'applied', at: new Date('2026-09-05') }),
+      expect.objectContaining({ status: 'applied', at: new Date('2026-12-20') }),
+    ]));
+    expect(await correctImportedAppliedDate(db, id)).toBe(false);
+  });
+
+  it('moves only the leftover applied event when an older application is re-dated', async () => {
+    const imported = new Date('2026-12-11T09:00:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Kake', title: 'Developer', appliedAt: new Date('2026-09-05') }, 'applied')).id;
+    await db.update(schema.jobs).set({ createdAt: imported }).where(eq(schema.jobs.id, id));
+    await db.update(schema.statusEvents).set({ at: imported }).where(eq(schema.statusEvents.jobId, id));
+    await db.insert(schema.statusEvents).values({ id: 'second', jobId: id, status: 'applied', at: new Date('2026-12-20') });
+
+    await updateJob(db, id, { ...blank, company: 'Kake', title: 'Developer', appliedAt: new Date('2026-10-01') });
+
+    const { events } = (await getJob(db, id))!;
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'applied', at: new Date('2026-10-01') }),
+      expect.objectContaining({ id: 'second', status: 'applied', at: new Date('2026-12-20') }),
+    ]));
+  });
+
+  it('leaves applied history alone when no event is the one the old date names', async () => {
+    const id = (await addJob(db, { ...blank, company: 'Kake', title: 'Developer', appliedAt: new Date('2026-09-10') }, 'applied')).id;
+    await db.insert(schema.statusEvents).values({ id: 'second', jobId: id, status: 'applied', at: new Date('2026-12-20') });
+    await db.update(schema.jobs).set({ appliedAt: new Date('2026-08-01') }).where(eq(schema.jobs.id, id));
+
+    await updateJob(db, id, { ...blank, company: 'Kake', title: 'Developer', appliedAt: new Date('2026-10-01') });
+
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.appliedAt).toEqual(new Date('2026-10-01'));
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'applied', at: new Date('2026-09-10') }),
+      expect.objectContaining({ id: 'second', status: 'applied', at: new Date('2026-12-20') }),
+    ]));
+  });
+
+  it('moves one response event to the day the owner gives, and refuses a stale edit', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-01T09:00:00Z'),
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'rejected', new Date('2026-12-11T09:00:00Z'));
+    const rejected = (await getJob(db, id))!.events.find((event) => event.status === 'rejected')!;
+    const corrected = dayMoment('2026-12-09', now);
+    const [before] = await db.select({ revision: schema.jobs.revision }).from(schema.jobs).where(eq(schema.jobs.id, id));
+
+    expect(await retimeResponseEvent(db, id, rejected.id, rejected.at, corrected, now)).toBe(true);
+    const after = (await getJob(db, id))!;
+    expect(after.job.status).toBe('rejected');
+    expect(after.events).toContainEqual(expect.objectContaining({ id: rejected.id, status: 'rejected', at: corrected }));
+    // The revision moves so the extension pulls the corrected history on its next sync.
+    const [moved] = await db.select({ revision: schema.jobs.revision }).from(schema.jobs).where(eq(schema.jobs.id, id));
+    expect(moved.revision).toBeGreaterThan(before.revision);
+
+    // A second edit drawn from the old date cannot overwrite the new one.
+    expect(await retimeResponseEvent(db, id, rejected.id, rejected.at, dayMoment('2026-12-08', now), now)).toBe(false);
+    expect((await getJob(db, id))!.events).toContainEqual(expect.objectContaining({ id: rejected.id, at: corrected }));
+  });
+
+  it('refuses a reply dated before the application, after today, or out of order', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-05T09:00:00Z'),
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'interviewing', new Date('2026-12-08T09:00:00Z'));
+    await setStatus(db, id, 'rejected', new Date('2026-12-10T09:00:00Z'));
+    const rejected = (await getJob(db, id))!.events.find((event) => event.status === 'rejected')!;
+
+    // Tomorrow, before the application, and before the interview all leave the history alone.
+    expect(await retimeResponseEvent(db, id, rejected.id, rejected.at, dayMoment('2026-12-13', now), now)).toBe(false);
+    expect(await retimeResponseEvent(db, id, rejected.id, rejected.at, dayMoment('2026-12-04', now), now)).toBe(false);
+    expect(await retimeResponseEvent(db, id, rejected.id, rejected.at, dayMoment('2026-12-07', now), now)).toBe(false);
+
+    // The interview's own day is reachable, and the reply stays after the interview on that day.
+    expect(await retimeResponseEvent(db, id, rejected.id, rejected.at, dayMoment('2026-12-08', now), now)).toBe(true);
+    const events = (await getJob(db, id))!.events;
+    const moved = events.find((event) => event.id === rejected.id)!;
+    const interview = events.find((event) => event.status === 'interviewing')!;
+    expect(dayOf(moved.at)).toBe('2026-12-08');
+    expect(moved.at.getTime()).toBeGreaterThan(interview.at.getTime());
+  });
+
+  it('keeps the exact date sent and its history time when notes save on the same day', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const sentAt = new Date('2026-12-11T09:15:00Z');
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: sentAt }, 'applied', now)).id;
+
+    // The web form sends the calendar day only.
+    await updateJob(db, id, { ...blank, company: 'Kake', notes: 'First note', appliedAt: dayMoment('2026-12-11', now) });
+    let { job, events } = (await getJob(db, id))!;
+    expect(job.appliedAt).toEqual(sentAt);
+    expect(events.find((event) => event.status === 'applied')!.at).toEqual(sentAt);
+
+    // MCP sends the same day through `dayMoment` as its input boundary.
+    await updateJob(db, id, { ...blank, company: 'Kake', notes: 'Second note', appliedAt: dayMoment('2026-12-11', now) });
+    ({ job, events } = (await getJob(db, id))!);
+    expect(job.appliedAt).toEqual(sentAt);
+    expect(events.find((event) => event.status === 'applied')!.at).toEqual(sentAt);
+  });
+
+  it('stores a date-only application added this morning inside today, not later', async () => {
+    const now = new Date('2026-12-12T05:00:00Z');
+    // What the form and MCP send for today before noon: today's moment, which is now, not noon.
+    const id = (await addJob(db, {
+      ...blank, company: 'Morning', appliedAt: dayMoment('2026-12-12', now),
+    }, 'applied', now)).id;
+    const { job, events } = (await getJob(db, id))!;
+    expect(dayOf(job.appliedAt!)).toBe('2026-12-12');
+    expect(job.appliedAt!.getTime()).toBeLessThanOrEqual(now.getTime());
+    expect(events[0].at.getTime()).toBe(job.appliedAt!.getTime());
+  });
+
+  it('keeps the application before a reply when both fall on the day the owner picks', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-01T09:00:00Z'),
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'rejected', new Date('2026-12-10T09:00:00Z'));
+
+    // Noon in the owner's zone would sort after a 09:00 reply; the stored moment must not.
+    await updateJob(db, id, { ...blank, company: 'Kake', appliedAt: dayMoment('2026-12-10', now) });
+
+    const { events } = (await getJob(db, id))!;
+    const applied = events.find((event) => event.status === 'applied')!;
+    const rejected = events.find((event) => event.status === 'rejected')!;
+    expect(dayOf(applied.at)).toBe('2026-12-10');
+    expect(applied.at.getTime()).toBeLessThan(rejected.at.getTime());
+  });
+
+  it('looks up forgotten timestamps for one job with a single narrow query', async () => {
+    const id = await add('Quiet Co');
+    queries.length = 0;
+
+    expect((await supersededEvents(db, id)).keys.size).toBe(0);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/^select "status", "at" from "superseded_status_events" where "superseded_status_events"\."job_id" = \$1$/);
+  });
+
+  it('migrates the per-job superseded timestamp key', async () => {
+    const indexes = await db.select({ definition: sql<string>`indexdef` })
+      .from(sql`pg_indexes`)
+      .where(sql`tablename = 'superseded_status_events'`);
+
+    expect(indexes.map(({ definition }) => definition)).toEqual([
+      expect.stringMatching(/UNIQUE INDEX superseded_status_events_job_id_status_at_pk .*\(job_id, status, at\)$/),
+    ]);
+  });
+
+  it('leaves a correction and its memory untouched when the move fails', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const id = (await addJob(db, {
+      ...blank, company: 'Kake', appliedAt: new Date('2026-12-01T09:00:00Z'),
+    }, 'applied', now)).id;
+    await setStatus(db, id, 'rejected', new Date('2026-12-11T09:00:00Z'));
+    const rejected = (await getJob(db, id))!.events.find((event) => event.status === 'rejected')!;
+    await db.execute(sql`alter table status_events add constraint rejected_day check (at not between '2026-12-06' and '2026-12-07')`);
+
+    await expect(retimeResponseEvent(db, id, rejected.id, rejected.at, dayMoment('2026-12-06', now), now)).rejects.toThrow();
+    const { events } = (await getJob(db, id))!;
+    expect(events.find((event) => event.id === rejected.id)).toMatchObject({ at: rejected.at });
+    expect(await db.select().from(schema.supersededStatusEvents)).toEqual([]);
   });
 
   it('refuses links that are not web pages', () => {
@@ -131,6 +335,13 @@ describe('job sync', () => {
     });
   });
 
+  it('dates an applied status sent without its history on the day it was applied', async () => {
+    const appliedAt = Date.parse('2026-09-05T09:00:00Z');
+    await upsert({ ...posting, id: 'no-history', appliedAt, updatedAt: Date.parse('2026-12-11T09:00:00Z'), history: [] });
+    const { events } = (await getJob(db, 'no-history'))!;
+    expect(events).toEqual([expect.objectContaining({ status: 'applied', at: new Date(appliedAt) })]);
+  });
+
   it('matches posting URLs and normalized company and role, including jobs imported before sync', async () => {
     const old = backupJobs.parse([{ ...posting, id: 'backup-job', urlKey: 'old-format' }]);
     await importJobs(db, old);
@@ -179,6 +390,118 @@ describe('job sync', () => {
     await deleteJob(db, posting.id);
     expect(await upsert(ahead)).toEqual({ kind: 'delete', id: posting.id });
   });
+
+  it('keeps a corrected reply when a device pushes the old timestamp again', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const applied = Date.parse('2026-12-01T09:00:00Z');
+    const stale = Date.parse('2026-12-11T09:00:00Z');
+    const corrected = dayMoment('2026-12-09', now);
+    const retimed: Application = {
+      ...posting, id: 'retimed', status: 'rejected', appliedAt: applied,
+      createdAt: applied, updatedAt: Date.parse('2026-12-11T10:00:00Z'),
+      history: [{ status: 'applied', at: applied }, { status: 'rejected', at: stale }],
+    };
+    await upsert(retimed);
+    const rejected = (await getJob(db, 'retimed'))!.events.find((event) => event.status === 'rejected')!;
+    expect(await retimeResponseEvent(db, 'retimed', rejected.id, rejected.at, corrected, now)).toBe(true);
+
+    // The device has not pulled the correction, its edit is newer, and it brings a real new event.
+    const offer = Date.parse('2026-12-12T09:00:00Z');
+    await upsert({
+      ...retimed, status: 'offer', notes: 'Later note', updatedAt: Date.now() + 60_000,
+      history: [...retimed.history, { status: 'offer', at: offer }],
+    });
+    const after = (await getJob(db, 'retimed'))!;
+    expect(after.job.notes).toBe('Later note');
+    expect(after.job.status).toBe('offer');
+    expect(after.events.filter((event) => event.status === 'rejected')).toEqual([
+      expect.objectContaining({ at: corrected }),
+    ]);
+    expect(after.events).toContainEqual(expect.objectContaining({ status: 'offer', at: new Date(offer) }));
+    expect(after.events).toHaveLength(3);
+  });
+
+  it('keeps a corrected date sent when a later device edit still carries the old one', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const staleApplied = Date.parse('2026-12-11T09:00:00Z');
+    const corrected = dayMoment('2026-09-05', now);
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: new Date(staleApplied) }, 'applied', now)).id;
+    await updateJob(db, id, { ...blank, company: 'Kake', appliedAt: corrected });
+
+    await upsert({
+      ...posting, id, company: 'Kake', status: 'applied', notes: 'Later note', appliedAt: staleApplied,
+      createdAt: staleApplied, updatedAt: Date.now() + 60_000,
+      history: [{ status: 'applied', at: staleApplied }],
+    });
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.notes).toBe('Later note');
+    expect(job.appliedAt).toEqual(corrected);
+    expect(events.filter((event) => event.status === 'applied')).toHaveLength(1);
+    expect(events.find((event) => event.status === 'applied')!.at).toEqual(corrected);
+  });
+
+  it('keeps a corrected date sent when a device names the same old day at another time', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const stored = Date.parse('2026-12-11T09:00:00Z');
+    const device = Date.parse('2026-12-11T12:00:00Z');
+    const corrected = dayMoment('2026-09-05', now);
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: new Date(stored) }, 'applied', now)).id;
+    await updateJob(db, id, { ...blank, company: 'Kake', appliedAt: corrected });
+
+    // A device that has not pulled stores the same day as noon UTC instead.
+    await upsert({
+      ...posting, id, company: 'Kake', status: 'applied', appliedAt: device,
+      createdAt: stored, updatedAt: Date.now() + 60_000, history: [],
+    });
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.appliedAt).toEqual(corrected);
+    expect(events).toEqual([expect.objectContaining({ status: 'applied', at: corrected })]);
+  });
+
+  it('forgets every reply timestamp it moved away from across repeated corrections', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const applied = Date.parse('2026-12-01T09:00:00Z');
+    const stale = Date.parse('2026-12-11T09:00:00Z');
+    const first = dayMoment('2026-12-10', now);
+    const second = dayMoment('2026-12-09', now);
+    const retimed: Application = {
+      ...posting, id: 'twice', status: 'rejected', appliedAt: applied,
+      createdAt: applied, updatedAt: Date.parse('2026-12-11T10:00:00Z'),
+      history: [{ status: 'applied', at: applied }, { status: 'rejected', at: stale }],
+    };
+    await upsert(retimed);
+    const rejected = (await getJob(db, 'twice'))!.events.find((event) => event.status === 'rejected')!;
+    expect(await retimeResponseEvent(db, 'twice', rejected.id, rejected.at, first, now)).toBe(true);
+    expect(await retimeResponseEvent(db, 'twice', rejected.id, first, second, now)).toBe(true);
+
+    // A device that pulled neither correction still sends the original history.
+    await upsert({ ...retimed, updatedAt: Date.now() + 60_000 });
+    const events = (await getJob(db, 'twice'))!.events;
+    expect(events.filter((event) => event.status === 'rejected')).toEqual([
+      expect.objectContaining({ at: second }),
+    ]);
+    expect(events).toHaveLength(2);
+  });
+
+  it('keeps a corrected imported application date when a stale push returns', async () => {
+    const now = new Date('2026-12-12T10:00:00Z');
+    const imported = new Date('2026-12-11T09:00:00Z');
+    const appliedDay = dayMoment('2026-09-05', now);
+    const id = (await addJob(db, { ...blank, company: 'Kake', appliedAt: appliedDay }, 'applied', now)).id;
+    await db.update(schema.jobs).set({ createdAt: imported }).where(eq(schema.jobs.id, id));
+    await db.update(schema.statusEvents).set({ at: imported }).where(eq(schema.statusEvents.jobId, id));
+    expect(await correctImportedAppliedDate(db, id)).toBe(true);
+
+    // The device still has the day the job was added as its applied status.
+    await upsert({
+      ...posting, id, company: 'Kake', status: 'applied', appliedAt: appliedDay.getTime(),
+      createdAt: imported.getTime(), updatedAt: Date.now() + 60_000,
+      history: [{ status: 'applied', at: imported.getTime() }],
+    });
+    const { job, events } = (await getJob(db, id))!;
+    expect(job.appliedAt).toEqual(appliedDay);
+    expect(events).toEqual([expect.objectContaining({ status: 'applied', at: appliedDay })]);
+  });
 });
 
 describe('incoming email', () => {
@@ -203,6 +526,15 @@ describe('incoming email', () => {
     expect(after.job.status).toBe('rejected');
     expect(after.emails).toHaveLength(1);
     expect(await pendingEmails(db)).toEqual([]);
+  });
+
+  it('dates a confirmed reply by when it arrived, not when it was confirmed', async () => {
+    const id = await add('Acme GmbH');
+    await fileEmail(db, rejection);
+    await acceptEmail(db, rejection.id, id, 'rejected');
+    expect((await getJob(db, id))!.events).toContainEqual(
+      expect.objectContaining({ status: 'rejected', at: rejection.receivedAt }),
+    );
   });
 
   it('is stored once even if delivered twice', async () => {
@@ -629,7 +961,35 @@ describe('syncing Gmail', () => {
 
     // The Add mutation takes the same newest email as the deciding one.
     const jobId = await addFound(db, found.ids, 'Initech', 'Developer');
-    expect((await getJob(db, jobId!))!.job.status).toBe('rejected');
+    const { job, events } = (await getJob(db, jobId!))!;
+    expect(job.status).toBe('rejected');
+    // Applied is the first email's day and the rejection the deciding email's, not the day it was added.
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'applied', at: at('2026-11-01') }),
+      expect.objectContaining({ status: 'rejected', at: at('2026-11-20') }),
+    ]));
+  });
+
+  it('dates a found application from its first confirmation, not from the day it was added', async () => {
+    const at = (day: string) => new Date(`${day}T09:00:00Z`);
+    const confirmation = {
+      from: 'LinkedIn <jobs-noreply@linkedin.com>', subject: 'Your application was sent to Kake',
+      excerpt: 'Your application was sent to Kake.', kind: 'received' as const, phrase: '',
+      company: 'Kake', role: 'Developer', state: 'found' as const,
+    };
+    await db.insert(schema.emails).values([
+      { ...confirmation, id: 'kake-sep', receivedAt: at('2026-09-05') },
+      { ...confirmation, id: 'kake-nov', receivedAt: at('2026-11-04') },
+    ]);
+    const [found] = await foundApplications(db);
+    // Two confirmations say the application went out twice, never that it was rejected.
+    expect(found).toMatchObject({ status: 'applied', ids: ['kake-sep', 'kake-nov'] });
+
+    const jobId = await addFound(db, found.ids, 'Kake', 'Developer');
+    const { job, events, emails } = (await getJob(db, jobId!))!;
+    expect(job).toMatchObject({ status: 'applied', appliedAt: at('2026-09-05') });
+    expect(events).toEqual([expect.objectContaining({ status: 'applied', at: at('2026-09-05') })]);
+    expect(emails.map((email) => email.id).sort()).toEqual(['kake-nov', 'kake-sep']);
   });
 
   it('lets the same email decide a found card when two arrive at once', async () => {
@@ -842,6 +1202,15 @@ describe('bulk actions', () => {
     expect((await pendingEmails(db)).map((e) => e.id).sort()).toEqual(['m1', 'm2', 'm3']);
   });
 
+  it('dates a confirmed reply in bulk by when it arrived', async () => {
+    const a = await add('A');
+    await mail('m1', { jobId: a, kind: 'rejected', receivedAt: new Date('2026-11-20T09:00:00Z') });
+    await acceptReplies(db, [{ emailId: 'm1', jobId: a, status: 'rejected' }]);
+    expect((await getJob(db, a))!.events).toContainEqual(
+      expect.objectContaining({ status: 'rejected', at: new Date('2026-11-20T09:00:00Z') }),
+    );
+  });
+
   it('skips replies already decided, and replies for a job deleted since', async () => {
     const [a, b] = [await add('A'), await add('B')];
     await mail('m1', { jobId: a });
@@ -911,6 +1280,18 @@ describe('bulk actions', () => {
     await mail('h2', { jobId: second.added[0].jobId, state: 'accepted' });
     await undoAddedFound(db, second.added);
     expect(await jobIds()).toContain(second.added[0].jobId);
+  });
+
+  it('does not move a job back when an older application’s rejection is added', async () => {
+    const existing = await add('Kake', 'Developer');
+    await setStatus(db, existing, 'offer', new Date('2026-11-10'));
+    await mail('old', { state: 'found', company: 'Kake', role: 'Developer', kind: 'rejected', receivedAt: new Date('2026-09-05') });
+
+    const result = await addFoundGroups(db, [{ ids: ['old'], company: 'Kake', role: 'Developer' }]);
+
+    expect(result.added).toMatchObject([{ jobId: existing, created: false }]);
+    expect(await statusOf(existing)).toBe('offer');
+    expect((await getJob(db, existing))!.events.some((event) => event.status === 'rejected')).toBe(false);
   });
 
   it('announces each change to open pages', async ({ onTestFinished }) => {

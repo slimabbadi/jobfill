@@ -18,6 +18,14 @@ pnpm worker        # in a second terminal, for Gmail
 
 `pnpm test` runs against an in-memory Postgres, so it needs no Docker.
 
+## Use it from an MCP client
+
+A local-only MCP server over stdio can search and read jobs, and add, edit or soft-delete one after
+you confirm the exact change in your MCP client. It writes through the same transactions, revision
+checks and duplicate rules as the app. It has no network listener, returns no Gmail, profile or
+resume data, and refuses every write when the client cannot ask you first. Setup, tools and the
+client configuration are in [MCP.md](MCP.md).
+
 `pnpm e2e` in the repository root loads the built extension into Chromium and runs it against this app. It starts a
 throwaway Postgres (`postgres:17-alpine`) and `next dev` on free ports, so it needs Docker, leaves your dev database
 alone and removes what it started. It builds the extension if `dist/chrome-mv3` is missing, and needs Playwright's
