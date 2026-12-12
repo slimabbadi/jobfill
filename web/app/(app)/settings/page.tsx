@@ -6,7 +6,7 @@ import { requireOwner } from '@/lib/auth';
 import { agoInline, clockTime, shortDate } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { listDeviceTokens } from '@/lib/device-tokens';
-import { getAccount } from '@/lib/gmail-account';
+import { getAccount, gmailHealth } from '@/lib/gmail-account';
 import { waitingCount } from '@/lib/gmail-sync';
 import { availableJudges, chosenJudge } from '@/lib/judge';
 
@@ -32,6 +32,8 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   const returned = gmail ? RETURNED[gmail] : undefined;
   // The worker renews the watch daily, so an expired one means it isn't running.
   const live = !!account?.watchExpiresAt && account.watchExpiresAt > new Date();
+  // What the worker recorded, in the same words Today uses.
+  const health = gmailHealth(account);
   return (
     <>
       <div className="topbar">
@@ -95,19 +97,43 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             {returned && <p role="status">{returned}</p>}
             {account ? (
               <>
-                <p className={`status ${live ? 's-offer' : 's-withdrawn'}`}>
-                  {live ? `Watching ${account.email}` : `Connected to ${account.email}, not watching`}
+                <p className={`status ${health.state === 'ok' ? 's-offer' : health.state === 'reauth' || health.state === 'error' ? 's-rejected' : 's-withdrawn'}`}>
+                  {health.state === 'ok'
+                    ? `Watching ${account.email}`
+                    : health.state === 'reauth'
+                      ? 'Needs reconnecting'
+                      : health.state === 'error'
+                        ? `Connected to ${account.email}, last check had a problem`
+                        : `Connected to ${account.email}, not checking`}
                 </p>
                 <p>
-                  {live
-                    ? 'Replies appear on Today as they arrive.'
-                    : 'New mail isn’t arriving live. Start the worker with pnpm worker.'}{' '}
+                  {health.state === 'ok'
+                    ? live
+                      ? 'Replies appear on Today as they arrive.'
+                      : 'Replies appear on Today after each check. The live watch is off.'
+                    : health.state === 'reauth'
+                      ? 'Google no longer accepts this connection, so new mail isn’t being read. Reconnect below.'
+                      : health.state === 'error'
+                        ? 'The last check had a problem, so replies may be late.'
+                        : live
+                          ? 'The mailbox is connected; the next check will read the mail that waited.'
+                          : 'No check has succeeded recently. Start the worker with pnpm worker.'}{' '}
                   {account.lastRunAt
                     ? `Last checked ${agoInline(account.lastRunAt)} at ${clockTime(account.lastRunAt)}.`
-                    : 'Waiting for the first check.'}
+                    : 'Waiting for the first check.'}{' '}
+                  {account.lastSuccessAt
+                    ? `Last successful check ${agoInline(account.lastSuccessAt)} at ${clockTime(account.lastSuccessAt)}.`
+                    : 'No check has finished reading Gmail yet.'}
                   {waiting > 0 && ` ${waiting} older ${waiting === 1 ? 'email' : 'emails'} left to read, a few at a time.`}
                 </p>
                 {account.problem && <p role="alert" className="problem">{account.problem}</p>}
+                {health.state === 'reauth' && (
+                  <p className="hint">
+                    Reconnecting gives read-only access again. The worker then catches up on the job mail that
+                    arrived while it couldn’t check — replies still reach Today as suggestions, and nothing is
+                    added to your board or changed without your confirmation.
+                  </p>
+                )}
               </>
             ) : (
               <p>
@@ -119,6 +145,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div className="setting-foot">
             {account ? (
               <>
+                {health.state === 'reauth' && <a className="btn primary" href="/api/gmail/connect">Reconnect Gmail</a>}
                 <form action={disconnectGmailAction}><button type="submit" className="btn danger">Disconnect</button></form>
                 <form action={syncGmailAction}><button type="submit" className="btn">Check now</button></form>
               </>

@@ -87,7 +87,14 @@ export function ReviewEmail({ email, jobs, pick, query }: Props) {
           {email.contradicts.phrase.replace(' * ', ' … ')}”. Check the email before deciding.
         </p>
       )}
-      {email.reason && <p className="hint">{email.reason}</p>}
+      {email.unsure && (
+        <p className="hint">
+          {email.reason
+            ? `The model wasn’t sure: ${email.reason}`
+            : 'The model wasn’t sure what this is. Check the email before deciding.'}
+        </p>
+      )}
+      {email.reason && !email.unsure && <p className="hint">{email.reason}</p>}
       <blockquote>{email.excerpt}</blockquote>
       <div className="decide">
         <label className="field">

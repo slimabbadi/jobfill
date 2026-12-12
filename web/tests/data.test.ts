@@ -5,7 +5,7 @@ import * as schema from '@/lib/db/schema';
 import { acceptReplies, addFoundGroups, deleteJobs, ignoreEmails, moveJobs, restoreIgnored, restoreJobs, revertMoves, undoAcceptedReplies, undoAddedFound } from '@/lib/bulk';
 import { acceptEmail, addFound, contradicts, discoverCached, fileEmail, foundApplications, foundEmailEvidence, pendingEmailCount, pendingEmails, rejudgePending, rematchCached } from '@/lib/emails';
 import { guessCompany, guessRole } from '@/lib/guess';
-import { saveAccount, seal, unseal } from '@/lib/gmail-account';
+import { GMAIL_STALE_MS, gmailHealth, saveAccount, seal, unseal } from '@/lib/gmail-account';
 import type { GmailClient } from '@/lib/gmail-sync';
 import { DOWNLOADS_PER_RUN, GmailProblem, HistoryGone, syncGmail } from '@/lib/gmail-sync';
 import { gmailMessage, readGmail } from '@/lib/gmail';
@@ -13,7 +13,7 @@ import type { Judge, Verdict } from '@/lib/judge';
 import { availableJudges, chooseJudge, chosenJudge } from '@/lib/judge';
 import { findMeaning } from '@/lib/keywords';
 import { dayMoment, dayOf } from '@/lib/dates';
-import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
+import { addJob, backupJobs, correctImportedAppliedDate, deleteJob, getJob, importJobs, importedAppliedEvent, jobCard, jobInput, listJobCards, listJobs, markJobViewed, retimeResponseEvent, setStatus, supersededEvents, updateJob } from '@/lib/jobs';
 import { activityInput, addActivity, checkKindTime, completeActivity, deleteActivity, dueActivities, listJobActivities, reopenActivity, updateActivity, type ActivityInput } from '@/lib/activities';
 import { readJobReference, saveJobReference } from '@/lib/references';
 import { parseJobReference } from '@/lib/job-reference';
@@ -54,6 +54,33 @@ describe('jobs', () => {
     expect(cards.find((job) => job.id === otherId)).toMatchObject({ text: [], hasReplies: false, disputed: false });
     expect(queries).toHaveLength(1);
     expect(queries[0]).not.toMatch(/"(excerpt|revision|url_key)"/);
+  });
+
+  it('marks a reply as new until the owner opens the job, and never touches its state', async () => {
+    const id = await add('Acme');
+    const receivedAt = new Date('2026-12-01T08:00:00Z');
+    await db.insert(schema.emails).values({
+      id: 'first', jobId: id, subject: 'Re: application', state: 'pending', kind: 'received',
+      receivedAt, from: '', excerpt: '', phrase: '',
+    });
+    const card = async () => (await listJobCards(db)).map(jobCard).find((job) => job.id === id)!;
+    expect((await card()).newReplies).toBe(1);
+
+    // Opening the job clears the marker. The email stays waiting and the status stays as it was.
+    expect(await markJobViewed(db, id, new Date('2026-12-02T08:00:00Z'))).toBe(true);
+    expect((await card()).newReplies).toBe(0);
+    expect((await getJob(db, id))!.job.status).toBe('applied');
+    expect(await db.select({ state: schema.emails.state }).from(schema.emails).where(eq(schema.emails.id, 'first')))
+      .toEqual([{ state: 'pending' }]);
+
+    // Mail that arrives after the visit counts again.
+    await db.insert(schema.emails).values({
+      id: 'second', jobId: id, subject: 'Interview invitation', state: 'pending', kind: 'interview',
+      receivedAt: new Date('2026-12-03T08:00:00Z'), from: '', excerpt: '', phrase: '',
+    });
+    expect((await card()).newReplies).toBe(1);
+    // A job that is no longer on the list is left alone.
+    expect(await markJobViewed(db, 'gone')).toBe(false);
   });
 
   it('does not add the same posting twice', async () => {
@@ -1035,12 +1062,63 @@ describe('syncing Gmail', () => {
     expect(await db.select().from(schema.gmailMessages)).toEqual([]);
   });
 
+  it('keeps the last successful read apart from a failed run, and flags a revoked token', async () => {
+    await add('Acme');
+    const gmail = fakeGmail([]);
+    await syncGmail(db, gmail.client, { ...quick, now: start });
+    const [afterSuccess] = await db.select().from(schema.gmailAccount);
+    expect(afterSuccess).toMatchObject({ lastSuccessAt: start, problem: '', needsReauth: false });
+
+    // Google no longer accepts the token: the run read nothing, so the last success must not move.
+    const revoked: GmailClient = {
+      ...gmail.client,
+      async history() { throw new GmailProblem('Google no longer accepts this connection.', 0, true); },
+      async historyId() { throw new GmailProblem('Google no longer accepts this connection.', 0, true); },
+    };
+    expect(await syncGmail(db, revoked, { ...quick, now: later(1) })).toMatchObject({ state: 'problem' });
+    const [afterFailure] = await db.select().from(schema.gmailAccount);
+    expect(afterFailure).toMatchObject({ lastRunAt: later(1), lastSuccessAt: start, needsReauth: true });
+    expect(gmailHealth(afterFailure, later(2))).toMatchObject({ state: 'reauth', lastSuccessAt: start });
+
+    // Connecting again clears the flag; the next check is what proves mail is being read.
+    await saveAccount(db, 'me@example.com', 'new-refresh-token');
+    const [reconnected] = await db.select().from(schema.gmailAccount);
+    expect(reconnected).toMatchObject({ needsReauth: false, problem: '', lastSuccessAt: start });
+  });
+
   it('stores the refresh token encrypted', async () => {
     const [account] = await db.select().from(schema.gmailAccount);
     expect(account.refreshToken).not.toContain('refresh-token');
     expect(unseal(account.refreshToken)).toBe('refresh-token');
     const [iv, tag, data] = seal('x').split('.');
     expect(() => unseal([iv, tag, `A${data}`].join('.'))).toThrow();
+  });
+});
+
+describe('Gmail health', () => {
+  const now = new Date('2026-12-12T12:00:00Z');
+  const account = (patch: Record<string, unknown> = {}) => ({
+    email: 'me@example.com',
+    lastSuccessAt: new Date(now.getTime() - 60_000),
+    needsReauth: false,
+    problem: '',
+    ...patch,
+  });
+
+  it('tells never connected, connected, stale and needs re-auth apart', () => {
+    expect(gmailHealth(null, now)).toMatchObject({ state: 'never', email: '', lastSuccessAt: null });
+    expect(gmailHealth(account(), now)).toMatchObject({ state: 'ok', email: 'me@example.com' });
+
+    // Connected, but no check has succeeded for longer than the window.
+    expect(gmailHealth(account({ lastSuccessAt: new Date(now.getTime() - GMAIL_STALE_MS - 1) }), now))
+      .toMatchObject({ state: 'stale' });
+    // A mailbox that never finished a read says so instead of pretending it did.
+    expect(gmailHealth(account({ lastSuccessAt: null }), now)).toMatchObject({ state: 'stale', lastSuccessAt: null });
+
+    expect(gmailHealth(account({ needsReauth: true, problem: 'Revoked.' }), now))
+      .toMatchObject({ state: 'reauth', problem: 'Revoked.' });
+    expect(gmailHealth(account({ problem: 'Gmail answered 500' }), now))
+      .toMatchObject({ state: 'error', problem: 'Gmail answered 500' });
   });
 });
 

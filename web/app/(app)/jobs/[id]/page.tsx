@@ -8,6 +8,7 @@ import { JobReferencePanel } from '@/components/job-reference';
 import { JobTimeline } from '@/components/job-timeline';
 import { JobForm } from '@/components/job-form';
 import { JobSchedule } from '@/components/job-schedule';
+import { MarkViewed } from '@/components/mark-viewed';
 import { DeleteJob, StatusPicker } from '@/components/job-status';
 import { requireOwner } from '@/lib/auth';
 import { ACTIVITY_LABEL } from '@/lib/activity-kind';
@@ -72,6 +73,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
 
   return (
     <>
+      <MarkViewed jobId={job.id} />
       <div className="topbar">
         <nav aria-label="Breadcrumb" className="crumbs">
           <Link href="/board">Jobs</Link>

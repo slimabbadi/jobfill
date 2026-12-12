@@ -4,7 +4,12 @@ import type { Status } from './types';
 
 export const DATE_FIELDS = { applied: 'Applied date', activity: 'Last activity', received: 'Received date' };
 export const DATE_PRESETS = { '7d': 'Last 7 days', '30d': 'Last 30 days', month: 'This month', quiet: 'Older than 30 days', custom: 'Custom range' };
-export const FLAGS = { replies: 'Has replies', disputed: 'Disputed by word matching', unnamed: 'No company name' };
+export const FLAGS = {
+  replies: 'Has replies',
+  disputed: 'Disputed by word matching',
+  unsure: 'Unclear classification',
+  unnamed: 'No company name',
+};
 export const SORTS = {
   applied: 'Newest applied', 'applied-oldest': 'Oldest applied', activity: 'Last activity',
   'activity-oldest': 'Oldest activity', received: 'Newest received', 'received-oldest': 'Oldest received',
@@ -48,6 +53,8 @@ export interface ListItem {
   receivedAt?: number;
   hasReplies?: boolean;
   disputed?: boolean;
+  /** A model read it with low confidence, so what it is stays open. */
+  unsure?: boolean;
 }
 
 export const JOB_SORTS = ['applied', 'applied-oldest', 'activity', 'company', 'status'] satisfies Sort[];
@@ -100,6 +107,7 @@ export function filterItems<T extends ListItem>(
     if (company && norm(row.company ?? '') !== norm(company)) return false;
     if (flags.includes('replies') && !row.hasReplies) return false;
     if (flags.includes('disputed') && !row.disputed) return false;
+    if (flags.includes('unsure') && !row.unsure) return false;
     if (flags.includes('unnamed') && row.company?.trim()) return false;
     if (bounds && dayOf) {
       const value = row[key];
@@ -236,4 +244,47 @@ export function writeListView(params: URLSearchParams, view: ListView, prefix = 
   }
   for (const flag of view.flags) put('flag', flag);
   put('sort', view.sort);
+}
+
+/** Whether the address already carries this list's own search and filters. */
+export function hasViewParams(params: Pick<URLSearchParams, 'has'>, prefix = ''): boolean {
+  return KEYS.some((key) => params.has(prefix + key));
+}
+
+/** What one list needs from the browser's session storage. A fake stands in for it in tests. */
+export interface ViewStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export const viewStorageKey = (prefix = '') => `jobfill:view:${prefix}`;
+
+/**
+ * Keeps one list's search and filters for the rest of the browser session, so going to a job and
+ * back does not throw the search away. An empty view forgets the stored one instead of restoring
+ * a search the owner cleared. Storage can be blocked or full; failing there leaves the list alone.
+ */
+export function saveSessionView(store: ViewStorage, prefix: string, view: ListView): void {
+  const params = new URLSearchParams();
+  writeListView(params, view, prefix);
+  const saved = params.toString();
+  try {
+    if (saved) store.setItem(viewStorageKey(prefix), saved);
+    else store.removeItem(viewStorageKey(prefix));
+  } catch {
+    // Private mode and full storage both refuse writes; the page still works without remembering.
+  }
+}
+
+/** The view this list had earlier in the session, or null when it had none worth restoring. */
+export function loadSessionView(store: ViewStorage, prefix = ''): ListView | null {
+  try {
+    const saved = store.getItem(viewStorageKey(prefix));
+    if (!saved) return null;
+    const view = readListView(new URLSearchParams(saved), prefix);
+    return hasFilters(view) || view.sort ? view : null;
+  } catch {
+    return null;
+  }
 }

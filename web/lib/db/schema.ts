@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, jsonb, pgSequence, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, index, jsonb, pgSequence, pgTable, primaryKey, real, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { STATUSES } from '@shared/types';
 import { ACTIVITY_KINDS } from '../activity-kind';
 import type { JobContact } from '../job-reference';
@@ -69,6 +69,16 @@ export const jobActivities = pgTable(
     index('job_activities_job').on(t.jobId),
   ],
 );
+
+/**
+ * When the owner last opened one job, so a reply that arrived afterwards can be marked as new
+ * on Today and the board. Web-only and display-only: it never touches a job's status or an
+ * email's state, and opening a job changes nothing else.
+ */
+export const jobViews = pgTable('job_views', {
+  jobId: text('job_id').primaryKey().references(() => jobs.id, { onDelete: 'cascade' }),
+  viewedAt: at('viewed_at').notNull().defaultNow(),
+});
 
 /**
  * Saved posting text and recruiter contacts for one job, at most one row per job. Web-only like
@@ -175,6 +185,12 @@ export const gmailAccount = pgTable('gmail_account', {
   /** Every job email received after this has been listed. */
   searchedFrom: at('searched_from'),
   lastRunAt: at('last_run_at'),
+  /**
+   * The last run that finished a history read or search without an error. Kept apart from
+   * lastRunAt, which a failed run also sets, so Settings and Today never claim mail was read
+   * when it was not.
+   */
+  lastSuccessAt: at('last_success_at'),
   /** Set when Gmail asks us to slow down. */
   pausedUntil: at('paused_until'),
   /** Where Gmail's change history was last read up to. Empty until the first search is done. */
@@ -182,6 +198,11 @@ export const gmailAccount = pgTable('gmail_account', {
   /** When Gmail stops pushing new mail to the worker, unless the watch is renewed. */
   watchExpiresAt: at('watch_expires_at'),
   problem: text('problem').notNull().default(''),
+  /**
+   * Google no longer accepts the stored token (it was revoked or expired), so only connecting
+   * again can resume reading. Set by the worker, cleared by a successful run or a new connection.
+   */
+  needsReauth: boolean('needs_reauth').notNull().default(false),
 });
 
 export type Job = typeof jobs.$inferSelect;

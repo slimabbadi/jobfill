@@ -6,7 +6,7 @@ import { urlKey } from '@shared/job';
 import { norm } from '@shared/text';
 import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
-import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
+import { emails, jobAliases, jobActivities, jobReferences, jobs, jobViews, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
 import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
 
@@ -55,22 +55,38 @@ export function listJobCards(db: Db) {
     subjects: sql<string[]>`array_agg(${emails.subject})`.as('subjects'),
     latest: sql`max(${emails.receivedAt})`.mapWith(emails.receivedAt).as('latest'),
     disputed: sql<boolean>`bool_or(${emails.wordsKind} is distinct from ${emails.kind} and ${emails.wordsKind} is not null)`.as('disputed'),
-  }).from(emails).where(and(sql`${emails.jobId} is not null`, inArray(emails.state, ['accepted', 'pending'])))
-    .groupBy(emails.jobId).as('job_mail');
+    // Replies that arrived after the owner last opened the job. A job never opened counts them all.
+    unread: sql<number>`count(*) filter (where ${emails.receivedAt} > coalesce(${jobViews.viewedAt}, 'epoch'::timestamptz))::int`.as('unread'),
+  }).from(emails).leftJoin(jobViews, eq(jobViews.jobId, emails.jobId))
+    .where(and(sql`${emails.jobId} is not null`, inArray(emails.state, ['accepted', 'pending'])))
+    .groupBy(emails.jobId, jobViews.viewedAt).as('job_mail');
   return db.select({
     id: jobs.id, company: jobs.company, title: jobs.title, location: jobs.location,
     source: jobs.source, status: jobs.status, notes: jobs.notes, appliedAt: jobs.appliedAt, createdAt: jobs.createdAt,
     updatedAt: sql`greatest(${jobs.updatedAt}, ${mail.latest})`.mapWith(jobs.updatedAt),
-    subjects: mail.subjects, disputed: mail.disputed, latestEmail: mail.latest,
+    subjects: mail.subjects, disputed: mail.disputed, latestEmail: mail.latest, unread: mail.unread,
   }).from(jobs).leftJoin(mail, eq(mail.jobId, jobs.id)).where(isNull(jobs.deletedAt)).orderBy(desc(jobs.updatedAt), jobs.id);
 }
 
 export function jobCard(row: Awaited<ReturnType<typeof listJobCards>>[number]) {
-  const { appliedAt, createdAt, updatedAt, subjects, disputed, latestEmail, ...job } = row;
+  const { appliedAt, createdAt, updatedAt, subjects, disputed, latestEmail, unread, ...job } = row;
   return {
     ...job, appliedAt: appliedAt?.getTime() ?? null, createdAt: createdAt.getTime(), updatedAt: updatedAt.getTime(),
     receivedAt: latestEmail?.getTime(), text: subjects ?? [], hasReplies: !!subjects?.length, disputed: disputed ?? false,
+    newReplies: unread ?? 0,
   };
+}
+
+/**
+ * Remembers that the owner opened one job, so its replies stop counting as new. Display-only:
+ * no status, email state or timeline entry changes, and a deleted job is left alone.
+ */
+export async function markJobViewed(db: Db, jobId: string, now = new Date()): Promise<boolean> {
+  const [job] = await db.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+  if (!job) return false;
+  await db.insert(jobViews).values({ jobId, viewedAt: now })
+    .onConflictDoUpdate({ target: jobViews.jobId, set: { viewedAt: now } });
+  return true;
 }
 
 export async function getJob(db: Db, id: string) {

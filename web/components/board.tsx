@@ -260,6 +260,7 @@ function JobCard({ job, query, onChange, selected, onPick }: { job: Card; query:
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
         </span>
+        {job.newReplies > 0 && <span className="new-reply">New reply</span>}
         <span className="when" data-quiet={(job.quiet && job.status === 'applied') || undefined}>{job.when}</span>
       </div>
       <PickBox checked={selected} label={`Select ${job.company || job.title || 'job'}`} onPick={(range) => onPick(job.id, range)} />

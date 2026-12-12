@@ -124,7 +124,8 @@ function ScheduleRow({ item }: { item: ScheduleItem }) {
   );
 }
 
-function ScheduleForm({ action, busy, today, item, submit, result }: {
+/** The add and edit form. Today opens it prefilled for a follow-up, so both places schedule the same way. */
+export function ScheduleForm({ action, busy, today, item, submit, result }: {
   action: (form: FormData) => void;
   busy: boolean;
   today: string;
