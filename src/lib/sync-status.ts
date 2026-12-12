@@ -14,6 +14,8 @@ export interface SyncState {
   error?: string;
   failures?: number;
   retryAt?: number;
+  /** Jobs whose change was refused. This browser's copy is left alone until a later change to it is accepted. */
+  rejected?: { id: string; name: string }[];
 }
 
 export interface SyncStatus {
@@ -30,6 +32,15 @@ export async function readState(): Promise<SyncState | undefined> {
   return (await browser.storage.local.get('syncState')).syncState as SyncState | undefined;
 }
 
+/** Stays until each job's change gets through, so a failed pull or a restart can't hide it. */
+function skippedNotice(rejected: SyncState['rejected']) {
+  if (!rejected?.length) return undefined;
+  const names = rejected.map((item) => item.name).join(', ');
+  return rejected.length === 1
+    ? `A change to ${names} couldn’t be sent, so it was skipped. Edit that job again to resend it.`
+    : `Changes to ${rejected.length} jobs couldn’t be sent, so they were skipped: ${names}. Edit those jobs again to resend them.`;
+}
+
 export async function getSyncStatus(): Promise<SyncStatus> {
   const state = await readState();
   return {
@@ -38,7 +49,7 @@ export async function getSyncStatus(): Promise<SyncStatus> {
     pending: state?.queue.length ?? 0,
     pendingIds: [...new Set(state?.queue.map(jobId))],
     lastSync: state?.lastSync,
-    error: state?.error,
+    error: state?.error ?? skippedNotice(state?.rejected),
   };
 }
 

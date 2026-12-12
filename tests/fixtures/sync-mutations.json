@@ -1,0 +1,57 @@
+[
+  {
+    "kind": "upsert",
+    "job": {
+      "id": "job-1",
+      "company": "Acme",
+      "title": "Developer",
+      "location": "Berlin",
+      "url": "https://acme.example/jobs/1",
+      "urlKey": "acme.example/jobs/1",
+      "source": "Greenhouse",
+      "status": "applied",
+      "appliedAt": 1700000100000,
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000100000,
+      "notes": "Spoke to Sam",
+      "history": [
+        {
+          "status": "saved",
+          "at": 1700000000000
+        },
+        {
+          "status": "applied",
+          "at": 1700000100000
+        }
+      ]
+    }
+  },
+  {
+    "kind": "upsert",
+    "job": {
+      "id": "job-2",
+      "company": "",
+      "title": "",
+      "location": "",
+      "url": "",
+      "urlKey": "",
+      "source": "",
+      "status": "saved",
+      "createdAt": 1700000200000,
+      "updatedAt": 1700000200000,
+      "notes": "",
+      "history": []
+    }
+  },
+  {
+    "kind": "status",
+    "id": "job-1",
+    "status": "interviewing",
+    "updatedAt": 1700000300000
+  },
+  {
+    "kind": "delete",
+    "id": "job-2",
+    "updatedAt": 1700000400000
+  }
+]

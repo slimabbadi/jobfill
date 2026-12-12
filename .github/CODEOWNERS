@@ -1,0 +1,8 @@
+# The PR guards check what agent-written PRs change. A PR runs its own copy of them, so the owner reviews any change to them.
+/scripts/pr-guards.mjs @slimabbadi
+/scripts/pr-guards.d.mts @slimabbadi
+/tests/pr-guards.test.ts @slimabbadi
+/.github/workflows/pr-guards.yml @slimabbadi
+/.github/pull_request_template.md @slimabbadi
+/.github/CODEOWNERS @slimabbadi
+/src/lib/sync-contract.ts @slimabbadi
