@@ -4,6 +4,7 @@
  * written as UTC instants, so the file means the same event in every calendar app.
  */
 import { addDays } from './zone';
+import { stripUnprintable } from './unprintable';
 
 /** YYYYMMDDTHHMMSSZ: the form RFC 5545 wants for a moment in UTC. */
 export function icsDateTime(at: Date): string {
@@ -16,13 +17,21 @@ export function icsDate(day: string): string {
 }
 
 /**
+ * RFC 5545's revision, as whole seconds since the interview was saved. It comes from the row, so a
+ * download from a fresh page still carries a higher number than an earlier one and calendars
+ * replace the event instead of keeping the old copy. A row that was never edited is 0.
+ */
+export function eventSequence(createdAt: number, updatedAt: number): number {
+  return Math.max(0, Math.floor((updatedAt - createdAt) / 1000));
+}
+
+/**
  * Backslashes, semicolons, commas and line breaks are the characters the format reserves. Control
  * characters would render as nothing or break a calendar's parser, so they are removed; a tab is
  * legal in TEXT and is kept.
  */
 export function escapeText(text: string): string {
-  return text
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+  return stripUnprintable(text)
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { FollowUpTemplatesForm } from '@/components/follow-up-templates';
 import { DEFAULT_FOLLOW_UP_TEMPLATES } from '@/lib/templates';
+import type { TemplatesSaveResult } from '@/lib/templates';
 import { mount, submit, type } from './fixtures/dom';
 
 const saveAction = vi.hoisted(() => vi.fn());
@@ -53,5 +54,28 @@ describe('editing the follow-up templates', () => {
     expect(german!.querySelector('input')!.value).toBe('Rückfrage');
     expect(german!.querySelector('textarea')!.value).toBe('Guten Tag.');
     expect(english!.querySelector('input')!.value).toBe('Following up');
+  });
+
+  it('does not overwrite text typed while the save is still pending', async () => {
+    let finishSave!: (value: TemplatesSaveResult) => void;
+    saveAction.mockReturnValueOnce(new Promise((resolve) => { finishSave = resolve; }));
+    const { container } = await mount(createElement(FollowUpTemplatesForm, { initial: DEFAULT_FOLLOW_UP_TEMPLATES }));
+    const german = languages(container)[0]!;
+    const subject = german.querySelector('input')!;
+
+    await type(subject, 'Sent with the save');
+    await submit(container.querySelector('form')!);
+    expect(saveAction).toHaveBeenCalledTimes(1);
+
+    await type(subject, 'Typed while it was saving');
+    await act(async () => {
+      finishSave({
+        ok: true,
+        value: { de: { subject: 'Sent with the save', body: 'Stored body.' }, en: DEFAULT_FOLLOW_UP_TEMPLATES.en },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(german.querySelector('input')!.value).toBe('Typed while it was saving');
   });
 });

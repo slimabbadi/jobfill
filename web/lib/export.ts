@@ -121,9 +121,16 @@ export function exportJobs(db: Db): Promise<ExportedApplication[]> {
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
-export const exportJson = (applications: ExportedApplication[], now: Date, templates: FollowUpTemplates) =>
+export const exportJson = (applications: ExportedApplication[], now: Date, templates?: FollowUpTemplates) =>
   JSON.stringify(
-    { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: now.toISOString(), templates, applications },
+    {
+      format: EXPORT_FORMAT,
+      version: EXPORT_VERSION,
+      exportedAt: now.toISOString(),
+      // Only what the owner saved; the starter texts are not presented as their own.
+      ...(templates && { templates }),
+      applications,
+    },
     null,
     2,
   );

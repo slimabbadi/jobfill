@@ -57,13 +57,19 @@ export function addDays(day: string, n: number): string {
 }
 
 /**
- * The two moments of a timed entry. An end at or before its start is the next morning, so an
- * interview from 23:30 to 00:30 stays one event instead of becoming an impossible one.
+ * The two moments of a timed entry. Only an end clock time earlier than the start rolls to the
+ * next morning, so 23:30 to 00:30 stays one event. An end equal to the start, or one the clock
+ * skips on a daylight-saving night, is refused rather than made into a 24-hour event.
  */
 export function timedEnd(day: string, start: string, end: string, zone: string): { start: Date; end: Date } | null {
   const from = zonedMoment(day, start, zone);
   if (!from) return null;
-  const sameDay = zonedMoment(day, end, zone);
-  const to = sameDay && sameDay > from ? sameDay : zonedMoment(addDays(day, 1), end, zone);
+  // Equal clock times are a mistake to fix, not a day-long event.
+  if (end === start) return null;
+  if (end > start) {
+    const to = zonedMoment(day, end, zone);
+    return to && to > from ? { start: from, end: to } : null;
+  }
+  const to = zonedMoment(addDays(day, 1), end, zone);
   return to && to > from ? { start: from, end: to } : null;
 }

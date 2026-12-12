@@ -2,6 +2,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from './db';
 import { jobPrepNotes, jobs } from './db/schema';
+import { UNPRINTABLE } from './unprintable';
 
 /**
  * The owner's interview preparation: notes to reread and questions to ask. Each save is its own
@@ -11,13 +12,11 @@ import { jobPrepNotes, jobs } from './db/schema';
 export const PREP_LIMITS = { notes: 20_000, questions: 5_000 } as const;
 
 /** Postgres text cannot hold NUL; other C0 controls would render as nothing and hide text. */
-const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
-
 const text = (limit: number) =>
   z.string({ error: 'These notes must be text.' })
     .transform((value) => value.replace(/\r\n?/g, '\n'))
     .superRefine((value, ctx) => {
-      if (INVISIBLE.test(value)) {
+      if (UNPRINTABLE.test(value)) {
         ctx.addIssue({ code: 'custom', message: 'Remove the invisible characters.' });
       } else if (value.length > limit) {
         ctx.addIssue({

@@ -73,7 +73,13 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
     when: dayLabel(a.day, now),
     over: !a.completedAt && a.day < today,
   }));
-  const interviews = schedule.filter((item) => item.kind === 'interview');
+  const interviews = activities.filter((a) => a.kind === 'interview').map((a) => ({
+    id: a.id, day: a.day, time: a.time, notes: a.notes, done: !!a.completedAt,
+    label: a.time ? `${ACTIVITY_LABEL[a.kind]} at ${a.time}` : ACTIVITY_LABEL[a.kind],
+    when: dayLabel(a.day, now),
+    // The row's own moments, so the downloaded file's revision follows the schedule across reloads.
+    createdAt: a.createdAt.getTime(), updatedAt: a.updatedAt.getTime(),
+  }));
   const notes = prepNotes.map((note) => ({
     id: note.id, notes: note.notes, questions: note.questions,
     when: `${shortDate(note.createdAt)}, ${clockTime(note.createdAt)}`,

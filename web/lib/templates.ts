@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UNPRINTABLE } from './unprintable';
 
 /**
  * Follow-up messages the owner keeps in German and English. They are copied into an editable field
@@ -33,7 +34,9 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: FollowUpTemplates = {
     body: [
       'Sehr geehrte Damen und Herren,',
       '',
-      'vielen Dank für das Gespräch. Ich melde mich mit einer kurzen Frage zu meiner Bewerbung als {role} bei {company}.',
+      'vielen Dank für das Gespräch.',
+      '',
+      'Ich melde mich mit einer kurzen Frage zu meiner Bewerbung als {role} bei {company}.',
       '',
       'Die Stellenausschreibung finden Sie hier: {link}',
       '',
@@ -47,7 +50,9 @@ export const DEFAULT_FOLLOW_UP_TEMPLATES: FollowUpTemplates = {
     body: [
       'Hello,',
       '',
-      'Thank you for the conversation. I am following up on my application for {role} at {company}.',
+      'Thank you for the conversation.',
+      '',
+      'I am following up on my application for {role} at {company}.',
       '',
       'The posting is here: {link}',
       '',
@@ -106,11 +111,10 @@ export function templateText(template: FollowUpTemplate): string {
   return [template.subject.trim(), template.body.trim()].filter(Boolean).join('\n\n');
 }
 
-const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const line = (limit: number) =>
   z.string({ error: 'This template must be text.' })
     .transform((text) => text.replace(/\r\n?/g, '\n'))
-    .refine((text) => !INVISIBLE.test(text), { error: 'Remove the invisible characters.' })
+    .refine((text) => !UNPRINTABLE.test(text), { error: 'Remove the invisible characters.' })
     .refine((text) => text.length <= limit, { error: `Keep this line to ${limit.toLocaleString('en-US')} characters or fewer.` });
 
 const language = z.object({

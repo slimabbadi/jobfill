@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { InterviewPrep } from '@/components/interview-prep';
 import type { PrepInterview, PrepNoteView } from '@/components/interview-prep';
 import { DEFAULT_FOLLOW_UP_TEMPLATES } from '@/lib/templates';
@@ -9,12 +9,19 @@ import { buttons, click, maybeByText, mount, settle, submit, type } from './fixt
 const addAction = vi.hoisted(() => vi.fn());
 const saveAction = vi.hoisted(() => vi.fn());
 const deleteAction = vi.hoisted(() => vi.fn());
+const buildEventIcs = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/actions', () => ({
   addPrepNoteAction: addAction,
   savePrepNoteAction: saveAction,
   deletePrepNoteAction: deleteAction,
 }));
+
+vi.mock('@/lib/ics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/ics')>();
+  buildEventIcs.mockImplementation(actual.buildEventIcs);
+  return { ...actual, buildEventIcs };
+});
 
 const interview: PrepInterview = {
   id: 'interview-1',
@@ -24,6 +31,8 @@ const interview: PrepInterview = {
   done: false,
   label: 'Interview at 14:30',
   when: 'Tue 15 Dec',
+  createdAt: Date.parse('2026-12-10T09:00:00Z'),
+  updatedAt: Date.parse('2026-12-10T09:00:00Z'),
 };
 const note = (id: string, notes: string): PrepNoteView => ({ id, notes, questions: '', when: '12 Dec 2026, 10:00' });
 
@@ -56,6 +65,7 @@ beforeEach(() => {
   addAction.mockReset();
   saveAction.mockReset();
   deleteAction.mockReset();
+  buildEventIcs.mockClear();
 });
 
 afterEach(() => {
@@ -72,6 +82,40 @@ describe('the prep view’s calendar export', () => {
     // The rest of the preparation still works without one.
     expect(maybeByText(container, 'Your notes')).toBeTruthy();
     expect(fieldFor(container, 'Notes')).toBeTruthy();
+  });
+
+  it('carries the row’s revision into the file, not a number that resets on reload', async () => {
+    const edited = { ...interview, updatedAt: interview.createdAt + 42_000 };
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:interview') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const { container } = await render({ interviews: [edited] });
+
+    await click(buttons(container).find((button) => button.textContent === 'Export .ics')!);
+    await click(buttons(container).find((button) => button.textContent === 'Download .ics')!);
+
+    expect(buildEventIcs).toHaveBeenCalledWith(expect.objectContaining({ sequence: 42 }));
+  });
+
+  it('seeds the export form from the schedule when the interview is rescheduled', async () => {
+    const moved = {
+      ...interview,
+      day: '2026-12-18',
+      time: '16:00',
+      label: 'Interview at 16:00',
+      when: 'Fri 18 Dec',
+      updatedAt: interview.updatedAt + 3_600_000,
+    };
+    const { container, rerender } = await render({ interviews: [interview] });
+    await click(buttons(container).find((button) => button.textContent === 'Export .ics')!);
+    expect(fieldFor(container, 'Date')).toHaveProperty('value', '2026-12-15');
+
+    await rerender(createElement(InterviewPrep, { ...props, interviews: [moved], notes: [] }));
+    await click(buttons(container).find((button) => button.textContent === 'Export .ics')!);
+
+    expect(fieldFor(container, 'Date')).toHaveProperty('value', '2026-12-18');
+    expect(fieldFor(container, 'Starts')).toHaveProperty('value', '16:00');
+    expect(fieldFor(container, 'Ends')).toHaveProperty('value', '17:00');
   });
 
   it('offers the editable event form once an interview exists', async () => {
@@ -104,6 +148,47 @@ describe('the prep view’s notes', () => {
     addAction.mockResolvedValueOnce({ message: 'Saved.' });
     await submit(form);
     expect(fieldFor(container, 'Notes')).toHaveProperty('value', '');
+  });
+
+  it('keeps notes typed while a save is still pending', async () => {
+    let finishSave!: (value: { message: string }) => void;
+    addAction.mockReturnValueOnce(new Promise((resolve) => { finishSave = resolve; }));
+    const { container } = await render();
+    const form = container.querySelector('form')!;
+
+    await type(fieldFor(container, 'Notes'), 'Sent with the save');
+    await submit(form);
+    expect(addAction).toHaveBeenCalledTimes(1);
+
+    await type(fieldFor(container, 'Notes'), 'Typed while it was saving');
+    await act(async () => {
+      finishSave({ message: 'Saved.' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(fieldFor(container, 'Notes')).toHaveProperty('value', 'Typed while it was saving');
+  });
+
+  it('keeps an edited note open when it changes while its save is pending', async () => {
+    let finishSave!: (value: { message: string }) => void;
+    saveAction.mockReturnValueOnce(new Promise((resolve) => { finishSave = resolve; }));
+    const { container } = await render({ notes: [note('n1', 'First round')] });
+
+    await click(buttons(container).find((button) => button.textContent === 'Edit')!);
+    const editForm = [...container.querySelectorAll('form')].find((form) => form.textContent?.includes('Save changes'))!;
+    const notes = editForm.querySelector('textarea')!;
+    await type(notes, 'Sent with the save');
+    await submit(editForm);
+    await type(notes, 'Typed while it was saving');
+
+    await act(async () => {
+      finishSave({ message: 'Updated.' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const stillEditing = [...container.querySelectorAll('form')].find((form) => form.textContent?.includes('Save changes'));
+    expect(stillEditing).toBeTruthy();
+    expect(stillEditing!.querySelector('textarea')).toHaveProperty('value', 'Typed while it was saving');
   });
 
   it('does not clear an unsaved draft when another note is deleted', async () => {

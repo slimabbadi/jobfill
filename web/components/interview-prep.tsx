@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useId, useRef, useState, useTransition } from 'react';
 import type { FormResult } from '@/lib/actions';
 import { addPrepNoteAction, deletePrepNoteAction, savePrepNoteAction } from '@/lib/actions';
-import { buildEventIcs, icsFileName } from '@/lib/ics';
+import { buildEventIcs, eventSequence, icsFileName } from '@/lib/ics';
 import type { IcsTiming } from '@/lib/ics';
 import { TEMPLATE_LABEL, TEMPLATE_LANGUAGES, fillTemplate, templateText } from '@/lib/templates';
 import type { FollowUpTemplate, FollowUpTemplates, TemplateLanguage } from '@/lib/templates';
@@ -22,6 +22,9 @@ export interface PrepInterview {
   label: string;
   /** "Tue 15 Dec". */
   when: string;
+  /** The row's saved moments, in milliseconds, for the file's revision. */
+  createdAt: number;
+  updatedAt: number;
 }
 
 /** One saved round of preparation, newest first on the page. */
@@ -80,7 +83,8 @@ export function InterviewPrep({ jobId, company, role, link, location, posting, i
           {interviews.length > 0 ? (
             <ul className={styles.interviews}>
               {interviews.map((interview) => (
-                <li key={interview.id}>
+                // Keyed on the schedule too: a rescheduled interview gets a form seeded from the new row.
+                <li key={`${interview.id}:${interview.day}:${interview.time ?? ''}`}>
                   <InterviewExport
                     interview={interview}
                     company={company}
@@ -128,18 +132,23 @@ export function InterviewPrep({ jobId, company, role, link, location, posting, i
 
 /**
  * One new round of preparation. The fields are held here rather than in the DOM, so a validation
- * error never wipes what the owner typed, and they are emptied only by this form's own save.
+ * error never wipes what the owner typed. A save empties them only when they still hold exactly
+ * what was sent, so text typed while the request was in flight is kept.
  */
 function PrepNoteForm({ jobId }: { jobId: string }) {
   const [notes, setNotes] = useState('');
   const [questions, setQuestions] = useState('');
-  const [result, action, busy] = useActionState<FormResult | null, FormData>(addPrepNoteAction.bind(null, jobId), null);
+  const submitted = useRef({ notes: '', questions: '' });
+  const [result, action, busy] = useActionState<FormResult | null, FormData>(async (previous, form) => {
+    submitted.current = { notes: String(form.get('notes') ?? ''), questions: String(form.get('questions') ?? '') };
+    return addPrepNoteAction(jobId, previous, form);
+  }, null);
   const problem = result?.message === 'Saved.' ? null : result?.message;
 
   useEffect(() => {
     if (result?.message !== 'Saved.') return;
-    setNotes('');
-    setQuestions('');
+    setNotes((current) => (current === submitted.current.notes ? '' : current));
+    setQuestions((current) => (current === submitted.current.questions ? '' : current));
   }, [result]);
 
   return (
@@ -178,13 +187,19 @@ function PrepNoteRow({ jobId, note }: { jobId: string; note: PrepNoteView }) {
   const [editing, setEditing] = useState(false);
   const [notes, setNotes] = useState(note.notes);
   const [questions, setQuestions] = useState(note.questions);
-  const [result, action, busy] = useActionState<FormResult | null, FormData>(savePrepNoteAction.bind(null, jobId, note.id), null);
+  const submitted = useRef({ notes: note.notes, questions: note.questions });
+  const [result, action, busy] = useActionState<FormResult | null, FormData>(async (previous, form) => {
+    submitted.current = { notes: String(form.get('notes') ?? ''), questions: String(form.get('questions') ?? '') };
+    return savePrepNoteAction(jobId, note.id, previous, form);
+  }, null);
   const [working, start] = useTransition();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (result?.message === 'Updated.') setEditing(false);
-  }, [result]);
+    if (result?.message !== 'Updated.') return;
+    // Edited again while the save was in flight: keep the form open so that text is not dropped.
+    if (notes === submitted.current.notes && questions === submitted.current.questions) setEditing(false);
+  }, [result, notes, questions]);
 
   const edit = () => {
     setNotes(note.notes);
@@ -274,12 +289,6 @@ function InterviewExport({ interview, company, role, location, timeZone }: {
   const [description, setDescription] = useState(interview.notes);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  // A second download after an edit is a revision of the same event, so calendars update it.
-  const sequence = useRef(0);
-  const downloaded = useRef(false);
-  const edited = () => {
-    if (downloaded.current) sequence.current += 1;
-  };
 
   const show = () => {
     const what = role || 'this role';
@@ -303,7 +312,7 @@ function InterviewExport({ interview, company, role, location, timeZone }: {
     if (allDay) {
       timing = { kind: 'all-day', day };
     } else {
-      // An end at or before the start is the next morning: 23:30 to 00:30 crosses midnight.
+      // An end earlier than the start is the next morning: 23:30 to 00:30 crosses midnight.
       const times = timedEnd(day, start, end, timeZone);
       if (!times) {
         setProblem('Check the date and times.');
@@ -318,7 +327,7 @@ function InterviewExport({ interview, company, role, location, timeZone }: {
       location: place,
       description,
       stamp: new Date(),
-      sequence: sequence.current,
+      sequence: eventSequence(interview.createdAt, interview.updatedAt),
     });
     const url = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }));
     const anchor = document.createElement('a');
@@ -326,7 +335,6 @@ function InterviewExport({ interview, company, role, location, timeZone }: {
     anchor.download = icsFileName(day);
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    downloaded.current = true;
     setProblem(null);
     setSaved(true);
   };
@@ -348,16 +356,16 @@ function InterviewExport({ interview, company, role, location, timeZone }: {
           <div className={styles.exportFields}>
             <label className={`${styles.field} ${styles.wide}`}>
               <span>Event title</span>
-              <input type="text" value={title} maxLength={200} onChange={(event) => { setTitle(event.target.value); edited(); }} />
+              <input type="text" value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} />
             </label>
             <label className={styles.field}>
               <span>Date</span>
-              <input type="date" value={day} onChange={(event) => { setDay(event.target.value); edited(); }} />
+              <input type="date" value={day} onChange={(event) => setDay(event.target.value)} />
             </label>
             <div className={`${styles.field} ${styles.allDay}`}>
               <span>When</span>
               <label className={styles.checkbox}>
-                <input type="checkbox" checked={allDay} onChange={(event) => { setAllDay(event.target.checked); edited(); }} />
+                <input type="checkbox" checked={allDay} onChange={(event) => setAllDay(event.target.checked)} />
                 All day, no time
               </label>
             </div>
@@ -365,21 +373,21 @@ function InterviewExport({ interview, company, role, location, timeZone }: {
               <>
                 <label className={styles.field}>
                   <span>Starts</span>
-                  <input type="time" value={start} onChange={(event) => { setStart(event.target.value); setEnd(anHourLater(event.target.value)); edited(); }} />
+                  <input type="time" value={start} onChange={(event) => { setStart(event.target.value); setEnd(anHourLater(event.target.value)); }} />
                 </label>
                 <label className={styles.field}>
                   <span>Ends</span>
-                  <input type="time" value={end} onChange={(event) => { setEnd(event.target.value); edited(); }} />
+                  <input type="time" value={end} onChange={(event) => setEnd(event.target.value)} />
                 </label>
               </>
             )}
             <label className={`${styles.field} ${styles.wide}`}>
               <span>Location</span>
-              <input type="text" value={place} maxLength={300} onChange={(event) => { setPlace(event.target.value); edited(); }} />
+              <input type="text" value={place} maxLength={300} onChange={(event) => setPlace(event.target.value)} />
             </label>
             <label className={`${styles.field} ${styles.wide}`}>
               <span>Description</span>
-              <textarea rows={3} value={description} maxLength={5_000} onChange={(event) => { setDescription(event.target.value); edited(); }} />
+              <textarea rows={3} value={description} maxLength={5_000} onChange={(event) => setDescription(event.target.value)} />
             </label>
           </div>
           <div className={styles.formFoot}>

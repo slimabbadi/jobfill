@@ -10,6 +10,17 @@ export async function readFollowUpTemplates(db: Db): Promise<FollowUpTemplates> 
   return templatesOrDefaults(row?.templates);
 }
 
+/**
+ * Only what the owner actually saved, for exports: a file must not present the starter texts as
+ * something the owner wrote. Null when nothing is stored or the stored value is damaged.
+ */
+export async function storedFollowUpTemplates(db: Db): Promise<FollowUpTemplates | null> {
+  const [row] = await db.select({ templates: appSettings.followUpTemplates }).from(appSettings).limit(1);
+  if (!row?.templates) return null;
+  const parsed = parseFollowUpTemplates(row.templates);
+  return parsed.ok ? parsed.value : null;
+}
+
 export async function saveFollowUpTemplates(db: Db, value: FollowUpTemplates): Promise<void> {
   await db.insert(appSettings)
     .values({ id: 'app', followUpTemplates: value })

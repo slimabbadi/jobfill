@@ -41,7 +41,7 @@ test('Settings downloads the owner’s jobs as JSON and CSV, without deleted job
     const json = await download(page, 'Download JSON');
     expect(json.name).toBe(`jobfill-jobs-${today}.json`);
     const data = JSON.parse(json.text);
-    expect(Object.keys(data).sort()).toEqual(['applications', 'exportedAt', 'format', 'templates', 'version']);
+    expect(Object.keys(data).sort()).toEqual(['applications', 'exportedAt', 'format', 'version']);
     expect(data).toMatchObject({ format: 'jobfill-jobs', version: 3 });
     expect(new Date(data.exportedAt).toISOString()).toBe(data.exportedAt);
     const jobs = data.applications as { id: string; company: string }[];

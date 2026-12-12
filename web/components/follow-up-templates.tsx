@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useState } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 import { saveTemplatesAction } from '@/lib/actions';
 import { TEMPLATE_LANGUAGES, TEMPLATE_LABEL, TEMPLATE_LIMITS } from '@/lib/templates';
 import type { FollowUpTemplates, TemplatesSaveResult } from '@/lib/templates';
@@ -13,12 +13,22 @@ import styles from './follow-up-templates.module.css';
  */
 export function FollowUpTemplatesForm({ initial }: { initial: FollowUpTemplates }) {
   const [draft, setDraft] = useState<FollowUpTemplates>(initial);
-  const [result, action, busy] = useActionState<TemplatesSaveResult | null, FormData>(saveTemplatesAction, null);
+  const submitted = useRef<FollowUpTemplates | null>(null);
+  const [result, action, busy] = useActionState<TemplatesSaveResult | null, FormData>(async (previous, form) => {
+    const read = (code: 'de' | 'en') => ({
+      subject: String(form.get(`${code}.subject`) ?? ''),
+      body: String(form.get(`${code}.body`) ?? ''),
+    });
+    submitted.current = { de: read('de'), en: read('en') };
+    return saveTemplatesAction(previous, form);
+  }, null);
   const issues = result && !result.ok ? result.issues : {};
 
-  // A save answers with the stored, trimmed value; show exactly that.
+  // A save answers with the stored, trimmed value; show that unless the owner typed more meanwhile.
   useEffect(() => {
-    if (result?.ok) setDraft(result.value);
+    if (!result?.ok) return;
+    const sent = submitted.current;
+    setDraft((current) => (sent && JSON.stringify(current) === JSON.stringify(sent) ? result.value : current));
   }, [result]);
 
   const set = (language: keyof FollowUpTemplates, field: 'subject' | 'body', value: string) =>

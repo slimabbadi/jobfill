@@ -21,7 +21,7 @@ import { parseJobReference } from '@/lib/job-reference';
 import type { JobReference } from '@/lib/job-reference';
 import { exportJobs, exportJson } from '@/lib/export';
 import { mutateJob, pullChanges } from '@/lib/sync-jobs';
-import { readFollowUpTemplates, importFollowUpTemplates, saveFollowUpTemplates } from '@/lib/template-store';
+import { readFollowUpTemplates, importFollowUpTemplates, saveFollowUpTemplates, storedFollowUpTemplates } from '@/lib/template-store';
 import { DEFAULT_FOLLOW_UP_TEMPLATES } from '@/lib/templates';
 import type { Application } from '@shared/types';
 
@@ -314,8 +314,10 @@ describe('jobs', () => {
     })]);
     expect(JSON.stringify(exported)).not.toMatch(/Gone|Private subject|private excerpt|hr@acme/);
 
-    const file = JSON.parse(exportJson(exported, new Date('2026-12-12T10:00:00Z'), DEFAULT_FOLLOW_UP_TEMPLATES));
-    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 3, exportedAt: '2026-12-12T10:00:00.000Z', templates: DEFAULT_FOLLOW_UP_TEMPLATES });
+    const file = JSON.parse(exportJson(exported, new Date('2026-12-12T10:00:00Z')));
+    expect(file).toMatchObject({ format: 'jobfill-jobs', version: 3, exportedAt: '2026-12-12T10:00:00.000Z' });
+    // Nothing was saved on Settings, so the starter text is not written as the owner's own.
+    expect(file).not.toHaveProperty('templates');
     await db.delete(schema.emails);
     await db.delete(schema.statusEvents);
     await db.delete(schema.jobs);
@@ -1656,8 +1658,9 @@ describe('saved posting text and contacts', () => {
     });
     expect(JSON.stringify(exported)).not.toMatch(/Private posting|Private preparation|Gone Co|deadline/);
 
-    const json = JSON.parse(exportJson(exported, now, DEFAULT_FOLLOW_UP_TEMPLATES));
-    expect(json).toMatchObject({ format: 'jobfill-jobs', version: 3, templates: DEFAULT_FOLLOW_UP_TEMPLATES });
+    const json = JSON.parse(exportJson(exported, now));
+    expect(json).toMatchObject({ format: 'jobfill-jobs', version: 3 });
+    expect(json).not.toHaveProperty('templates');
     await db.delete(schema.statusEvents);
     await db.delete(schema.jobs);
     expect(await importJobs(db, file(json.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
@@ -1699,8 +1702,15 @@ describe('saved posting text and contacts', () => {
     expect(await readFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
     expect(queries).toHaveLength(1);
     expect(queries[0]).toMatch(/^select "follow_up_templates" from "app_settings"/);
+    // An export carries only what was saved, never the starter texts.
+    expect(await storedFollowUpTemplates(db)).toBeNull();
+    expect(JSON.parse(exportJson([], new Date('2026-12-12T10:00:00Z')))).not.toHaveProperty('templates');
 
     await saveFollowUpTemplates(db, DEFAULT_FOLLOW_UP_TEMPLATES);
+    expect(await storedFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+    expect(JSON.parse(exportJson([], new Date('2026-12-12T10:00:00Z'), (await storedFollowUpTemplates(db)) ?? undefined)).templates)
+      .toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);
+
     const good = { de: { subject: 'Hallo', body: 'Text' }, en: { subject: 'Hello', body: 'Text' } };
     expect(await importFollowUpTemplates(db, good)).toBe('kept');
     expect(await readFollowUpTemplates(db)).toEqual(DEFAULT_FOLLOW_UP_TEMPLATES);

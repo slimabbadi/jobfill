@@ -12,10 +12,6 @@ import { sanitizePostingText } from './posting-text';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
-/**
- * The posting text is shared with the import path, so a pasted posting is cleaned in one place.
- * See `sanitizePostingText`.
- */
 function toChange(job: Job, events: Event[]): SyncChange {
   if (job.deletedAt) return { kind: 'delete', id: job.id };
   const { appliedAt, createdAt, updatedAt, deletedAt, revision, ...fields } = job;

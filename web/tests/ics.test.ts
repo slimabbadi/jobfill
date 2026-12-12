@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildEventIcs, escapeText, foldLine, icsDateTime, icsFileName } from '@/lib/ics';
+import { buildEventIcs, escapeText, eventSequence, foldLine, icsDateTime, icsFileName } from '@/lib/ics';
 import { addDays, dayTimeIn, timedEnd, zonedMoment } from '@/lib/zone';
 
 const octets = (line: string) => new TextEncoder().encode(line).length;
@@ -129,9 +129,15 @@ describe('the calendar format’s escaping and time zones', () => {
 
     const midday = timedEnd('2026-12-15', '14:30', '15:30', 'Europe/Berlin')!;
     expect(midday.end.toISOString()).toBe('2026-12-15T14:30:00.000Z');
-    // An end equal to the start is not a zero-length event; it is the next morning.
-    expect(timedEnd('2026-12-15', '14:30', '14:30', 'Europe/Berlin')!.end.getTime())
-      .toBeGreaterThan(midday.start.getTime());
+  });
+
+  it('refuses an end equal to the start instead of making a day-long event', () => {
+    expect(timedEnd('2026-12-15', '14:30', '14:30', 'Europe/Berlin')).toBeNull();
+  });
+
+  it('refuses an end inside the skipped daylight-saving hour instead of rolling it a day', () => {
+    // Berlin jumps from 02:00 to 03:00 on 28 March 2027, so 02:30 does not exist that day.
+    expect(timedEnd('2027-03-28', '01:30', '02:30', 'Europe/Berlin')).toBeNull();
   });
 
   it('refuses an hour the clock skips and a time that is not a time', () => {
@@ -140,6 +146,25 @@ describe('the calendar format’s escaping and time zones', () => {
     expect(zonedMoment('2026-12-15', '25:00', 'Europe/Berlin')).toBeNull();
     expect(zonedMoment('2026-02-30', '09:00', 'Europe/Berlin')).toBeNull();
     expect(timedEnd('2026-03-29', '02:30', '03:30', 'Europe/Berlin')).toBeNull();
+  });
+
+  it('derives the calendar revision from the row, so it only goes up across reloads', () => {
+    const createdAt = Date.parse('2026-12-01T09:00:00Z');
+    expect(eventSequence(createdAt, createdAt)).toBe(0);
+    const first = eventSequence(createdAt, createdAt + 60_000);
+    expect(first).toBe(60);
+    expect(eventSequence(createdAt, createdAt + 120_000)).toBeGreaterThan(first);
+    // A row whose clock went backwards never carries a negative revision.
+    expect(eventSequence(createdAt, createdAt - 60_000)).toBe(0);
+
+    const file = buildEventIcs({
+      uid: 'jobfill-interview-5',
+      title: 'Interview',
+      timing: { kind: 'all-day', day: '2026-12-15' },
+      stamp: new Date('2026-12-12T10:00:00Z'),
+      sequence: eventSequence(createdAt, createdAt + 120_000),
+    });
+    expect(file).toContain('SEQUENCE:120\r\n');
   });
 
   it('names the downloaded file by its day, with nothing about the company in it', () => {

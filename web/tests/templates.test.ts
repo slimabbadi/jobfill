@@ -39,7 +39,17 @@ describe('filling in a follow-up template', () => {
       expect(filled.body).not.toContain('here:');
       expect(filled.body).not.toContain('{link}');
       expect(filled.body).toContain('Acme');
+      // The thanks is its own sentence, so a missing company cannot take it with it.
+      expect(filled.body).toContain(
+        language === 'de' ? 'vielen Dank für das Gespräch.' : 'Thank you for the conversation.',
+      );
     }
+
+    const empty = { company: '', role: '', link: '' };
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.de, empty).body).toContain('vielen Dank für das Gespräch.');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.de, empty).body).not.toContain('Ich melde mich');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.en, empty).body).toContain('Thank you for the conversation.');
+    expect(fillTemplate(DEFAULT_FOLLOW_UP_TEMPLATES.en, empty).body).not.toContain('I am following up');
   });
 
   it('leaves no dangling preposition in the subject when the company or role is empty', () => {
