@@ -326,3 +326,31 @@ it('reports a server behind a proxy that is down as unreachable and pushes the q
   expect(back).toMatchObject({ pending: 0, error: undefined });
   expect(engine.isUnreachable(back)).toBe(false);
 });
+
+it('sends an extension undo through the existing upsert, with the reverted status and history', async () => {
+  const engine = await import('../src/lib/sync-client');
+  const pushed: SyncMutation[] = [];
+  fetchServer.mockImplementation(async (_url: URL, init: RequestInit) => {
+    if (init.method === 'POST') {
+      const sent: SyncMutation = JSON.parse(String(init.body));
+      pushed.push(sent);
+      return Response.json(sent);
+    }
+    return Response.json({ changes: [], cursor: 1, more: false });
+  });
+  await engine.configureSync(server, token);
+  const saved = await engine.editLocalApplication({ kind: 'record', job, status: 'applied' });
+  if (!saved) throw new Error('Expected the job to be saved');
+  fetchServer.mockClear();
+  await engine.editLocalApplication({ kind: 'update', id: saved.id, patch: { status: 'interviewing' } });
+  await engine.kickSync();
+  expect(pushed.map((mutation) => mutation.kind === 'upsert' && mutation.job.status)).toEqual(['applied', 'interviewing']);
+  pushed.length = 0;
+
+  const undone = await engine.editLocalApplication({ kind: 'undo', id: saved.id });
+  await engine.kickSync();
+  expect(undone).toMatchObject({ status: 'applied' });
+  expect(pushed).toMatchObject([{ kind: 'upsert', job: { id: saved.id, status: 'applied', history: [{ status: 'applied', at: expect.any(Number) }] } }]);
+  // The undone change is not in what travels: no new mutation kind, just the job.
+  expect((storage.get('applications') as Application[])[0]?.history.map((entry) => entry.status)).toEqual(['applied']);
+});

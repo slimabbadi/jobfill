@@ -28,7 +28,11 @@ export const jobs = pgTable('jobs', {
   /** Deleted jobs stay as markers so a later sync can't bring them back. */
   deletedAt: at('deleted_at'),
   revision: bigint('revision', { mode: 'number' }).notNull().default(0),
-}, (t) => [index('jobs_revision').on(t.revision)]);
+}, (t) => [
+  index('jobs_revision').on(t.revision),
+  // Trash lists only deleted rows; the board and every other list skip them.
+  index('jobs_trash').on(t.deletedAt).where(sql`${t.deletedAt} is not null`),
+]);
 
 export const jobAliases = pgTable('job_aliases', {
   id: text('id').primaryKey(),

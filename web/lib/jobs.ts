@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Status } from '@shared/types';
 import { STATUSES } from '@shared/types';
@@ -9,6 +9,7 @@ import type { Db } from './db';
 import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
 import { hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
+import { CHANNEL, notify } from './live';
 
 const newId = () => crypto.randomUUID();
 const isSent = (status: Status) => status !== 'saved' && status !== 'filled';
@@ -31,6 +32,21 @@ export async function findDuplicate(db: Db, key: string, company: string, title:
     (j) => (key && j.urlKey === key) ||
       (company && title && norm(j.company) === norm(company) && norm(j.title) === norm(title)),
   );
+}
+
+/**
+ * The live jobs one add would sit beside: company and role both match, normalised. Nothing wider,
+ * so another role at the same company is its own job and its own application. Empty halves never
+ * match, and deleted jobs never do.
+ */
+export async function similarJobs(db: Db, company: string, title: string) {
+  const wanted = { company: norm(company), title: norm(title) };
+  if (!wanted.company || !wanted.title) return [];
+  const rows = await db
+    .select({ id: jobs.id, company: jobs.company, title: jobs.title, status: jobs.status })
+    .from(jobs)
+    .where(isNull(jobs.deletedAt));
+  return rows.filter((job) => norm(job.company) === wanted.company && norm(job.title) === wanted.title);
 }
 
 export const jobInput = z.object({
@@ -91,11 +107,21 @@ export async function getJob(db: Db, id: string) {
  * Adds a job. The date sent is an exact instant: a date-only field is turned into its day at the
  * input boundary (the form and MCP both use `dayMoment`), and every stored value is read back with
  * `dayOf`. Returns the id of a job already tracked under this link or company and role, if there is one.
+ * `allowDuplicate` keeps a second application at the same company and role on purpose, once the
+ * owner has seen the similar job; the same posting link is still never tracked twice.
  */
-export function addJob(db: Db, input: JobInput, status: Status, now = new Date()): Promise<{ id: string; existed: boolean }> {
+export function addJob(
+  db: Db,
+  input: JobInput,
+  status: Status,
+  now = new Date(),
+  allowDuplicate = false,
+): Promise<{ id: string; existed: boolean }> {
   const key = input.url ? urlKey(input.url) : '';
   return writeJobs(db, async (tx) => {
-    const twin = await findDuplicate(tx, key, input.company, input.title);
+    const twin = allowDuplicate
+      ? (key ? (await tx.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.urlKey, key), isNull(jobs.deletedAt))).limit(1))[0] : undefined)
+      : await findDuplicate(tx, key, input.company, input.title);
     if (twin) return { id: twin.id, existed: true };
     const id = newId();
     const appliedAt = isSent(status) ? (input.appliedAt ?? now) : null;
@@ -150,7 +176,7 @@ export async function supersededEvents(db: Db, jobId: string): Promise<BlockedEv
 }
 
 /** Remembers a timestamp the server moved away from, so a stale sync push cannot add it back. */
-async function supersede(db: Db, jobId: string, events: { status: Status; at: Date }[]): Promise<void> {
+export async function supersede(db: Db, jobId: string, events: { status: Status; at: Date }[]): Promise<void> {
   // The same old moment can be named by both the job's date and its event; write it once.
   const unique = [...new Map(events.map((event) => [eventKey(event.status, event.at), event])).values()];
   if (!unique.length) return;
@@ -392,6 +418,58 @@ export async function changeStatus(db: Db, job: typeof jobs.$inferSelect, status
   return changed;
 }
 
+export interface StatusUndo {
+  eventId: string;
+  /** The status to put back, and the one being taken back. */
+  from: Status;
+  to: Status;
+}
+
+/**
+ * The one change Undo can take back: the newest status event, when it is the job's current status
+ * and a different status came before it. A later change becomes the newest event, so undo offers
+ * only that one; two applications at the same company (two applied events) have nothing to swap.
+ */
+export function latestStatusChange(
+  job: { status: Status },
+  events: { id: string; status: Status; at: Date }[],
+): StatusUndo | undefined {
+  const ordered = [...events].sort(byTime);
+  const latest = ordered.at(-1);
+  if (!latest || latest.status !== job.status) return undefined;
+  const previous = ordered.at(-2);
+  if (!previous || previous.status === latest.status) return undefined;
+  return { eventId: latest.id, from: previous.status, to: latest.status };
+}
+
+/**
+ * Takes back the job's latest status change: the job goes back to the status before it and that
+ * timeline entry disappears. Refused when the status has moved on since, so it can only ever
+ * reverse the newest change. The old moment is remembered so a device that still carries it cannot
+ * bring it back, and the extension sees the reverted status and history on its next pull.
+ */
+export async function undoStatusChange(db: Db, id: string, expected: Status): Promise<Status | null> {
+  return writeJobs(db, async (tx) => {
+    const [job] = await tx.select({
+      id: jobs.id, status: jobs.status, appliedAt: jobs.appliedAt, updatedAt: jobs.updatedAt,
+    }).from(jobs).where(and(eq(jobs.id, id), isNull(jobs.deletedAt)));
+    if (!job) return null;
+    const events = await tx.select({ id: statusEvents.id, status: statusEvents.status, at: statusEvents.at })
+      .from(statusEvents).where(eq(statusEvents.jobId, id)).orderBy(asc(statusEvents.at), asc(statusEvents.id));
+    const undo = latestStatusChange(job, events);
+    if (!undo || undo.to !== expected) return null;
+    const latest = events.at(-1)!;
+    await supersede(tx, id, [{ status: undo.to, at: latest.at }]);
+    await tx.delete(statusEvents).where(and(eq(statusEvents.id, undo.eventId), eq(statusEvents.jobId, id)));
+    const updatedAt = new Date(Math.max(Date.now(), job.updatedAt.getTime() + 1));
+    await tx.update(jobs)
+      .set({ status: undo.from, appliedAt: isSent(undo.from) ? job.appliedAt : null, updatedAt })
+      .where(eq(jobs.id, id));
+    await notify(tx, CHANNEL.changed);
+    return undo.from;
+  });
+}
+
 export async function deleteJob(db: Db, id: string): Promise<void> {
   await writeJobs(db, async (tx) => {
     const [job] = await tx.select({ updatedAt: jobs.updatedAt }).from(jobs)
@@ -403,6 +481,38 @@ export async function deleteJob(db: Db, id: string): Promise<void> {
 export async function markDeleted(db: Db, id: string, at: Date) {
   const [deleted] = await db.update(jobs).set({ deletedAt: at, updatedAt: at }).where(eq(jobs.id, id)).returning();
   return deleted;
+}
+
+/**
+ * What Trash shows: the jobs the owner deleted, newest first, with the day each one left the board.
+ * The board, Today and Analytics never read this list.
+ */
+export function listTrash(db: Db) {
+  return db.select({
+    id: jobs.id, company: jobs.company, title: jobs.title, status: jobs.status,
+    deletedAt: jobs.deletedAt, appliedAt: jobs.appliedAt,
+  }).from(jobs).where(isNotNull(jobs.deletedAt)).orderBy(desc(jobs.deletedAt), jobs.id);
+}
+
+export function trashCount(db: Db): Promise<number> {
+  return db.$count(jobs, isNotNull(jobs.deletedAt));
+}
+
+/**
+ * Deletes one trashed job for good. Its history, schedule and posting details go with it, and the
+ * emails filed under it stay but lose the link. Only a job already in Trash can be purged.
+ */
+export async function purgeJob(db: Db, id: string): Promise<boolean> {
+  return writeJobs(db, async (tx) => {
+    const [job] = await tx.select({ id: jobs.id }).from(jobs)
+      .where(and(eq(jobs.id, id), isNotNull(jobs.deletedAt)));
+    if (!job) return false;
+    // The alias table has no cascade; a row left behind would block the delete.
+    await tx.delete(jobAliases).where(eq(jobAliases.jobId, id));
+    await tx.delete(jobs).where(eq(jobs.id, id));
+    await notify(tx, CHANNEL.changed);
+    return true;
+  });
 }
 
 const time = z.number().transform((ms) => new Date(ms));

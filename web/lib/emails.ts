@@ -414,6 +414,79 @@ export async function addFound(db: Db, ids: string[], company: string, role: str
   return (await addFoundJob(db, ids, company, role))?.id ?? null;
 }
 
+/** One ignored application, grouped the way the review shows a found one. */
+export interface IgnoredApplication {
+  key: string;
+  company: string;
+  role: string;
+  ids: string[];
+  last: Date;
+  subject: string;
+}
+
+/**
+ * Applications the owner set aside from Found in your email, newest first. Emails word matching
+ * dismissed are not applications and stay out; so does anything without a company to look for.
+ */
+export async function ignoredApplications(db: Db): Promise<IgnoredApplication[]> {
+  const rows = await db.select({
+    id: emails.id, company: emails.company, role: emails.role, receivedAt: emails.receivedAt, subject: emails.subject,
+  }).from(emails)
+    .where(and(eq(emails.state, 'ignored'), ne(emails.company, ''), ne(emails.kind, 'unsorted')))
+    .orderBy(asc(emails.receivedAt), asc(emails.id));
+  const groups = new Map<string, IgnoredApplication>();
+  for (const email of rows) {
+    const key = companyKey(email.company);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, {
+        key, company: email.company, role: email.role, ids: [email.id],
+        last: email.receivedAt, subject: email.subject,
+      });
+      continue;
+    }
+    Object.assign(group, { last: email.receivedAt, subject: email.subject, role: group.role || email.role });
+    group.ids.push(email.id);
+  }
+  return [...groups.values()].sort((a, b) => b.last.getTime() - a.last.getTime());
+}
+
+/**
+ * Brings ignored mail back. Each email only wakes if it is still ignored, so running it twice
+ * restores nothing twice. When the owner already tracks that company and role, the email is filed
+ * under that job instead of creating a second application; otherwise it waits in Found again.
+ */
+export function restoreIgnoredFound(db: Db, ids: string[]): Promise<{ restored: number; filed: number }> {
+  return writeJobs(db, async (tx) => {
+    const rows = await tx.select({ id: emails.id, company: emails.company, role: emails.role })
+      .from(emails)
+      .where(and(
+        inArray(emails.id, ids),
+        eq(emails.state, 'ignored'),
+        ne(emails.company, ''),
+        ne(emails.kind, 'unsorted'),
+      ))
+      .orderBy(asc(emails.receivedAt), asc(emails.id));
+    if (!rows.length) return { restored: 0, filed: 0 };
+    const live = await tx.select({ id: jobs.id, company: jobs.company, title: jobs.title })
+      .from(jobs).where(isNull(jobs.deletedAt));
+    let filed = 0;
+    for (const row of rows) {
+      const company = norm(row.company);
+      const role = norm(row.role);
+      // The same narrow match adds a job beside: company and role together, nothing wider.
+      const job = company && role
+        ? live.find((j) => norm(j.company) === company && norm(j.title) === role)
+        : undefined;
+      await tx.update(emails)
+        .set({ state: job ? 'accepted' : 'found', jobId: job?.id ?? null })
+        .where(and(eq(emails.id, row.id), eq(emails.state, 'ignored')));
+      if (job) filed++;
+    }
+    return { restored: rows.length, filed };
+  });
+}
+
 /** Like addFound, and says whether the job is new or was already on the board. Job and emails commit together. */
 export function addFoundJob(db: Db, ids: string[], company: string, role: string): Promise<{ id: string; created: boolean } | null> {
   return writeJobs(db, async (tx) => {

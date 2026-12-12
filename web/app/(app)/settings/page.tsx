@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { CreateDeviceToken } from '@/components/create-device-token';
 import { ImportBackup } from '@/components/import-backup';
-import { chooseJudgeAction, disconnectGmailAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
+import { chooseJudgeAction, disconnectGmailAction, restoreIgnoredFoundAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
 import { agoInline, clockTime, shortDate } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { listDeviceTokens } from '@/lib/device-tokens';
+import { ignoredApplications } from '@/lib/emails';
 import { getAccount } from '@/lib/gmail-account';
 import { waitingCount } from '@/lib/gmail-sync';
+import { trashCount } from '@/lib/jobs';
 import { availableJudges, chosenJudge } from '@/lib/judge';
 
 export const metadata: Metadata = { title: 'Settings' };
@@ -21,11 +24,13 @@ const RETURNED: Record<string, string> = {
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ gmail?: string }> }) {
   await requireOwner();
-  const [account, waiting, chosen, devices, { gmail }] = await Promise.all([
+  const [account, waiting, chosen, devices, trashed, ignored, { gmail }] = await Promise.all([
     getAccount(db),
     waitingCount(db),
     chosenJudge(db),
     listDeviceTokens(db),
+    trashCount(db),
+    ignoredApplications(db),
     searchParams,
   ]);
   const judges = availableJudges().map(({ name, label }) => ({ name, label }));
@@ -89,6 +94,18 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             <ImportBackup />
           </div>
         </section>
+        <section className="setting" aria-labelledby="trash-h">
+          <div className="setting-body">
+            <h2 id="trash-h">Trash</h2>
+            <p>
+              A job you delete moves here instead of disappearing. It stays off the board and Today until you
+              bring it back, or delete it for good.
+            </p>
+          </div>
+          <div className="setting-foot">
+            <Link className="btn" href="/trash">Open Trash{trashed ? ` (${trashed})` : ''}</Link>
+          </div>
+        </section>
         <section className="setting" aria-labelledby="gmail-h">
           <div className="setting-body">
             <h2 id="gmail-h">Gmail</h2>
@@ -127,6 +144,31 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             )}
           </div>
         </section>
+        {ignored.length > 0 && (
+          <section className="setting" aria-labelledby="ignored-h">
+            <div className="setting-body">
+              <h2 id="ignored-h">Ignored mail</h2>
+              <p>
+                Applications you set aside from Found in your email. Restoring one puts it back for review, or
+                files it under the job you already track, so nothing is added twice.
+              </p>
+              {ignored.map((app) => (
+                <div className="row device" key={app.key}>
+                  <div>
+                    <strong>{app.company}</strong>
+                    <p className="hint">
+                      {app.role || app.subject || 'No role recorded'} · last email {shortDate(app.last)}
+                    </p>
+                  </div>
+                  <form action={restoreIgnoredFoundAction}>
+                    {app.ids.map((id) => <input key={id} type="hidden" name="id" value={id} />)}
+                    <button type="submit" className="btn" aria-label={`Restore ${app.company}`}>Restore</button>
+                  </form>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         <section className="setting" aria-labelledby="judge-h">
           <form action={chooseJudgeAction}>
             <div className="setting-body">

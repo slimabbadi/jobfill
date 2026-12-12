@@ -120,6 +120,13 @@
       "when": 1797086743093,
       "tag": "0016_hot_vin_gonzales",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797098905903,
+      "tag": "0017_dapper_the_hand",
+      "breakpoints": true
     }
   ]
 }

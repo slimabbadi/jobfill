@@ -1,0 +1,1 @@
+CREATE INDEX "jobs_trash" ON "jobs" USING btree ("deleted_at") WHERE "jobs"."deleted_at" is not null;

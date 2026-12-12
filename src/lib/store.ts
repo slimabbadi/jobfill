@@ -122,12 +122,27 @@ export function findApplication(apps: Application[], job: Pick<JobInfo, 'urlKey'
 }
 
 const rank = (s: Status) => STATUSES.indexOf(s);
+const sent = (s: Status) => s !== 'saved' && s !== 'filled';
 
 export type ApplicationEdit =
   | { kind: 'record'; job: JobInfo; status: Status }
   | { kind: 'add'; job: Application }
   | { kind: 'update'; id: string; patch: Partial<Application> }
-  | { kind: 'delete'; id: string };
+  | { kind: 'delete'; id: string }
+  /** Takes back the job's latest status change: the status and its history entry. */
+  | { kind: 'undo'; id: string };
+
+/**
+ * What Undo would put back, when the newest history entry is the job's current status and a
+ * different status came before it. A second change makes a newer entry, so only the latest change
+ * is ever offered; two applications at one company have nothing to swap.
+ */
+export function undoStatus(app: Application): Status | undefined {
+  const latest = app.history.at(-1);
+  if (!latest || latest.status !== app.status) return undefined;
+  const previous = app.history.at(-2);
+  return previous && previous.status !== latest.status ? previous.status : undefined;
+}
 
 export const recordJob = (job: JobInfo, status: Status): Promise<Application> =>
   browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'record', job, status } });
@@ -138,6 +153,10 @@ export const addApplication = (job: Application): Promise<Application> =>
 export async function updateApplication(id: string, patch: Partial<Application>): Promise<void> {
   await browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'update', id, patch } });
 }
+
+/** Takes back the latest status change, if it still is the latest one. */
+export const undoApplication = (id: string): Promise<Application | undefined> =>
+  browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'undo', id } });
 
 export async function deleteApplication(id: string): Promise<void> {
   await browser.runtime.sendMessage({ type: 'edit-application', edit: { kind: 'delete', id } });
@@ -156,6 +175,26 @@ export function editApplications(apps: Application[], edit: ApplicationEdit): {
     return {
       apps: apps.filter((a) => a.id !== edit.id),
       change: { kind: 'delete', id: edit.id, updatedAt: now },
+    };
+  }
+  if (edit.kind === 'undo') {
+    if (!existing) return { apps };
+    const back = undoStatus(existing);
+    if (!back) return { apps };
+    const history = existing.history.slice(0, -1);
+    const previous = history.at(-1);
+    const job: Application = {
+      ...existing,
+      status: back,
+      history,
+      // A move back to an unsent status drops the date sent; otherwise the application keeps its day.
+      appliedAt: sent(back) ? (existing.appliedAt ?? previous?.at) : undefined,
+      updatedAt: now,
+    };
+    return {
+      apps: apps.map((item) => item.id === existing.id ? job : item),
+      job,
+      change: { kind: 'upsert', job },
     };
   }
   if (edit.kind === 'add' && existing) return { apps, job: existing };

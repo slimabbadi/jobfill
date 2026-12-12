@@ -4,7 +4,8 @@ import { STATUS_LABEL, STATUSES } from '@/lib/types';
 import { relativeDay } from '@/lib/dates';
 import { extractJob, urlKey } from '@/lib/job';
 import { lastActivityAt, safePostingUrl } from '@/lib/list-view';
-import { addApplication, deleteApplication, id, updateApplication } from '@/lib/store';
+import { addApplication, deleteApplication, id, undoApplication, undoStatus, updateApplication } from '@/lib/store';
+import { norm } from '@/lib/text';
 
 interface Draft {
   url: string;
@@ -39,11 +40,22 @@ function draftOf(app: Application | null): Draft {
   };
 }
 
-export function AppDrawer({ app, onClose }: { app: Application | null; onClose: () => void }) {
+export function AppDrawer({ app, others, onClose, onStatusChanged, onNoticed }: {
+  app: Application | null;
+  /** Every saved job, so an edit can show the one it would duplicate before it saves. */
+  others: Application[];
+  onClose: () => void;
+  /** Called after a save that moved the job, so the page can offer Undo. */
+  onStatusChanged?: (app: Application, status: Status) => void;
+  /** A plain note for the page's toast, with no Undo of its own. */
+  onNoticed?: (text: string) => void;
+}) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(app));
   const [reading, setReading] = useState(false);
   const [urlMessage, setUrlMessage] = useState('');
   const [formMessage, setFormMessage] = useState('');
+  // The saved job this edit would sit beside, shown once and saved through on the next press.
+  const [duplicate, setDuplicate] = useState<Application | null>(null);
   const [copied, setCopied] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   // The parent passes a new function on every render; the effect below must run once per open.
@@ -74,8 +86,20 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
     };
   }, []);
 
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    setDuplicate(null);
+    setDraft((d) => ({ ...d, [key]: value }));
+  };
   const postingUrl = safePostingUrl(draft.url);
+
+  /** Another saved job with the same company and role, normalised; empty halves never match. */
+  function sameRole(): Application | undefined {
+    const company = norm(draft.company.trim());
+    const title = norm(draft.title.trim());
+    if (!company || !title) return undefined;
+    return others.find((other) => other.id !== app?.id
+      && norm(other.company) === company && norm(other.title) === title);
+  }
 
   useEffect(() => {
     if (!copied) return;
@@ -140,7 +164,13 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
       appliedAt: draft.status === 'saved' || draft.status === 'filled' ? undefined : appliedAt,
     };
     if (app) {
+      const twin = sameRole();
+      if (twin && !duplicate) {
+        setDuplicate(twin);
+        return;
+      }
       await updateApplication(app.id, fields);
+      if (app.status !== draft.status) onStatusChanged?.(app, draft.status);
       onClose();
       return;
     }
@@ -164,6 +194,21 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
     if (!app || !confirm(`Delete ${app.title || 'this job'} at ${app.company}? This can’t be undone.`)) return;
     await deleteApplication(app.id);
     onClose();
+  }
+
+  const lastChange = app ? undoStatus(app) : undefined;
+
+  /** Takes back the latest status change, whichever surface it was made on. */
+  async function takeBack() {
+    if (!app || !lastChange) return;
+    try {
+      const undone = await undoApplication(app.id);
+      if (!undone) return;
+      onNoticed?.(`${app.company || app.title || 'The job'} is back in ${STATUS_LABEL[undone.status]}.`);
+      onClose();
+    } catch {
+      setFormMessage('That change wasn’t taken back. Try again.');
+    }
   }
 
   return (
@@ -252,6 +297,13 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
             />
           </label>
 
+          {duplicate && (
+            <p className="form-message" role="alert">
+              You already track {duplicate.company} — {duplicate.title} ({STATUS_LABEL[duplicate.status]}).
+              Saving would track it twice. Change the company or role, or press Save anyway.
+            </p>
+          )}
+
           {formMessage && (
             <p className="form-message" role="status">
               {formMessage}
@@ -260,7 +312,7 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
 
           <div className="drawer-actions">
             <button className="btn primary" type="submit">
-              {isNew ? 'Add job' : 'Save changes'}
+              {isNew ? 'Add job' : duplicate ? 'Save anyway' : 'Save changes'}
             </button>
             {app && (
               <button className="btn quiet danger" type="button" onClick={remove}>
@@ -272,6 +324,14 @@ export function AppDrawer({ app, onClose }: { app: Application | null; onClose: 
           {app && app.history.length > 0 && (
             <section className="history">
               <h3>History</h3>
+              {lastChange && (
+                <p className="hint">
+                  The last change moved this job to {STATUS_LABEL[app.status]}.{' '}
+                  <button type="button" className="btn quiet" onClick={() => void takeBack()}>
+                    Undo, back to {STATUS_LABEL[lastChange]}
+                  </button>
+                </p>
+              )}
               <ol>
                 {[...app.history].reverse().map((h, i) => (
                   <li key={i}>

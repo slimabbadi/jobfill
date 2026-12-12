@@ -16,7 +16,7 @@ import { dayOf, dayLabel, daysSince, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
-import { getJob, importedAppliedEvent } from '@/lib/jobs';
+import { getJob, importedAppliedEvent, latestStatusChange } from '@/lib/jobs';
 import { readJobReference } from '@/lib/references';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 import { saveJobReferenceAction } from '@/lib/actions';
@@ -96,7 +96,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
             </p>
           )}
         </header>
-        <StatusPicker jobId={job.id} status={job.status} />
+        <StatusPicker jobId={job.id} status={job.status} undo={latestStatusChange(job, events)} />
         <JobSchedule
           jobId={job.id}
           closed={isClosed(job.status)}
