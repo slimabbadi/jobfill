@@ -1,18 +1,28 @@
 import { useState } from 'react';
+import { launch } from '@/lib/tasks';
 import { browser } from 'wxt/browser';
 import type { Resume, Settings } from '@/lib/types';
 import { updateSettings } from '@/lib/store';
 import { applicationsCsv, downloadText, restoreJson } from '@/lib/backup';
 import { documentFileName, downloadStoredDocuments, storedDocuments } from '@/lib/csv';
 import type { StoreData } from '@/ui/useStore';
-import { exportBackup } from './App';
+import { useBackupExport } from './useBackupExport';
 import { SyncSettings } from './SyncSettings';
 
 export function SettingsPage({ data }: { data: StoreData }) {
   const { settings } = data;
   const [message, setMessage] = useState('');
+  const backup = useBackupExport();
   const [documentMessage, setDocumentMessage] = useState('');
-  const set = (patch: Partial<Settings>) => updateSettings(patch);
+  /** Runs an action the owner started. A failure is logged and shown, not dropped. */
+  const attempt = (what: string, work: () => Promise<unknown>) => {
+    setMessage('');
+    work().catch((error) => {
+      console.error(`Jobfill: could not ${what}:`, error);
+      setMessage(`Couldn’t ${what}. Try again.`);
+    });
+  };
+  const set = (patch: Partial<Settings>) => attempt('save this setting', () => updateSettings(patch));
   const documents = storedDocuments(data);
 
   async function restore(file: File | undefined) {
@@ -75,12 +85,12 @@ export function SettingsPage({ data }: { data: StoreData }) {
         </p>
         <p className="small">{last ? `Last backup: ${last}` : 'No backup yet.'}</p>
         <div className="actions">
-          <button className="btn primary" type="button" onClick={exportBackup}>
+          <button className="btn primary" type="button" onClick={backup.run}>
             Export backup
           </button>
           <label className="btn">
             Restore from backup
-            <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => void restore(e.target.files?.[0])} />
+            <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => launch('restoring the backup', () => restore(e.target.files?.[0]))} />
           </label>
           <button
             className="btn"
@@ -98,13 +108,14 @@ export function SettingsPage({ data }: { data: StoreData }) {
           Columns: company, role, location, status, applied date, added date, source, posting URL and notes. Fields with
           commas or quotes are quoted so spreadsheets read them correctly.
         </p>
+        {backup.message && <p className="form-message" role="status">{backup.message}</p>}
         {message && (
           <p className="form-message" role="status">
             {message}
           </p>
         )}
         <label className="check">
-          <input type="checkbox" checked={settings.autoBackup} onChange={(e) => void set({ autoBackup: e.target.checked })} />
+          <input type="checkbox" checked={settings.autoBackup} onChange={(e) => set({ autoBackup: e.target.checked })} />
           <span>
             Save a backup every week automatically
             <br />
@@ -127,7 +138,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
                 <span className="doc-label">{label}</span>
                 <strong>{file.name}</strong> <span className="muted">({Math.max(1, Math.round(file.size / 1024))} KB)</span>
               </p>
-              <button className="btn" type="button" onClick={() => void download(file, label)}>
+              <button className="btn" type="button" onClick={() => attempt('download this file', () => download(file, label))}>
                 Download
               </button>
             </div>
@@ -135,7 +146,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
         )}
         {documents.length > 1 && (
           <div className="actions">
-            <button className="btn" type="button" onClick={() => void downloadAll()}>
+            <button className="btn" type="button" onClick={() => attempt('download the files', downloadAll)}>
               Download all ({documents.length})
             </button>
           </div>
@@ -153,7 +164,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
           <input
             type="checkbox"
             checked={settings.showFloatingButton}
-            onChange={(e) => void set({ showFloatingButton: e.target.checked })}
+            onChange={(e) => set({ showFloatingButton: e.target.checked })}
           />
           <span>
             Show the Fill application button on application forms
@@ -165,7 +176,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
           <input
             type="checkbox"
             checked={settings.overwriteFilled}
-            onChange={(e) => void set({ overwriteFilled: e.target.checked })}
+            onChange={(e) => set({ overwriteFilled: e.target.checked })}
           />
           <span>
             Replace answers already in a form
@@ -174,7 +185,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
           </span>
         </label>
         <label className="check">
-          <input type="checkbox" checked={settings.learnAnswers} onChange={(e) => void set({ learnAnswers: e.target.checked })} />
+          <input type="checkbox" checked={settings.learnAnswers} onChange={(e) => set({ learnAnswers: e.target.checked })} />
           <span>
             Save new answers when I submit an application
             <br />
@@ -189,7 +200,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
               min={0}
               max={200}
               value={settings.dailyGoal}
-              onChange={(e) => void set({ dailyGoal: Math.max(0, Number(e.target.value) || 0) })}
+              onChange={(e) => set({ dailyGoal: Math.max(0, Number(e.target.value) || 0) })}
             />
           </label>
         </div>
@@ -198,7 +209,7 @@ export function SettingsPage({ data }: { data: StoreData }) {
           <button
             className="btn quiet"
             type="button"
-            onClick={() => void browser.tabs.create({ url: 'chrome://extensions/shortcuts' })}
+            onClick={() => attempt('open the shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' }))}
           >
             Change shortcut
           </button>

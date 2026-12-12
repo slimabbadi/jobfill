@@ -23,13 +23,15 @@ pool.on('error', (error) => console.error('Jobfill MCP database connection faile
 const db = drizzle(pool, { schema });
 const server = createJobfillMcpServer({ db });
 
+const closeFailed = (what: string) => (error: unknown) => console.error(`Could not close ${what}:`, errorLabel(error));
+
 let closing = false;
 async function shutdown(reason: string) {
   if (closing) return;
   closing = true;
   console.error(`Jobfill MCP server stopping (${reason}).`);
-  await server.close().catch(() => {});
-  await pool.end().catch(() => {});
+  await server.close().catch(closeFailed('the MCP server'));
+  await pool.end().catch(closeFailed('the database pool'));
   process.exit(0);
 }
 
@@ -41,20 +43,24 @@ try {
     'The Jobfill database is not reachable or has no jobs table. Check DATABASE_URL and run `pnpm db:migrate`.',
     errorLabel(error),
   );
-  await pool.end().catch(() => {});
+  await pool.end().catch(closeFailed('the database pool'));
   process.exit(1);
 }
 
 const transport = new StdioServerTransport();
-transport.onclose = () => void shutdown('client disconnected');
-process.once('SIGINT', () => void shutdown('SIGINT'));
-process.once('SIGTERM', () => void shutdown('SIGTERM'));
+const stopFailed = (error: unknown) => {
+  console.error('Jobfill MCP server could not stop cleanly:', errorLabel(error));
+  process.exit(1);
+};
+transport.onclose = () => { shutdown('client disconnected').catch(stopFailed); };
+process.once('SIGINT', () => { shutdown('SIGINT').catch(stopFailed); });
+process.once('SIGTERM', () => { shutdown('SIGTERM').catch(stopFailed); });
 
 try {
   await server.connect(transport);
 } catch (error) {
   console.error('The Jobfill MCP server could not start:', errorLabel(error));
-  await pool.end().catch(() => {});
+  await pool.end().catch(closeFailed('the database pool'));
   process.exit(1);
 }
 

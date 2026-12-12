@@ -1,3 +1,4 @@
+import { launch, logFailure } from '@/lib/tasks';
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { SyncStatus } from '@/lib/sync-status';
@@ -12,12 +13,12 @@ export function SyncSettings() {
 
   useEffect(() => {
     const load = (): Promise<SyncStatus> => browser.runtime.sendMessage({ type: 'sync-status' });
-    void load().then((initial) => {
+    load().then((initial) => {
       setStatus(initial);
       setUrl(initial.url);
-    });
+    }).catch(logFailure('reading the sync status'));
     const onChange = (changes: Record<string, unknown>, area: string) => {
-      if (area === 'local' && 'syncState' in changes) void load().then(setStatus);
+      if (area === 'local' && 'syncState' in changes) load().then(setStatus).catch(logFailure('reading the sync status'));
     };
     browser.storage.onChanged.addListener(onChange);
     return () => browser.storage.onChanged.removeListener(onChange);
@@ -50,7 +51,7 @@ export function SyncSettings() {
     <section className="setting sync-settings" aria-labelledby="sync-h">
       <form onSubmit={(event) => {
         event.preventDefault();
-        void act('sync-enable');
+        launch('turning on sync', () => act('sync-enable'));
       }}>
         <div className="setting-body">
           <h2 id="sync-h">Sync with your Jobfill server</h2>
@@ -76,8 +77,8 @@ export function SyncSettings() {
           {message && <p className="form-message" role={failed ? 'alert' : 'status'}>{message}</p>}
         </div>
         <div className="setting-foot">
-          {status?.enabled && <button className="btn quiet" type="button" disabled={busy} onClick={() => void act('sync-pause')}>Turn off sync</button>}
-          <button className="btn" type="button" disabled={busy || !url} onClick={() => void act('sync-test')}>Test connection</button>
+          {status?.enabled && <button className="btn quiet" type="button" disabled={busy} onClick={() => launch('turning off sync', () => act('sync-pause'))}>Turn off sync</button>}
+          <button className="btn" type="button" disabled={busy || !url} onClick={() => launch('testing the connection', () => act('sync-test'))}>Test connection</button>
           <button className="btn primary" type="submit" disabled={busy || !status}>{status?.enabled ? 'Update sync' : 'Turn on sync'}</button>
         </div>
       </form>

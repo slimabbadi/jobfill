@@ -1,3 +1,5 @@
+export { calendarDay } from '@shared/calendar-day';
+
 const DAY = 86_400_000;
 export const timeZone = process.env.TIME_ZONE || 'Europe/Berlin';
 
@@ -62,6 +64,7 @@ export function ago(d: Date, now = new Date()): string {
 
 /** `ago` for the middle of a sentence: "last yesterday" reads wrong, but "last 24 Nov" must keep its capital. */
 export const agoInline = (d: Date, now = new Date()) => ago(d, now).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
+
 
 /** A stored calendar day plus n days, still a calendar day. Counted in UTC, so no time zone can shift it. */
 export const dayPlus = (day: string, n: number) =>

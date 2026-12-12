@@ -311,6 +311,7 @@ describe('jobs', () => {
     expect(file).toMatchObject({ format: 'jobfill-jobs', version: 2, exportedAt: '2026-12-12T10:00:00.000Z' });
     await db.delete(schema.emails);
     await db.delete(schema.statusEvents);
+    // eslint-disable-next-line jobfill/no-job-hard-delete -- the test empties the table to prove an import restores it; no device syncs here
     await db.delete(schema.jobs);
     expect(await importJobs(db, backupJobs.parse(file.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await exportJobs(db)).toEqual(exported);
@@ -926,6 +927,7 @@ describe('syncing Gmail', () => {
   });
 
   it('shows a found card’s emails newest first, the newer email setting the stage and the older one flagged', async () => {
+    // eslint-disable-next-line jobfill/no-day-timestamp-string -- a fixture pinned to 09:00 UTC on that day, not a stored day moment
     const at = (day: string) => new Date(`${day}T09:00:00Z`);
     await db.insert(schema.emails).values([
       {
@@ -971,6 +973,7 @@ describe('syncing Gmail', () => {
   });
 
   it('dates a found application from its first confirmation, not from the day it was added', async () => {
+    // eslint-disable-next-line jobfill/no-day-timestamp-string -- a fixture pinned to 09:00 UTC on that day, not a stored day moment
     const at = (day: string) => new Date(`${day}T09:00:00Z`);
     const confirmation = {
       from: 'LinkedIn <jobs-noreply@linkedin.com>', subject: 'Your application was sent to Kake',
@@ -1545,6 +1548,7 @@ describe('saved posting text and contacts', () => {
     const json = JSON.parse(exportJson(exported, now));
     expect(json).toMatchObject({ format: 'jobfill-jobs', version: 2 });
     await db.delete(schema.statusEvents);
+    // eslint-disable-next-line jobfill/no-job-hard-delete -- the test empties the table to prove an import restores it; no device syncs here
     await db.delete(schema.jobs);
     expect(await importJobs(db, file(json.applications))).toEqual({ added: 1, skipped: 0, filled: 0 });
     expect(await readJobReference(db, kept)).toEqual(reference());

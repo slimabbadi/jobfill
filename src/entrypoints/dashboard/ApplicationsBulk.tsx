@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Application, Status } from '@/lib/types';
 import { STATUS_LABEL, STATUSES } from '@/lib/types';
+import { launch } from '@/lib/tasks';
 import { addApplication, deleteApplication, id, updateApplication } from '@/lib/store';
 import { SelectionBar } from '@/ui/Bulk';
 import type { Selection } from '@/ui/useSelection';
@@ -28,6 +29,10 @@ export function ApplicationsBulk({ apps, picks, total }: { apps: Application[]; 
     setBusy(true);
     try {
       await task();
+    } catch (error) {
+      // A partial run leaves some jobs changed; the list shows which, so only say the batch stopped.
+      console.error('Jobfill: bulk change failed:', error);
+      setNotice({ text: 'Couldn’t finish that change. Some jobs may not have been updated. Try again.' });
     } finally {
       setBusy(false);
     }
@@ -68,11 +73,11 @@ export function ApplicationsBulk({ apps, picks, total }: { apps: Application[]; 
     <>
       {picks.count > 0 && (
         <SelectionBar label="Selected jobs" count={picks.count} total={total} onSelectAll={picks.selectAll} onClear={picks.clear}>
-          <select aria-label="Move selected jobs to" value="" disabled={busy} onChange={(e) => void move(e.target.value as Status)}>
+          <select aria-label="Move selected jobs to" value="" disabled={busy} onChange={(e) => launch('moving jobs', () => move(e.target.value as Status))}>
             <option value="" disabled>Move to…</option>
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
-          <button type="button" className="btn quiet danger" disabled={busy} onClick={() => void remove()}>Delete {picks.count}</button>
+          <button type="button" className="btn quiet danger" disabled={busy} onClick={() => launch('deleting jobs', remove)}>Delete {picks.count}</button>
         </SelectionBar>
       )}
       <div role="status" className="toast-area">
@@ -85,7 +90,7 @@ export function ApplicationsBulk({ apps, picks, total }: { apps: Application[]; 
                 onClick={() => {
                   const undo = notice.undo;
                   setNotice(null);
-                  void run(() => undo!());
+                  launch('undoing the change', () => run(() => undo!()));
                 }}
               >
                 Undo

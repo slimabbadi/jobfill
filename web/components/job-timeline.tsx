@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { filterItems, hasFilters, sortItems } from '@shared/list-view';
+import { formatCalendarDay } from '@shared/calendar-day';
 import { STATUS_LABEL, STATUSES } from '@shared/types';
 import type { Status } from '@shared/types';
 import { Icon } from '@shared-ui/icons';
@@ -55,9 +56,7 @@ export function JobTimeline({ jobId, timeline, added, timeZone, correction, foot
       show('The date didn’t save. Check your connection and try again.', undefined, { failed: true });
     }
   });
-  const dated = (day: string) => new Intl.DateTimeFormat('en-GB', {
-    timeZone, day: 'numeric', month: 'short', year: 'numeric',
-  }).format(new Date(`${day}T12:00:00Z`));
+  const dated = (day: string) => formatCalendarDay(day, { day: 'numeric', month: 'short', year: 'numeric' });
   const retime = (event: { id: string; updatedAt: number; status?: Status }, day: string) => save(async () => {
     try {
       const saved = await setEventDateAction(jobId, event.id, new Date(event.updatedAt).toISOString(), day);

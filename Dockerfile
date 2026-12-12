@@ -3,7 +3,7 @@ WORKDIR /jobfill
 
 FROM node-base AS workspace
 RUN npm install --global pnpm@11.11.0 --cache /tmp/npm-cache && rm -rf /tmp/npm-cache
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs ./
 COPY web/package.json web/package.json
 COPY worker-runtime/package.json worker-runtime/package.json
 

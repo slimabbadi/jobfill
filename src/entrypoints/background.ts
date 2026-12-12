@@ -4,6 +4,8 @@ import { backupFileName, backupJson } from '@/lib/backup';
 import { getApplications, getSettings } from '@/lib/store';
 import type { AnswerEdit, ApplicationEdit, Backup } from '@/lib/store';
 import { isStale } from '@/lib/dates';
+import { ignoreMissingReceiver } from '@/lib/messaging';
+import { launch } from '@/lib/tasks';
 import type { Settings } from '@/lib/types';
 import {
   configureSync, editLocalAnswer, editLocalApplication, getSyncStatus, kickSync, pauseSync, restoreLocalBackup,
@@ -71,29 +73,32 @@ async function openDashboard(tab?: string) {
 }
 
 export default defineBackground(() => {
-  browser.runtime.onInstalled.addListener(async ({ reason }) => {
+  browser.runtime.onInstalled.addListener(({ reason }) => launch('setting up after install', async () => {
     await browser.alarms.create(BACKUP_ALARM, { periodInMinutes: 6 * 60, delayInMinutes: 1 });
     if (reason === 'install') await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html#profile') });
     await startSync();
-  });
+  }));
 
-  browser.runtime.onStartup.addListener(() => void startSync());
+  browser.runtime.onStartup.addListener(() => launch('starting sync', startSync));
 
   browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === BACKUP_ALARM) void backupIfDue();
-    if (alarm.name === SYNC_ALARM || alarm.name === SYNC_RETRY) void kickSync();
+    if (alarm.name === BACKUP_ALARM) launch('the weekly backup', backupIfDue);
+    if (alarm.name === SYNC_ALARM || alarm.name === SYNC_RETRY) launch('syncing', kickSync);
   });
 
-  browser.commands.onCommand.addListener(async (command) => {
+  browser.commands.onCommand.addListener((command) => launch('the fill shortcut', async () => {
     if (command !== 'fill-form' || !(await getSettings()).enabled) return;
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id != null) browser.tabs.sendMessage(tab.id, { type: 'fill' }).catch(() => undefined);
-  });
+    // A tab with no content script (a browser page, or open since before install) has nothing to fill. A content
+    // script that received the request and then failed is a real failure: it is rethrown for launch() to log.
+    if (tab?.id != null) await browser.tabs.sendMessage(tab.id, { type: 'fill' }).catch(ignoreMissingReceiver);
+  }));
 
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the promise this listener returns is the reply to the sender
   browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return undefined;
     const msg = raw as BackgroundMessage;
-    if (msg.type === 'open-dashboard') void openDashboard(msg.tab);
+    if (msg.type === 'open-dashboard') launch('opening the dashboard', () => openDashboard(msg.tab));
     // The page's filler asks for the panel only when it is opened; the panel's DOM and
     // styles are a separate content script, so pages that never open it never load them.
     if (msg.type === 'panel-script') {

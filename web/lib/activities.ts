@@ -3,14 +3,14 @@ import { z } from 'zod';
 import { ACTIVITY_KINDS, type ActivityKind } from './activity-kind';
 import { jobs, jobActivities } from './db/schema';
 import type { Db } from './db';
-import { dayOf, dayPlus } from './dates';
+import { calendarDay, dayOf, dayPlus } from './dates';
 import { ACTIVITY_LABEL } from './activity-kind';
 import { CLOSED_STATUSES } from './stages';
 
 /** A calendar day, 2026-12-14. Must be a real date: the round trip catches 31 Nov and 30 Feb. */
 const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date.')
   .refine((day) => {
-    const at = Date.parse(`${day}T12:00:00Z`);
+    const at = calendarDay(day).getTime();
     return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === day;
   }, 'Pick a real date.');
 

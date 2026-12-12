@@ -1,3 +1,4 @@
+import { launch } from '@/lib/tasks';
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { FillReport, Message, PageInfo } from '@/lib/types';
@@ -35,7 +36,7 @@ async function send<T>(msg: unknown, frameId?: number): Promise<T | undefined> {
 const sendTop = <T,>(msg: unknown) => send<T>(msg, 0);
 
 const openTab = (url: string) => {
-  void browser.tabs.create({ url });
+  launch('opening a tab', () => browser.tabs.create({ url }));
   window.close();
 };
 const openDashboard = (hash = '') => openTab(browser.runtime.getURL(`/dashboard.html#${hash}`));
@@ -64,7 +65,7 @@ export function Popup() {
       });
 
   useEffect(() => {
-    void loadPage();
+    launch('reading the page', loadPage);
   }, []);
 
   async function fill() {
@@ -78,7 +79,7 @@ export function Popup() {
       say('No application form found on this page. If you just installed Jobfill, reload the page.');
     } finally {
       setBusy(false);
-      void loadPage();
+      launch('reading the page', loadPage);
     }
   }
 
@@ -87,7 +88,7 @@ export function Popup() {
     try {
       await sendTop({ type });
       say(done);
-      void loadPage();
+      launch('reading the page', loadPage);
     } catch {
       say('Couldn’t read this page. Reload it and try again.', true);
     }
@@ -106,6 +107,17 @@ export function Popup() {
     } finally {
       setOpening(false);
     }
+  }
+
+  async function toggleEnabled(on: boolean) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await updateSettings({ enabled: on });
+      say(on ? 'Jobfill is on.' : 'Jobfill is off. Your saved data is kept.');
+    } catch {
+      say('Could not save the switch. Try again.', true);
+    } finally { setBusy(false); }
   }
 
   const enabled = data?.settings.enabled !== false;
@@ -137,17 +149,7 @@ export function Popup() {
           <span>Fill and track on all sites</span>
           <input type="checkbox" role="switch" checked={data?.settings.enabled ?? true}
             disabled={!data || busy}
-            onChange={async (e) => {
-              const on = e.target.checked;
-              setBusy(true);
-              setNotice(null);
-              try {
-                await updateSettings({ enabled: on });
-                say(on ? 'Jobfill is on.' : 'Jobfill is off. Your saved data is kept.');
-              } catch {
-                say('Could not save the switch. Try again.', true);
-              } finally { setBusy(false); }
-            }} />
+            onChange={(e) => launch('switching Jobfill', () => toggleEnabled(e.target.checked))} />
         </label>
 
         {!enabled && (
@@ -195,19 +197,19 @@ export function Popup() {
 
             <div className="popup-actions">
               <div className="row-main">
-                <button className="btn primary" type="button" onClick={fill} disabled={locked || !canAct}>
+                <button className="btn primary" type="button" onClick={() => launch('filling the form', fill)} disabled={locked || !canAct}>
                   {busy ? 'Filling…' : 'Fill this form'}
                 </button>
-                <button className="btn" type="button" onClick={openPanel} disabled={locked || !canAct}>
+                <button className="btn" type="button" onClick={() => launch('opening the panel', openPanel)} disabled={locked || !canAct}>
                   {opening ? 'Opening…' : 'Open panel'}
                 </button>
               </div>
               <div className="pair">
-                <button className="btn" type="button" onClick={() => act('mark-applied', 'Marked as applied.')}
+                <button className="btn" type="button" onClick={() => launch('marking the job applied', () => act('mark-applied', 'Marked as applied.'))}
                   disabled={locked || !canAct}>
                   Mark as applied
                 </button>
-                <button className="btn" type="button" onClick={() => act('save-job', 'Saved for later.')}
+                <button className="btn" type="button" onClick={() => launch('saving the job', () => act('save-job', 'Saved for later.'))}
                   disabled={locked || !canAct || !!existing}
                   title={existing ? 'This job is already tracked' : undefined}>
                   Save for later

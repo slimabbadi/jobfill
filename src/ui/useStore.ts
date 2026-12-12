@@ -8,8 +8,10 @@ export function useStore(): StoreData | null {
   const [data, setData] = useState<StoreData | null>(null);
   useEffect(() => {
     let alive = true;
-    const load = () => getAll().then((d) => alive && setData(d));
-    void load();
+    const load = () => {
+      getAll().then((d) => alive && setData(d)).catch((error) => console.error('Could not read Jobfill storage:', error));
+    };
+    load();
     const stop = onChange(load);
     return () => {
       alive = false;

@@ -250,7 +250,9 @@ async function openActionPopup(context: BrowserContext, extensionId: string): Pr
       return targetInfos.some((target) => target.targetId === targetId);
     },
     async close() {
+      // eslint-disable-next-line jobfill/no-swallowed-rejection -- closing a target that is already gone is the goal
       await browserCdp.send('Target.closeTarget', { targetId }).catch(() => undefined);
+      // eslint-disable-next-line jobfill/no-swallowed-rejection -- a session whose browser already closed has nothing to detach
       await browserCdp.detach().catch(() => undefined);
     },
   };
@@ -501,7 +503,7 @@ test('restoring a backup file replaces answers and settings but keeps when this 
     settings: { dailyGoal: 9, lastBackupAt: 1 },
   };
 
-  dashboard.once('dialog', (dialog) => void dialog.accept());
+  dashboard.once('dialog', (dialog) => { dialog.accept().catch((error) => console.error('Could not accept the dialog:', error)); });
   await dashboard.getByLabel('Restore from backup').setInputFiles({
     name: 'jobfill-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
   });

@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from './db';
 import { jobs, statusEvents } from './db/schema';
-import { dayOf, timeZone } from './dates';
+import { calendarDay, dayOf, timeZone } from './dates';
 
 const DAY = 86_400_000;
 /** The longest range the page will draw, so an old bookmark cannot ask for years of buckets. */
@@ -31,7 +31,7 @@ export interface Analytics {
   offers: number;
 }
 
-const dayNumber = (day: string) => Math.floor(Date.parse(`${day}T00:00:00Z`) / DAY);
+const dayNumber = (day: string) => Math.floor(calendarDay(day).getTime() / DAY);
 const isoDay = (number: number) => new Date(number * DAY).toISOString().slice(0, 10);
 
 /** The Monday of the week a calendar day falls in. Weeks are Monday to Sunday, as on Today. */
@@ -39,7 +39,7 @@ export const weekStart = (day: string) => isoDay(dayNumber(day) - ((dayNumber(da
 
 const isDay = (value: string | undefined): value is string => {
   if (!value || !ISO_DAY.test(value)) return false;
-  const parsed = Date.parse(`${value}T00:00:00Z`);
+  const parsed = calendarDay(value).getTime();
   // Date.parse rolls 2026-02-30 into March; a round trip catches that.
   return Number.isFinite(parsed) && isoDay(Math.floor(parsed / DAY)) === value;
 };
@@ -81,7 +81,7 @@ export function weekStarts({ from, to }: AnalyticsRange): string[] {
 const shortDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' });
 const fullDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 
-const asUtc = (day: string) => new Date(`${day}T00:00:00Z`);
+const asUtc = calendarDay;
 
 /** "21 Sept – 13 Dec 2026", with the year only where it is needed. */
 export function rangeLabel({ from, to }: AnalyticsRange): string {

@@ -236,7 +236,8 @@ export async function disconnectGmailAction(): Promise<void> {
   if (account) {
     await gmailClient(unseal(account.refreshToken))
       .stop()
-      .catch(() => undefined);
+      // Disconnecting must still forget the account when Google can't be reached.
+      .catch((error) => console.error('Could not stop Gmail notifications while disconnecting:', error));
   }
   const token = await forgetAccount(db);
   if (token) await revoke(token);

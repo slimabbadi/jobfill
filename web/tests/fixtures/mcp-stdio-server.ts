@@ -34,13 +34,17 @@ let closing = false;
 async function stop() {
   if (closing) return;
   closing = true;
-  await server.close().catch(() => {});
-  await memory.close().catch(() => {});
+  await server.close().catch((error) => console.error('Could not close the MCP server:', error));
+  await memory.close().catch((error) => console.error('Could not close the in-memory database:', error));
   process.exit(0);
 }
 
-transport.onclose = () => void stop();
-process.once('SIGINT', () => void stop());
-process.once('SIGTERM', () => void stop());
+const stopFailed = (error: unknown) => {
+  console.error('MCP fixture could not stop cleanly:', error);
+  process.exit(1);
+};
+transport.onclose = () => { stop().catch(stopFailed); };
+process.once('SIGINT', () => { stop().catch(stopFailed); });
+process.once('SIGTERM', () => { stop().catch(stopFailed); });
 
 await server.connect(transport);

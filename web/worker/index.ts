@@ -4,6 +4,7 @@
  * to the web app with `pnpm worker`.
  */
 import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { PubSub } from '@google-cloud/pubsub';
 import { eq } from 'drizzle-orm';
 import { Client } from 'pg';
@@ -106,7 +107,7 @@ function listenToGmail() {
   subscription.on('error', (error) => {
     console.error('Lost the Pub/Sub connection, retrying in a minute:', error.message);
     subscription.removeAllListeners();
-    void subscription.close().catch(() => undefined);
+    subscription.close().catch((error) => console.error('Could not close the Pub/Sub subscription:', error));
     setTimeout(listenToGmail, MINUTE);
   });
   return subscription;
@@ -119,7 +120,7 @@ async function listenToApp(): Promise<Client> {
   listener.on('error', (error) => {
     console.error('Lost the database connection:', error.message);
     if (process.env.NODE_ENV === 'production') process.exit(1);
-    void listener.end().catch(() => undefined);
+    listener.end().catch((error) => console.error('Could not close the database listener:', error));
     setTimeout(() => void listenToApp().catch((e) => console.error(e)), 5000);
   });
   await listener.connect();
@@ -135,13 +136,19 @@ setInterval(() => check('hourly'), 60 * MINUTE);
 console.log('Jobfill worker is running.');
 
 if (process.env.NODE_ENV === 'production') {
-  createServer(async (_, response) => {
+  const health = async (response: ServerResponse) => {
     try {
       await listener.query('SELECT 1');
       response.writeHead(204).end();
     } catch {
       response.writeHead(503).end();
     }
+  };
+  createServer((_, response) => {
+    health(response).catch((error) => {
+      console.error('Health check failed:', error);
+      response.destroy();
+    });
   }).listen(3401, '127.0.0.1');
 }
 

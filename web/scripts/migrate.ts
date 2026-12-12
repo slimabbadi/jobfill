@@ -23,5 +23,5 @@ try {
   console.error('Migration failed:', error);
   process.exitCode = 1;
 } finally {
-  await client.end().catch(() => {});
+  await client.end().catch((error) => console.error('Could not close the database connection:', error));
 }

@@ -12,7 +12,7 @@ import type { SyncStatus } from '../src/lib/sync-client';
 // These need tabs and a DOM, so they live apart.
 const h = vi.hoisted(() => ({
   storage: new Map<string, unknown>(),
-  create: vi.fn(),
+  create: vi.fn(async () => undefined), // the real tabs.create returns a promise, and the UI handles its rejection
   onMessage: undefined as undefined | ((msg: unknown, sender: unknown) => unknown),
   page: undefined as unknown,
 }));

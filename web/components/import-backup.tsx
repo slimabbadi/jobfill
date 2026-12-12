@@ -1,5 +1,6 @@
 'use client';
 
+import { launch } from '@shared/tasks';
 import { useState } from 'react';
 import { importAction } from '@/lib/actions';
 
@@ -38,7 +39,7 @@ export function ImportBackup() {
           onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = '';
-            if (file) void read(file);
+            if (file) launch('importing the backup', () => read(file));
           }}
         />
       </label>

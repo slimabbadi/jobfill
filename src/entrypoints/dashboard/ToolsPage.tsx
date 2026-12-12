@@ -1,3 +1,4 @@
+import { launch } from '@/lib/tasks';
 import { useEffect, useState } from 'react';
 import { setToolEnabled, TOOLS, watchToolEnabled } from '@/lib/tools';
 import type { Tool } from '@/lib/tools';
@@ -37,7 +38,7 @@ function ToolSetting({ tool }: { tool: Tool }) {
           aria-labelledby={nameId}
           aria-describedby={descriptionId}
           onChange={(event) => {
-            if (pending === undefined) void change(event.target.checked);
+            if (pending === undefined) launch('changing a tool setting', () => change(event.target.checked));
           }}
         />
         <span>

@@ -44,7 +44,7 @@ export default async function globalSetup() {
       await Promise.race([new Promise((done) => web?.once('exit', done)), sleep(5000)]);
       try { process.kill(-web.pid, 'SIGKILL'); } catch { /* already gone */ }
     }
-    await docker('rm', '--force', '--volumes', container).catch(() => undefined);
+    await docker('rm', '--force', '--volumes', container).catch((error) => console.error(`Could not remove the test database container ${container}:`, error));
   };
 
   try {

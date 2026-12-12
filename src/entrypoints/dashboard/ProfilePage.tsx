@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { launch, logFailure } from '@/lib/tasks';
 import { PROFILE_FIELDS } from '@/lib/fields';
 import type { Profile, Resume } from '@/lib/types';
 import { getProfile, onChange, saveCoverLetter, saveResume, updateProfile } from '@/lib/store';
@@ -33,10 +34,10 @@ export function ProfilePage({ data }: { data: StoreData }) {
     const load = () =>
       getProfile().then(
         (saved) => alive && setProfile({ ...saved, ...pending.current }),
-        () => undefined,
+        (error) => console.error('Could not read the saved profile:', error),
       );
-    void load().finally(() => alive && setFresh(true));
-    const stop = onChange(() => void load());
+    load().finally(() => alive && setFresh(true)).catch(logFailure('reading the profile'));
+    const stop = onChange(() => launch('reading the profile', load));
     return () => {
       alive = false;
       stop();
@@ -146,7 +147,17 @@ function DocumentSlot({ label, file, onSave }: { label: string; file: Resume | n
       setError('That file is over 8 MB. Most application forms reject files that large.');
       return;
     }
-    await onSave({ name: chosen.name, type: chosen.type || 'application/pdf', size: chosen.size, dataUrl: await readAsDataUrl(chosen) });
+    await save(async () => ({ name: chosen.name, type: chosen.type || 'application/pdf', size: chosen.size, dataUrl: await readAsDataUrl(chosen) }));
+  }
+
+  /** Stores or removes the file. A failed read or write leaves the stored file as it was, so say so. */
+  async function save(next: () => Promise<Resume | null>) {
+    try {
+      await onSave(await next());
+    } catch (e) {
+      console.error('Jobfill: could not save the document:', e);
+      setError('Couldn’t save the file. Your stored file is unchanged. Try again.');
+    }
   }
 
   return (
@@ -164,10 +175,10 @@ function DocumentSlot({ label, file, onSave }: { label: string; file: Resume | n
         </p>
         <label className="btn">
           {file ? 'Replace file' : 'Choose file'}
-          <input type="file" accept=".pdf,.doc,.docx,.txt,.rtf,.odt" className="sr-only" aria-label={label} onChange={(e) => void choose(e.target.files?.[0])} />
+          <input type="file" accept=".pdf,.doc,.docx,.txt,.rtf,.odt" className="sr-only" aria-label={label} onChange={(e) => launch('choosing a document', () => choose(e.target.files?.[0]))} />
         </label>
         {file && (
-          <button className="btn quiet danger" type="button" onClick={() => void onSave(null)}>
+          <button className="btn quiet danger" type="button" onClick={() => launch('removing the document', () => save(async () => null))}>
             Remove
           </button>
         )}
