@@ -1,11 +1,11 @@
 import Link from 'next/link';
-import type { GmailHealth } from '@/lib/gmail-account';
+import type { GmailHealth, GmailHealthState } from '@/lib/gmail-account';
 import { agoInline } from '@/lib/dates';
 
 const RECONNECT = '/api/gmail/connect';
 
 /** The connection as one line, in the same words on Today and in Settings. */
-function headline(health: GmailHealth): string {
+export function gmailHeadline(health: GmailHealth): string {
   switch (health.state) {
     case 'never': return 'Gmail isn’t connected';
     case 'ok': return `Watching ${health.email}`;
@@ -15,7 +15,10 @@ function headline(health: GmailHealth): string {
   }
 }
 
-const DOT = { never: 's-withdrawn', ok: 's-offer', stale: 's-withdrawn', reauth: 's-rejected', error: 's-withdrawn' } as const;
+/** The status dot colour for each state, shared so the two pages cannot disagree. */
+export const GMAIL_HEALTH_DOT: Record<GmailHealthState, string> = {
+  never: 's-withdrawn', ok: 's-offer', stale: 's-withdrawn', reauth: 's-rejected', error: 's-withdrawn',
+};
 
 /**
  * The Gmail line on Today: what the worker actually recorded, never more. A mailbox that was never
@@ -27,7 +30,7 @@ export function GmailHealthPanel({ health }: { health: GmailHealth }) {
   return (
     <section className="prompt gmail-health" aria-label="Gmail connection" data-state={health.state}>
       <div className="gmail-health-body">
-        <span className={`status ${DOT[health.state]}`}>{headline(health)}</span>
+        <span className={`status ${GMAIL_HEALTH_DOT[health.state]}`}>{gmailHeadline(health)}</span>
         {health.state === 'never' ? (
           <span>Replies to your applications won’t show up on Today until it is connected.</span>
         ) : (

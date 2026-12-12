@@ -8,7 +8,7 @@ import type { EmailKind, Job } from './db/schema';
 import { emails, gmailMessages, jobs } from './db/schema';
 import { shortDate } from './dates';
 import { guessCompany, guessRole } from './guess';
-import { addJob, setStatus, writeJobs } from './jobs';
+import { addJob, seeJob, setStatus, writeJobs } from './jobs';
 import { mentionsJob } from './keywords';
 import type { Judge, JudgedEmail, Verdict } from './judge';
 import { byWords } from './judge';
@@ -445,6 +445,8 @@ export function addFoundJob(db: Db, ids: string[], company: string, role: string
       .update(emails)
       .set({ state: 'accepted', jobId: id })
       .where(inArray(emails.id, rows.map((r) => r.id)));
+    // The owner just read these emails to add the job, so nothing here is new to them.
+    await seeJob(tx, id);
     return { id, created: !existed };
   });
 }
@@ -473,7 +475,10 @@ export async function acceptEmail(db: Db, emailId: string, jobId: string, status
       .set({ state: 'accepted', jobId })
       .where(and(eq(emails.id, emailId), eq(emails.state, 'pending')))
       .returning();
-    if (email && status) await setStatus(tx, jobId, status, email.receivedAt);
+    if (!email) return;
+    // The owner just decided this reply, so it must not stay marked as new on that job.
+    await seeJob(tx, jobId);
+    if (status) await setStatus(tx, jobId, status, email.receivedAt);
   });
 }
 

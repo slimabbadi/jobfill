@@ -1,5 +1,5 @@
 {
-  "id": "857480a8-536b-45b4-b9ce-81a283bc98ac",
+  "id": "e151ed94-1dcb-4a1b-b73b-d5076d59f56b",
   "prevId": "0a80fb34-be15-427c-9ec4-00c1e8c51d72",
   "version": "7",
   "dialect": "postgresql",
@@ -122,6 +122,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "filed_at": {
+          "name": "filed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "kind": {
           "name": "kind",

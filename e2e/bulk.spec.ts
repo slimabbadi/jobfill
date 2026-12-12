@@ -445,12 +445,17 @@ test('a reply since the last visit is marked on Today and the board, and opening
     await boardCard().getByRole('link', { name: /Replymark Co/ }).click();
     await marked;
     await expect(page.getByRole('heading', { name: 'Engineer' })).toBeVisible();
-    await page.goto(`${server()}/board?q=Replymark`);
+
+    // Back to the board, and a client-side trip to Today and back, all show it already cleared.
+    await page.goBack();
     await expect(boardCard().getByText('New reply')).toHaveCount(0);
-    await page.goto(`${server()}/`);
+    const main = page.getByRole('navigation', { name: 'Main' });
+    await main.getByRole('link', { name: 'Today' }).click();
     await expect(waitingRow().getByText('New reply')).toHaveCount(0);
     // The reply itself is untouched: it is still waiting to be checked, and the status is the same.
     await expect(page.getByRole('region', { name: /Replies to check \d/ })).toContainText('Replymark Co interview');
+    await main.getByRole('link', { name: 'Jobs' }).click();
+    await expect(boardCard().getByText('New reply')).toHaveCount(0);
     expect(await statuses([id])).toEqual({ [id]: 'applied' });
   } finally {
     await mail(['--delete', JSON.stringify(['new-reply-mail'])]);
@@ -547,6 +552,58 @@ test('date and status filters survive history navigation and limit a bulk move',
     });
   } finally {
     await forget(rows.map((row) => row.id));
+  }
+});
+
+test('a search kept for the session stays gone once Back returns to the unfiltered list', async ({ page }) => {
+  const ids = await seedJobs('view-session', ['Sessionco One', 'Sessionco Two']);
+  const search = page.getByLabel('Search jobs');
+  try {
+    await page.goto(`${server()}/board`);
+    await search.fill('Sessionco One');
+    await expect(page).toHaveURL(/q=Sessionco/);
+
+    // Back is the owner undoing the search: the list is clean now, and coming back later keeps it clean.
+    await page.goBack();
+    await expect(search).toHaveValue('');
+    const main = page.getByRole('navigation', { name: 'Main' });
+    await main.getByRole('link', { name: 'Today' }).click();
+    await main.getByRole('link', { name: 'Jobs' }).click();
+    await expect(search).toHaveValue('');
+  } finally {
+    await forget(ids);
+  }
+});
+
+test('each job’s timeline keeps its own search', async ({ page }) => {
+  const now = Date.now();
+  const day = 86_400_000;
+  const job = (id: string, company: string) => ({
+    kind: 'upsert',
+    job: {
+      id, company, title: 'Engineer', location: '', url: '', urlKey: '', source: '', status: 'interviewing', notes: '',
+      appliedAt: now - 4 * day, createdAt: now - 4 * day, updatedAt: now,
+      history: [
+        { status: 'applied', at: now - 4 * day }, { status: 'interviewing', at: now - 3 * day },
+        { status: 'offer', at: now - 2 * day }, { status: 'interviewing', at: now - day },
+      ],
+    },
+  });
+  await push(job('timeline-a', 'Timeline Alpha'));
+  await push(job('timeline-b', 'Timeline Bravo'));
+  try {
+    await page.goto(`${server()}/jobs/timeline-a`);
+    await page.getByLabel('Search job history').fill('Offer');
+    await expect(page).toHaveURL(/history-q=Offer/);
+
+    // Another job's timeline is another list, so its search starts empty.
+    await page.goto(`${server()}/jobs/timeline-b`);
+    await expect(page.getByLabel('Search job history')).toHaveValue('');
+    // And the first job still has its own.
+    await page.goto(`${server()}/jobs/timeline-a`);
+    await expect(page.getByLabel('Search job history')).toHaveValue('Offer');
+  } finally {
+    await forget(['timeline-a', 'timeline-b']);
   }
 });
 

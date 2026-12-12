@@ -17,7 +17,7 @@ import { dayOf, dayLabel, daysSince, shortDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { connectedMailbox } from '@/lib/gmail-account';
 import { gmailJobSearchUrl, gmailMessageUrl, gmailSearchUrl } from '@/lib/gmail-link';
-import { getJob, importedAppliedEvent } from '@/lib/jobs';
+import { getJob, importedAppliedEvent, jobHasNewReplies } from '@/lib/jobs';
 import { readJobReference } from '@/lib/references';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 import { saveJobReferenceAction } from '@/lib/actions';
@@ -37,17 +37,24 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
   const id = (await params).id;
   const found = await loadJob(id);
   if (!found) notFound();
-  const [mailbox, activities, reference] = await Promise.all([
+  const [mailbox, activities, reference, hasNewReplies] = await Promise.all([
     connectedMailbox(db),
     listJobActivities(db, id),
     readJobReference(db, id),
+    jobHasNewReplies(db, id),
   ]);
   const { job, events, emails } = found;
   const now = new Date();
   const today = dayOf(now);
   const timeline = [
     ...events.map((e) => ({ id: e.id, updatedAt: e.at.getTime(), day: dayOf(e.at), when: shortDate(e.at), status: e.status, email: null, source: 'Status change' })),
-    ...emails.map((e) => ({ id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt), status: null, email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) }, subject: e.subject, source: 'Email' })),
+    ...emails.map((e) => ({
+      id: e.id, updatedAt: e.receivedAt.getTime(), receivedAt: e.receivedAt.getTime(), when: shortDate(e.receivedAt),
+      status: null, subject: e.subject, source: 'Email',
+      email: { from: e.from, excerpt: e.excerpt, open: gmailMessageUrl(e.id, mailbox), search: gmailSearchUrl(e, mailbox) },
+      // A reply waiting on Today is shown here too, so the reply marker never points at hidden mail.
+      waiting: e.state === 'pending',
+    })),
   ];
 
   // How long an application has gone unanswered, so the page says whether it needs a nudge.
@@ -73,7 +80,7 @@ export default async function JobPage({ params }: PageProps<'/jobs/[id]'>) {
 
   return (
     <>
-      <MarkViewed jobId={job.id} />
+      <MarkViewed jobId={job.id} hasNew={hasNewReplies} />
       <div className="topbar">
         <nav aria-label="Breadcrumb" className="crumbs">
           <Link href="/board">Jobs</Link>

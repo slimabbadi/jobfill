@@ -99,7 +99,7 @@ function FollowUp({ jobId, today }: { jobId: string; today: string }) {
 
   // A saved follow-up closes the form; its row appears in the schedule above.
   useEffect(() => {
-    if (result?.message === 'Scheduled.') setOpen(false);
+    if (result?.ok) setOpen(false);
   }, [result]);
 
   if (!open) {
@@ -109,7 +109,7 @@ function FollowUp({ jobId, today }: { jobId: string; today: string }) {
     <div className="follow-up">
       <p className="hint">Adds to the schedule on this job. The job’s status stays as it is.</p>
       {/* A save that landed closes this form; opening it again starts clean. */}
-      <ScheduleForm action={action} busy={busy} today={today} submit="Schedule" result={result?.message === 'Scheduled.' ? null : result} />
+      <ScheduleForm action={action} busy={busy} today={today} submit="Schedule" result={result?.ok ? null : result} />
       <button type="button" className="btn quiet" onClick={() => setOpen(false)}>Cancel</button>
     </div>
   );

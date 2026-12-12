@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { CreateDeviceToken } from '@/components/create-device-token';
+import { GMAIL_HEALTH_DOT, gmailHeadline } from '@/components/gmail-health';
 import { ImportBackup } from '@/components/import-backup';
 import { chooseJudgeAction, disconnectGmailAction, revokeDeviceTokenAction, signOutAction, syncGmailAction } from '@/lib/actions';
 import { requireOwner } from '@/lib/auth';
@@ -97,15 +98,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             {returned && <p role="status">{returned}</p>}
             {account ? (
               <>
-                <p className={`status ${health.state === 'ok' ? 's-offer' : health.state === 'reauth' || health.state === 'error' ? 's-rejected' : 's-withdrawn'}`}>
-                  {health.state === 'ok'
-                    ? `Watching ${account.email}`
-                    : health.state === 'reauth'
-                      ? 'Needs reconnecting'
-                      : health.state === 'error'
-                        ? `Connected to ${account.email}, last check had a problem`
-                        : `Connected to ${account.email}, not checking`}
-                </p>
+                <p className={`status ${GMAIL_HEALTH_DOT[health.state]}`}>{gmailHeadline(health)}</p>
                 <p>
                   {health.state === 'ok'
                     ? live

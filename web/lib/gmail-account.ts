@@ -215,6 +215,20 @@ export async function getAccount(db: Db) {
   return account ?? null;
 }
 
+/**
+ * Only what a health line reads. The sealed refresh token is not selected, so a page that just
+ * says how the connection is doing never carries it.
+ */
+export async function gmailHealthRow(db: Db): Promise<HealthRow | null> {
+  const [account] = await db.select({
+    email: gmailAccount.email,
+    lastSuccessAt: gmailAccount.lastSuccessAt,
+    needsReauth: gmailAccount.needsReauth,
+    problem: gmailAccount.problem,
+  }).from(gmailAccount).limit(1);
+  return account ?? null;
+}
+
 /** The connected Gmail address, without selecting the refresh token. Empty when Gmail isn't connected. */
 export async function connectedMailbox(db: Db): Promise<string> {
   const [account] = await db.select({ email: gmailAccount.email }).from(gmailAccount).limit(1);

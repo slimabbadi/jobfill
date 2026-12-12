@@ -258,29 +258,31 @@ export interface ViewStorage {
   removeItem(key: string): void;
 }
 
-export const viewStorageKey = (prefix = '') => `jobfill:view:${prefix}`;
+export const viewStorageKey = (key = '') => `jobfill:view:${key}`;
 
 /**
  * Keeps one list's search and filters for the rest of the browser session, so going to a job and
- * back does not throw the search away. An empty view forgets the stored one instead of restoring
- * a search the owner cleared. Storage can be blocked or full; failing there leaves the list alone.
+ * back does not throw the search away. `key` names the instance the owner sees — one timeline
+ * per job, not one timeline for all of them — while `prefix` stays the URL scope. An empty view
+ * forgets the stored one instead of restoring a search the owner cleared. Storage can be blocked
+ * or full; failing there leaves the list alone.
  */
-export function saveSessionView(store: ViewStorage, prefix: string, view: ListView): void {
+export function saveSessionView(store: ViewStorage, key: string, view: ListView, prefix = ''): void {
   const params = new URLSearchParams();
   writeListView(params, view, prefix);
   const saved = params.toString();
   try {
-    if (saved) store.setItem(viewStorageKey(prefix), saved);
-    else store.removeItem(viewStorageKey(prefix));
+    if (saved) store.setItem(viewStorageKey(key), saved);
+    else store.removeItem(viewStorageKey(key));
   } catch {
     // Private mode and full storage both refuse writes; the page still works without remembering.
   }
 }
 
 /** The view this list had earlier in the session, or null when it had none worth restoring. */
-export function loadSessionView(store: ViewStorage, prefix = ''): ListView | null {
+export function loadSessionView(store: ViewStorage, key = '', prefix = ''): ListView | null {
   try {
-    const saved = store.getItem(viewStorageKey(prefix));
+    const saved = store.getItem(viewStorageKey(key));
     if (!saved) return null;
     const view = readListView(new URLSearchParams(saved), prefix);
     return hasFilters(view) || view.sort ? view : null;

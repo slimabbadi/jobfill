@@ -13,7 +13,7 @@ import { dueActivities } from '@/lib/activities';
 import { ago, agoInline, dayLabel, dayOf, daysSince, isThisWeek, longDate, timeZone } from '@/lib/dates';
 import { db } from '@/lib/db';
 import { contradicts, foundApplications, pendingEmails } from '@/lib/emails';
-import { gmailHealth, getAccount } from '@/lib/gmail-account';
+import { gmailHealth, gmailHealthRow } from '@/lib/gmail-account';
 import { jobCard, listJobCards } from '@/lib/jobs';
 import { isClosed, QUIET_DAYS } from '@/lib/stages';
 import { TodaySchedule } from '@/components/today-schedule';
@@ -26,7 +26,7 @@ export default async function Today() {
     listJobCards(db),
     pendingEmails(db),
     foundApplications(db),
-    getAccount(db),
+    gmailHealthRow(db),
     dueActivities(db),
   ]);
   const mailbox = account?.email ?? '';

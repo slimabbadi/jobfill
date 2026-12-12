@@ -7,6 +7,13 @@ import type { JobContact } from '../job-reference';
 export const EMAIL_KINDS = ['received', 'interview', 'offer', 'rejected', 'unsorted'] as const;
 export type EmailKind = (typeof EMAIL_KINDS)[number];
 
+/**
+ * The email states that belong to a job: filed against it, or waiting there for the owner's
+ * check. Counting replies as new and showing them on the job page both read this list, so a
+ * marker can never point at a reply the job page does not show.
+ */
+export const LINKED_EMAIL_STATES = ['accepted', 'pending'] as const;
+
 const at = (name: string) => timestamp(name, { withTimezone: true });
 
 export const jobSyncRevision = pgSequence('job_sync_revision');
@@ -128,6 +135,11 @@ export const emails = pgTable(
     subject: text('subject').notNull(),
     excerpt: text('excerpt').notNull(),
     receivedAt: at('received_at').notNull(),
+    /**
+     * When Jobfill found the email, which is what "since you last looked" counts. A reply can be
+     * days old when a job is added or a search reaches it, so receivedAt would hide it.
+     */
+    filedAt: at('filed_at').notNull().defaultNow(),
     kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
     /** The phrase word matching found. Empty when it found none. */
     phrase: text('phrase').notNull(),
