@@ -8,7 +8,7 @@ import { activityFile, type ActivityFile } from './activities';
 import type { Db } from './db';
 import { emails, jobAliases, jobActivities, jobs, jobReferences, statusEvents, supersededStatusEvents } from './db/schema';
 import { dayMoment, dayOf } from './dates';
-import { INVISIBLE, hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
+import { INVISIBLE, stripInvisible, hasJobReference, jobReferenceSchema, type JobReference } from './job-reference';
 
 const newId = () => crypto.randomUUID();
 
@@ -32,21 +32,28 @@ export async function findDuplicate(db: Db, key: string, company: string, title:
   );
 }
 
-const visible = (value: string) => !INVISIBLE.test(value);
-const visibleMessage = { message: 'Remove the invisible characters.' };
-const visibleText = (max: number) =>
-  z.string().trim().max(max).refine(visible, visibleMessage);
+/**
+ * The one text rule the form, MCP, sync, backups, CSV and found jobs share: free text loses C0
+ * controls (except tab, line break and carriage return) instead of refusing the owner's paste.
+ * Lengths are checked after the strip, so a hidden control can't make a field look shorter.
+ */
+const cleanText = (max: number) =>
+  z.string().transform(stripInvisible).transform((value) => value.trim()).pipe(z.string().max(max));
+const cleanNote = z.string().transform(stripInvisible).pipe(z.string().max(20_000));
+const cleanTag = z.string().transform(stripInvisible).transform((value) => value.trim())
+  .pipe(z.string().min(1).max(40));
 
 export const jobInput = z.object({
-  company: visibleText(200),
-  title: visibleText(300),
-  location: visibleText(200),
-  // Rendered as a link, so nothing but http(s).
-  url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).refine(visible, visibleMessage),
-  notes: z.string().max(20_000).refine(visible, visibleMessage),
-  salary: visibleText(120).default(''),
+  company: cleanText(200),
+  title: cleanText(300),
+  location: cleanText(200),
+  // Rendered as a link, so nothing but http(s). A hidden control is a bad link, never stripped.
+  url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })])
+    .refine((value) => !INVISIBLE.test(value), { message: 'Link contains an invisible character.' }),
+  notes: cleanNote,
+  salary: cleanText(120).default(''),
   arrangement: z.enum(ARRANGEMENTS).nullable().default(null),
-  tags: z.array(z.string().trim().min(1).max(40).refine(visible, visibleMessage)).max(20).default([]),
+  tags: z.array(cleanTag).max(20).default([]),
   favourite: z.boolean().default(false),
   appliedAt: z.date().nullable(),
 });
@@ -465,9 +472,10 @@ const time = z.number().transform((ms) => new Date(ms));
 export const backupJobs = z.array(
   z.object({
     id: z.string().min(1),
-    company: z.string(),
-    title: z.string(),
-    location: z.string().default(''),
+    // The same text rule as the form, so a backup cannot smuggle a control into stored text.
+    company: jobInput.shape.company,
+    title: jobInput.shape.title,
+    location: jobInput.shape.location.default(''),
     url: z.string().default(''),
     urlKey: z.string().default(''),
     source: z.string().default(''),
@@ -475,7 +483,7 @@ export const backupJobs = z.array(
     appliedAt: time.optional(),
     createdAt: time,
     updatedAt: time,
-    notes: z.string().default(''),
+    notes: jobInput.shape.notes.default(''),
     // The same rules as the form, so a backup can't smuggle in an empty tag, NUL or stray spacing.
     // Every field has a default, so version 2 files written before they existed still import.
     salary: jobInput.shape.salary,

@@ -87,12 +87,49 @@ describe('CSV import', () => {
     const [savedJob] = await db.select().from(schema.jobs).where(eq(schema.jobs.company, 'Saved no date'));
     expect(savedJob).toMatchObject({ status: 'saved', appliedAt: null });
 
+    // A malformed status and date are discarded with the status, not used to reject the row.
+    const discarded = await importCsv(db, input([
+      row({ 0: 'Discarded bad status', 1: 'Engineer', 3: 'Maybe', 4: 'not-a-day' }),
+    ], false), now);
+    expect(discarded).toMatchObject({ added: 1, rejected: [] });
+    expect((await db.select().from(schema.jobs).where(eq(schema.jobs.company, 'Discarded bad status')))[0])
+      .toMatchObject({ status: 'saved', appliedAt: null });
+
     // The same row cannot keep a status it has no date for.
     const kept = await importCsv(db, input(noDate('Kept no date'), true), now);
     expect(kept.added).toBe(0);
     expect(kept.rejected).toEqual([
       { line: 2, reason: 'Status “Applied” needs an applied date.' },
     ]);
+  });
+
+  it('imports the valid row and rejects the date-less applied row when status is kept', async () => {
+    const result = await importCsv(db, input([
+      row({ 0: 'Kept valid', 1: 'Engineer' }),
+      row({ 0: 'Kept no date', 1: 'Engineer', 3: 'Applied' }),
+    ], true), now);
+
+    expect(result).toMatchObject({ added: 1, rejected: [{ line: 3, reason: 'Status “Applied” needs an applied date.' }] });
+    expect((await db.select().from(schema.jobs)).map((job) => job.company)).toEqual(['Kept valid']);
+  });
+
+  it('strips control characters from free text but refuses them in a link', async () => {
+    const result = await importCsv(db, input([
+      row({
+        0: 'A\u0001cme', 1: 'Dev\u0000eloper', 2: 'Ber\u0007lin',
+        6: 'https://acme.example/jobs/1', 7: 'Pasted from PDF\fpage 2',
+        8: '9\u00000k €', 10: ' Front\u0001end , Berlin ',
+      }),
+      row({ 0: 'Bad link', 6: 'https://acme.example/\u0001x' }),
+    ], false), now);
+
+    expect(result.added).toBe(1);
+    expect(result.rejected).toEqual([{ line: 3, reason: 'Link contains an invisible character.' }]);
+    const [job] = await db.select().from(schema.jobs);
+    expect(job).toMatchObject({
+      company: 'Acme', title: 'Developer', location: 'Berlin',
+      notes: 'Pasted from PDFpage 2', salary: '90k €', tags: ['Frontend', 'Berlin'],
+    });
   });
 
   it('rejects malformed rows with reasons and writes nothing on a dry run', async () => {
@@ -104,7 +141,6 @@ describe('CSV import', () => {
       row({ 0: 'Bad date', 3: 'Applied', 4: '12/01/2026' }),
       row({ 0: 'No date', 3: 'Applied' }),
       row({ 0: 'Bad place', 9: 'Moon base' }),
-      row({ 0: 'Invisible\u0000Co' }),
     ], true), now);
 
     expect(preview.ready).toBe(1);
@@ -115,7 +151,6 @@ describe('CSV import', () => {
       { line: 6, reason: 'Applied date is not a day in YYYY-MM-DD form.' },
       { line: 7, reason: 'Status “Applied” needs an applied date.' },
       { line: 8, reason: 'Unknown arrangement “Moon base”. Use on-site, hybrid or remote.' },
-      { line: 9, reason: 'Remove the invisible characters from this row.' },
     ]);
     expect(await db.$count(schema.jobs)).toBe(0);
     expect(await db.$count(schema.statusEvents)).toBe(0);

@@ -4,7 +4,7 @@ import { urlKey } from '@shared/job';
 import type { Db } from './db';
 import { jobs, statusEvents } from './db/schema';
 import {
-  csvImportInput, mappingOf, planCsvImport, validateCsvRows,
+  csvImportInput, mappingOf, planCsvImport, splitCsvDuplicates, validateCsvRows,
   type CsvImportInput, type CsvRejection, type CsvRow, type ExistingJob,
 } from './csv-file';
 import { dayMoment, dayOf } from './dates';
@@ -90,10 +90,11 @@ export async function importCsv(
 
   if (valid.length) {
     await writeJobs(db, async (tx) => {
-      // Re-check against live rows inside the lock, so two imports can't add the same job.
-      const plan = planCsvImport(parsed.rows, mapping, await existingJobs(tx), now, dayOf(now), parsed.withStatus);
-      duplicates = plan.duplicates;
-      const additions: Addition[] = plan.insert.map((row) => {
+      // The rows were validated before the lock. Only the duplicate check needs the live rows,
+      // so it runs here and the already-valid rows go in; nothing is validated a second time.
+      const { insert, duplicates: found } = splitCsvDuplicates(valid, await existingJobs(tx));
+      duplicates = found;
+      const additions: Addition[] = insert.map((row) => {
         const status = parsed.withStatus ? row.status : 'saved';
         return {
           id: crypto.randomUUID(),

@@ -8,6 +8,7 @@ import { appSettings, jobAliases, jobs, statusEvents } from './db/schema';
 import type { Job } from './db/schema';
 import { changeStatus, findDuplicate, jobInput, markDeleted, resolveJobId, supersededEvents, writeJobs } from './jobs';
 import type { BlockedEvents } from './jobs';
+import { stripInvisible } from './job-reference';
 
 type Event = Pick<typeof statusEvents.$inferSelect, 'status' | 'at'>;
 
@@ -81,14 +82,15 @@ async function mergeHistory(
 async function upsert(db: Db, id: string, previous: Job | undefined, incoming: Application) {
   const url = jobInput.shape.url.safeParse(incoming.url);
   const fields = {
-    company: incoming.company,
-    title: incoming.title,
-    location: incoming.location,
+    // Same text rule as the form, so a device's paste re-saves on the job page afterwards.
+    company: jobInput.shape.company.parse(incoming.company),
+    title: jobInput.shape.title.parse(incoming.title),
+    location: jobInput.shape.location.parse(incoming.location),
     url: url.success ? url.data : '',
     urlKey: url.success && url.data ? urlKey(url.data) : '',
-    source: incoming.source,
+    source: stripInvisible(incoming.source).trim().slice(0, 100),
     status: incoming.status,
-    notes: incoming.notes,
+    notes: jobInput.shape.notes.parse(incoming.notes),
     appliedAt: incoming.appliedAt === undefined ? null : new Date(incoming.appliedAt),
     updatedAt: new Date(incoming.updatedAt),
     deletedAt: null,

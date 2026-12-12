@@ -50,16 +50,40 @@ function readJob(form: FormData) {
   });
 }
 
-const BAD_FIELDS = 'Check the link. It should start with https://';
+const JOB_FIELD_LABEL: Record<string, string> = {
+  company: 'Company', title: 'Role', location: 'Location', url: 'Link', notes: 'Notes',
+  salary: 'Salary', arrangement: 'Work arrangement', tags: 'Tags', favourite: 'Favourite',
+  appliedAt: 'Applied on',
+};
+
+/** The failing field's own message, so a bad salary never blames the link. */
+function jobFormError(error: z.ZodError): string {
+  const issue = error.issues[0];
+  const label = JOB_FIELD_LABEL[String(issue.path[0] ?? '')];
+  return label ? `${label}: ${issue.message}` : issue.message;
+}
+
+/**
+ * Replies are re-matched after a job write because the new text can name a company already in the
+ * mail. This one helper is the only caller: the write is committed, so a rematch failure is logged
+ * and never turns a success into an error reply.
+ */
+async function afterOwnerWrite(): Promise<void> {
+  try {
+    await rematchCached(db, undefined, await currentJudge(db));
+  } catch (error) {
+    console.error('Rematching replies after a job write failed', error);
+  }
+}
 
 export async function addJobAction(_: FormResult | null, form: FormData): Promise<FormResult> {
   await requireOwner();
   const input = readJob(form);
-  if (!input.success) return { message: BAD_FIELDS };
+  if (!input.success) return { message: jobFormError(input.error) };
   if (!input.data.company && !input.data.title) return { message: 'Add a company or a role.' };
   const result = await store.addJob(db, input.data, status.parse(form.get('status')));
   if (result.existed) return { message: 'You already track this job.', jobId: result.id };
-  await rematchCached(db, undefined, await currentJudge(db));
+  await afterOwnerWrite();
   refresh();
   redirect(`/jobs/${result.id}`);
 }
@@ -67,16 +91,16 @@ export async function addJobAction(_: FormResult | null, form: FormData): Promis
 export async function saveJobAction(jobId: string, _: FormResult | null, form: FormData): Promise<FormResult> {
   await requireOwner();
   const input = readJob(form);
-  if (!input.success) return { message: BAD_FIELDS };
+  if (!input.success) return { message: jobFormError(input.error) };
   try {
     await store.updateJob(db, id.parse(jobId), input.data);
-    await rematchCached(db, undefined, await currentJudge(db));
-    refresh();
-    return { message: 'Saved.' };
   } catch (error) {
     console.error('Saving the job failed', error);
     return { message: 'The job couldn’t be saved. Check your connection and try again.' };
   }
+  await afterOwnerWrite();
+  refresh();
+  return { message: 'Saved.' };
 }
 
 export async function setStatusAction(jobId: string, next: Status): Promise<void> {
@@ -181,7 +205,7 @@ export async function importAction(jobs: unknown): Promise<string> {
   const parsed = store.backupJobs.safeParse(jobs);
   if (!parsed.success) return 'The job list in this backup is damaged, so nothing was imported.';
   const { added, skipped, filled } = await store.importJobs(db, parsed.data);
-  await rematchCached(db, undefined, await currentJudge(db));
+  await afterOwnerWrite();
   refresh();
   let message = `Added ${added} ${added === 1 ? 'job' : 'jobs'}.`;
   if (skipped) message += ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.`;
@@ -223,12 +247,8 @@ export async function importCsvAction(input: unknown): Promise<CsvImportResultMe
     console.error('CSV import failed', error);
     return { ok: false, message: 'Nothing was imported. Check your connection and try again.' };
   }
-  // The write is committed. A later judge/rematch failure must not tell the owner it wasn't.
-  try {
-    await rematchCached(db, undefined, await currentJudge(db));
-  } catch (error) {
-    console.error('CSV import saved, but rematching replies failed', error);
-  }
+  // The write is committed. afterOwnerWrite logs any rematch failure and never throws.
+  await afterOwnerWrite();
   refresh();
   return { ok: true, result };
 }

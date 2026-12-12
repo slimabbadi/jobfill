@@ -4,7 +4,7 @@ import { STATUS_LABEL, STATUSES, isSent } from '@shared/types';
 import type { Arrangement } from '@shared/types';
 import { norm, tagList } from '@shared/text';
 import { urlKey } from '@shared/job';
-import { INVISIBLE } from './job-reference';
+import { INVISIBLE, stripInvisible } from './job-reference';
 
 /** The columns a spreadsheet can fill. Any of them may be left unmapped except Company or Role. */
 export const CSV_FIELDS = [
@@ -274,34 +274,31 @@ export function validateCsvRows(
   /** Today in the owner's time zone; passed in so this stays usable in the browser. */
   today = now.toISOString().slice(0, 10),
   /** A date is only needed when the owner keeps the file's status; otherwise the row is saved. */
-  withStatus = false,
+  withStatus: boolean,
 ): { rows: CsvRow[]; rejected: CsvRejection[] } {
   const accepted: CsvRow[] = [];
   const rejected: CsvRejection[] = [];
-  const mapped = Object.values(mapping).filter((index): index is number => typeof index === 'number');
   const cell = (row: ParsedCsvRow, field: CsvField) => {
     const index = mapping[field];
     return index === undefined ? '' : (row.cells[index] ?? '').trim();
   };
+  /** Free text loses C0 controls, exactly as the form, MCP, sync and backups do. */
+  const text = (row: ParsedCsvRow, field: CsvField) => stripInvisible(cell(row, field));
 
   rows.forEach((row) => {
     const line = row.line;
     const reject = (reason: string) => rejected.push({ line, reason });
 
-    // Postgres text cannot hold NUL, and the other C0 controls would hide text.
-    if (mapped.some((index) => INVISIBLE.test(row.cells[index] ?? ''))) {
-      return reject('Remove the invisible characters from this row.');
-    }
-
-    const company = cell(row, 'company');
-    const title = cell(row, 'title');
+    const company = text(row, 'company');
+    const title = text(row, 'title');
     if (!company && !title) return reject('Needs a company or a role.');
     if (company.length > 200) return reject('Company is longer than 200 characters.');
     if (title.length > 300) return reject('Role is longer than 300 characters.');
-    const location = cell(row, 'location');
+    const location = text(row, 'location');
     if (location.length > 200) return reject('Location is longer than 200 characters.');
 
     const urlText = cell(row, 'url');
+    if (INVISIBLE.test(urlText)) return reject('Link contains an invisible character.');
     let url = '';
     if (urlText) {
       try {
@@ -313,12 +310,15 @@ export function validateCsvRows(
       }
     }
 
+    // With the file's status discarded, a malformed status or date is discarded too instead of
+    // rejecting the row the owner asked to import as Saved.
     const statusText = cell(row, 'status');
-    const statusGiven = statusText !== '';
-    const status = statusGiven ? statusByText.get(statusText.toLowerCase()) : 'saved';
-    if (!status) return reject(`Unknown status “${statusText}”.`);
+    const knownStatus = statusText ? statusByText.get(statusText.toLowerCase()) : undefined;
+    if (withStatus && statusText && !knownStatus) return reject(`Unknown status “${statusText}”.`);
+    const status = withStatus ? (knownStatus ?? 'saved') : 'saved';
+    const statusGiven = !!knownStatus;
 
-    const appliedText = cell(row, 'applied');
+    const appliedText = withStatus ? cell(row, 'applied') : '';
     let appliedDay: string | null = null;
     if (appliedText) {
       if (!isDay(appliedText)) return reject('Applied date is not a day in YYYY-MM-DD form.');
@@ -338,17 +338,17 @@ export function validateCsvRows(
     const favouriteText = cell(row, 'favourite').toLowerCase();
     if (!YES.has(favouriteText) && !NO.has(favouriteText)) return reject('Favourite is not yes or no.');
 
-    const notes = cell(row, 'notes');
+    const notes = text(row, 'notes');
     if (notes.length > 20_000) return reject('Notes are longer than 20,000 characters.');
-    const salary = cell(row, 'salary');
+    const salary = text(row, 'salary');
     if (salary.length > 120) return reject('Salary is longer than 120 characters.');
 
-    const tags = tagList(cell(row, 'tags').replace(/[;|]/g, ','));
+    const tags = tagList(text(row, 'tags').replace(/[;|]/g, ','));
     if (tags.some((tag) => tag.length > 40)) return reject('A tag is longer than 40 characters.');
     if (tags.length > 20) return reject('More than 20 tags on one row.');
 
     accepted.push({
-      line, company, title, location, url, source: sourceOf(cell(row, 'source'), url), notes, salary,
+      line, company, title, location, url, source: sourceOf(text(row, 'source'), url), notes, salary,
       arrangement, tags, favourite: YES.has(favouriteText), status, statusGiven, appliedDay,
     });
   });
@@ -377,15 +377,10 @@ const identity = (company: string, title: string) =>
  * Resolves duplicates the same way every time, without asking: an existing job by link or by
  * company and role is left untouched, and the first of two identical rows in the file wins.
  */
-export function planCsvImport(
-  rows: ParsedCsvRow[],
-  mapping: CsvMapping,
+export function splitCsvDuplicates(
+  rows: CsvRow[],
   existing: ExistingJob[],
-  now = new Date(),
-  today = now.toISOString().slice(0, 10),
-  withStatus = false,
-): CsvPlan {
-  const { rows: valid, rejected } = validateCsvRows(rows, mapping, now, today, withStatus);
+): { insert: CsvRow[]; duplicates: CsvRejection[] } {
   const links = new Set(existing.map((job) => job.urlKey).filter(Boolean));
   const identities = new Set(existing.map((job) => identity(job.company, job.title)).filter(Boolean));
   const seenLinks = new Set<string>();
@@ -393,7 +388,7 @@ export function planCsvImport(
   const insert: CsvRow[] = [];
   const duplicates: CsvRejection[] = [];
 
-  for (const row of valid) {
+  for (const row of rows) {
     const link = row.url ? urlKey(row.url) : '';
     const key = identity(row.company, row.title);
     if ((link && links.has(link)) || (key && identities.has(key))) {
@@ -408,6 +403,19 @@ export function planCsvImport(
     if (key) seenIdentities.add(key);
     insert.push(row);
   }
+  return { insert, duplicates };
+}
+
+export function planCsvImport(
+  rows: ParsedCsvRow[],
+  mapping: CsvMapping,
+  existing: ExistingJob[],
+  now = new Date(),
+  today = now.toISOString().slice(0, 10),
+  withStatus: boolean,
+): CsvPlan {
+  const { rows: valid, rejected } = validateCsvRows(rows, mapping, now, today, withStatus);
+  const { insert, duplicates } = splitCsvDuplicates(valid, existing);
 
   const counts = new Map<Status, number>();
   for (const row of insert) {
